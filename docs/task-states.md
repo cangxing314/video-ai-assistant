@@ -1,5 +1,11 @@
 # 任务、运行与恢复状态
 
+## 批量导入
+
+批次明细按提交顺序返回。每项从 `awaiting_upload` 开始。传输未完成时保留该状态，输入已确定无效时进入 `failed`，确认入库后进入 `queued`。Worker 阶段状态和导入项状态分别记录，导入项根据有效阶段结果进入 running、retry_wait、succeeded 或 failed。批次聚合根据每项当前状态计算。
+
+取消未启动的项直接进入 `cancelled`，运行中的项先进入 `cancel_requested`。确认、取消与阶段提交均在各自的执行权和事务边界生效。一个项失败或取消不影响其他项。
+
 ## 固定处理阶段
 
 `queued → running → succeeded`；可重试错误进入`retry_wait → queued`；不可恢复或重试耗尽进入`failed`；取消进入`cancelled`。

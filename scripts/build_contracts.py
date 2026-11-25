@@ -1,4 +1,5 @@
-"""Materialize the initial API contract; contains no HTTP implementation."""
+"""Generate the public OpenAPI contract."""
+import argparse
 import json
 from pathlib import Path
 
@@ -15,6 +16,15 @@ def ref(name):
 
 ID = {'type': 'string', 'format': 'uuid'}
 TEXT = {'type': 'string', 'minLength': 1}
+TITLE = {'type': 'string', 'minLength': 1, 'maxLength': 255}
+REVISION = {'type': 'integer', 'minimum': 1}
+SOURCE_KIND = {'enum': ['video', 'subtitle']}
+IMPORT_STATUSES = (
+    'awaiting_upload', 'queued', 'running', 'retry_wait', 'succeeded',
+    'failed', 'cancel_requested', 'cancelled',
+)
+BATCH_LIMIT = 10
+
 schemas = {
     'Error': obj({'request_id': TEXT, 'error': obj({'code': TEXT, 'message': TEXT, 'details': {'type': 'object'}}, ['code', 'message'])}, ['request_id', 'error']),
     'Credentials': obj({'account': {'type': 'string', 'minLength': 3, 'maxLength': 191}, 'password': {'type': 'string', 'minLength': 12, 'maxLength': 128}}, ['account', 'password']),
@@ -22,7 +32,51 @@ schemas = {
     'User': obj({'id': ID, 'account': TEXT}, ['id', 'account']),
     'UploadRequest': obj({'filename': TEXT, 'content_type': {'enum': ['video/mp4', 'application/x-subrip', 'text/vtt']}, 'size_bytes': {'type': 'integer', 'minimum': 1, 'maximum': 524288000}, 'sha256': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}}, ['filename', 'content_type', 'size_bytes', 'sha256']),
     'Upload': obj({'id': ID, 'upload_url': {'type': 'string', 'format': 'uri'}, 'headers': {'type': 'object', 'additionalProperties': {'type': 'string'}}, 'expires_at': {'type': 'string', 'format': 'date-time'}}, ['id', 'upload_url', 'expires_at']),
-    'VideoCreate': obj({'upload_id': ID, 'title': {'type': 'string', 'minLength': 1, 'maxLength': 255}, 'source_kind': {'enum': ['video', 'subtitle']}}, ['upload_id', 'title', 'source_kind']),
+    'ProcessingOptions': {
+        'type': 'array', 'minItems': 1, 'uniqueItems': True,
+        'items': {'enum': ['summary', 'key_points', 'chapters', 'illustrated_note', 'qa_index']},
+    },
+    'VideoCreate': obj({
+        'upload_id': ID, 'title': TITLE, 'source_kind': SOURCE_KIND,
+        'processing_options': ref('ProcessingOptions'),
+    }, ['upload_id', 'title', 'source_kind']),
+    'CollectionCreate': obj({'title': TITLE}, ['title']),
+    'CollectionUpdate': obj({'title': TITLE, 'revision': REVISION}, ['title', 'revision']),
+    'Collection': obj({'id': ID, 'title': TITLE, 'revision': REVISION}, ['id', 'title', 'revision']),
+    'CollectionItem': obj({
+        'video_id': ID, 'position': {'type': 'integer', 'minimum': 1},
+    }, ['video_id', 'position']),
+    'CollectionMove': obj({
+        'video_id': ID, 'before_video_id': {'type': ['string', 'null'], 'format': 'uuid'},
+        'revision': REVISION,
+    }, ['video_id', 'before_video_id', 'revision']),
+    'ImportItemCreate': obj({
+        'upload_id': ID, 'title': TITLE, 'source_kind': SOURCE_KIND,
+        'processing_options': ref('ProcessingOptions'),
+    }, ['upload_id', 'title', 'source_kind', 'processing_options']),
+    'ImportBatchCreate': obj({
+        'items': {'type': 'array', 'minItems': 1, 'maxItems': BATCH_LIMIT, 'items': ref('ImportItemCreate')},
+    }, ['items']),
+    'ImportItem': obj({
+        'id': ID, 'upload_id': ID, 'title': TITLE, 'source_kind': SOURCE_KIND,
+        'ordinal': {'type': 'integer', 'minimum': 1, 'maximum': BATCH_LIMIT},
+        'processing_options': ref('ProcessingOptions'), 'status': {'enum': list(IMPORT_STATUSES)},
+        'video_id': {'type': ['string', 'null'], 'format': 'uuid'},
+        'version_id': {'type': ['string', 'null'], 'format': 'uuid'},
+        'task_ids': {'type': 'array', 'items': ID, 'uniqueItems': True},
+        'error_code': {'type': ['string', 'null']},
+    }, [
+        'id', 'upload_id', 'title', 'source_kind', 'ordinal', 'processing_options', 'status',
+        'video_id', 'version_id', 'task_ids', 'error_code',
+    ]),
+    'ImportBatch': obj({
+        'id': ID, 'collection_id': ID,
+        'items': {'type': 'array', 'minItems': 1, 'maxItems': BATCH_LIMIT, 'items': ref('ImportItem')},
+        'counts': obj(
+            {status: {'type': 'integer', 'minimum': 0, 'maximum': BATCH_LIMIT} for status in IMPORT_STATUSES},
+            IMPORT_STATUSES,
+        ),
+    }, ['id', 'collection_id', 'items', 'counts']),
     'Video': obj({'id': ID, 'title': TEXT, 'source_kind': {'enum': ['video', 'subtitle']}, 'active_version_id': {'type': ['string', 'null'], 'format': 'uuid'}, 'status': TEXT, 'capabilities': {'type': 'array', 'items': {'enum': ['text_search', 'text_qa', 'visual_qa', 'visual_search', 'playback']}}}, ['id', 'title', 'source_kind', 'status', 'capabilities']),
     'Version': obj({'id': ID, 'revision': {'type': 'integer', 'minimum': 1}, 'status': TEXT, 'index_builds': {'type': 'array', 'items': {'type': 'object'}}}, ['id', 'revision', 'status', 'index_builds']),
     'Task': obj({'id': ID, 'stage': TEXT, 'status': {'enum': ['queued', 'running', 'retry_wait', 'succeeded', 'failed', 'cancelled']}, 'attempt_count': {'type': 'integer', 'minimum': 0}, 'error_code': {'type': ['string', 'null']}}, ['id', 'stage', 'status', 'attempt_count']),
@@ -43,6 +97,15 @@ schemas = {
     'ExperimentCreate': obj({'dataset_version_id': ID, 'agent_mode': {'enum': ['single', 'multi']}, 'visual_enabled': {'type': 'boolean'}, 'model_config_id': TEXT, 'retrieval_config_id': TEXT, 'graph_revision': TEXT, 'scorer_revision': TEXT}, ['dataset_version_id', 'agent_mode', 'visual_enabled', 'model_config_id', 'retrieval_config_id', 'graph_revision', 'scorer_revision']),
     'Experiment': obj({'id': ID, 'dataset_version_id': ID, 'status': TEXT, 'counts': {'type': 'object'}, 'config_snapshot': {'type': 'object'}, 'results': {'type': 'array', 'items': {'type': 'object'}}}, ['id', 'dataset_version_id', 'status', 'counts', 'config_snapshot']),
 }
+schemas['ImportItem']['oneOf'] = [
+    {'properties': {
+        'video_id': ID, 'version_id': ID, 'status': {'not': {'const': 'awaiting_upload'}},
+    }},
+    {'properties': {
+        'video_id': {'type': 'null'}, 'version_id': {'type': 'null'}, 'task_ids': {'maxItems': 0},
+        'status': {'enum': ['awaiting_upload', 'failed', 'cancelled']},
+    }},
+]
 paths = {}
 
 
@@ -74,7 +137,11 @@ def operation(path, method, name, tag, response=None, body=None, status=200, ide
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true', help='check the committed contract without writing it')
+    args = parser.parse_args()
     schemas.update({'VideoPage': page('Video'), 'VersionPage': page('Version'), 'MessagePage': page('Message'), 'ExperimentPage': page('Experiment')})
+    schemas.update({'CollectionPage': page('Collection'), 'CollectionItemPage': page('CollectionItem')})
     routes = [
         ('/auth/register', 'post', 'register', 'auth', 'User', 'Credentials', 201, False, True),
         ('/auth/login', 'post', 'login', 'auth', 'Token', 'Credentials', 200, False, True),
@@ -103,6 +170,36 @@ def main():
     ]
     for route in routes:
         operation('/api/v1' + route[0], *route[1:])
+    operation('/api/v1/collections', 'post', 'createCollection', 'collections',
+              'Collection', 'CollectionCreate', 201, idempotent=True)
+    operation('/api/v1/collections', 'get', 'listCollections', 'collections', 'CollectionPage')
+    collection = '/api/v1/collections/{collection_id}'
+    operation(collection, 'get', 'getCollection', 'collections', 'Collection')
+    operation(collection, 'patch', 'renameCollection', 'collections', 'Collection', 'CollectionUpdate',
+              description='The submitted revision must match the current collection revision.')
+    operation(collection + '/items', 'get', 'listCollectionItems', 'collections', 'CollectionItemPage',
+              description='Page through accessible members in collection order.')
+    operation(collection + '/items/order', 'patch', 'moveCollectionItem', 'collections',
+              'Collection', 'CollectionMove', description='Move the member before the given member, or to the end when null. A stale revision returns 409.')
+    operation(collection + '/items/{video_id}', 'put', 'addCollectionItem', 'collections', 'Collection',
+              description='Append an existing accessible video. Adding an existing member has no effect.')
+    operation(collection + '/items/{video_id}', 'delete', 'removeCollectionItem', 'collections', status=204,
+              description='Remove a member without deleting the source video.')
+    operation(collection + '/import-batches', 'post', 'createImportBatch', 'imports',
+              'ImportBatch', 'ImportBatchCreate', 201, idempotent=True,
+              description='Register ordered upload intents. Each upload ID must be distinct, owned by the caller and unused.')
+    batch = '/api/v1/import-batches/{batch_id}'
+    item = batch + '/items/{item_id}'
+    operation(batch, 'get', 'getImportBatch', 'imports', 'ImportBatch',
+              description='Return items in submit order and counts calculated from those items.')
+    operation(batch + '/confirm', 'post', 'confirmImportBatch', 'imports', 'ImportBatch', status=202,
+              idempotent=True, description='Confirm eligible items independently. Each response reports per-item state and errors.')
+    operation(item + '/confirm', 'post', 'confirmImportItem', 'imports', 'ImportItem', status=202,
+              idempotent=True, description='Confirm one item using the validated immutable upload bytes.')
+    operation(batch + '/cancel', 'post', 'cancelImportBatch', 'imports', 'ImportBatch', status=202,
+              description='Request cancellation of incomplete items in this batch.')
+    operation(item + '/cancel', 'post', 'cancelImportItem', 'imports', 'ImportItem', status=202,
+              description='Request cancellation of this item without affecting other items.')
     event = operation('/api/v1/runs/{run_id}/events', 'get', 'watchRun', 'runs', description='Durable events: <run_id>:<seq>; token deltas are best effort. See contracts/events.schema.json.')
     event['parameters'].append({'name': 'Last-Event-ID', 'in': 'header', 'schema': {'type': 'string'}})
     event['responses']['200']['content'] = {'text/event-stream': {'schema': {'type': 'string'}}}
@@ -112,10 +209,15 @@ def main():
     comparison = operation('/api/v1/eval/compare', 'get', 'compareExperiments', 'evaluation', description='Only compare runs with the same dataset/material/scorer snapshots; show other config differences explicitly.')
     comparison['parameters'] = [{'name': 'experiment_ids', 'in': 'query', 'required': True, 'style': 'form', 'explode': False, 'schema': {'type': 'array', 'minItems': 2, 'maxItems': 4, 'items': ID}}]
     comparison['responses']['200']['content'] = {'application/json': {'schema': {'type': 'object'}}}
-    document = {'openapi': '3.1.0', 'info': {'title': 'Video Assistant API - preparation contract', 'version': '0.1.0', 'description': 'Contract only; routes are not implemented yet.'}, 'servers': [{'url': 'http://localhost:8080'}], 'security': [{'BearerAuth': []}], 'paths': paths, 'components': {'securitySchemes': {'BearerAuth': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT'}}, 'schemas': schemas}}
+    document = {'openapi': '3.1.0', 'info': {'title': 'Video Assistant API', 'version': '0.2.0', 'description': 'Public interface contract for the video assistant.'}, 'servers': [{'url': 'http://localhost:8080'}], 'security': [{'BearerAuth': []}], 'paths': paths, 'components': {'securitySchemes': {'BearerAuth': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT'}}, 'schemas': schemas}}
     output = ROOT / 'contracts/openapi.json'
+    rendered = json.dumps(document, ensure_ascii=False, indent=2) + '\n'
+    if args.check:
+        if output.read_text('utf-8') != rendered:
+            parser.exit(1, 'OpenAPI is out of date. Run scripts/build_contracts.py.\n')
+        return
     output.parent.mkdir(exist_ok=True)
-    output.write_text(json.dumps(document, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    output.write_text(rendered, encoding='utf-8')
     print('Wrote', len(paths), 'paths and', len(schemas), 'schemas')
 
 

@@ -59,11 +59,14 @@ def main():
             assert str(binding).startswith('127.0.0.1:'), f'{name} exposes non-local port'
         for dependency in service.get('depends_on', {}):
             assert dependency in compose['services'], 'Unknown dependency'
-    sql = (ROOT / 'backend/migrations/000001_initial.up.sql').read_text('utf-8')
-    tables = re.findall(r'CREATE TABLE (\w+)\s*\(', sql)
-    assert len(tables) == len(set(tables))
-    for target in re.findall(r'REFERENCES (\w+)\(', sql):
-        assert target in tables, f'Unknown SQL reference {target}'
+    tables = set()
+    for migration in sorted((ROOT / 'backend/migrations').glob('*.up.sql')):
+        sql = migration.read_text('utf-8')
+        for table in re.findall(r'CREATE TABLE (\w+)\s*\(', sql):
+            assert table not in tables, f'{migration.name}: duplicate table {table}'
+            tables.add(table)
+        for target in re.findall(r'(?:REFERENCES|ALTER TABLE) (\w+)', sql):
+            assert target in tables, f'{migration.name}: unknown table {target}'
     for filename in [ROOT / 'README.md', *list((ROOT / 'docs').glob('*.md'))]:
         text = filename.read_text('utf-8')
         assert text.count('```') % 2 == 0, f'Unclosed code block in {filename.name}'

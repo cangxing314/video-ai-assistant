@@ -51,6 +51,8 @@ Compose 使用 MinIO 同时提供 Milvus 的独立内部存储桶与应用的 `v
 
 测试向量只用于链路与故障测试，不能作为真实语义检索效果。开发时先接真实 Embedding，再补摘要/章节；实际运行时有效字幕就绪后，摘要/章节与索引构建分别执行，摘要不依赖 Milvus 成功。随后增加视频转写、视觉和多 Agent。
 
+合集与导入契约验证可运行 `python scripts/build_contracts.py --check` 和 `python -m unittest discover -s scripts -p test_import_contract.py`。迁移测试使用隔离的本机 MySQL 实例。设置 `IMPORT_TEST_MYSQL_PORT`，需要时设置 `IMPORT_TEST_MYSQL_USER` 和 `IMPORT_TEST_MYSQL_PASSWORD`，再执行 `python -m unittest discover -s scripts -p test_import_migration.py`。该测试仅创建、使用和清理随机命名的测试库。
+
 ## 范围冻结
 
 首版顺序遵循 [实施计划](implementation-plan.md)。本地上传闭环完成后试接 B 站单视频链接。全库综合问答和多平台导入属于后续增强。
