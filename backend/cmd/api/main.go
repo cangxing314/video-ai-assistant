@@ -1,0 +1,112 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/go-sql-driver/mysql"
+	gormmysql "gorm.io/driver/mysql"
+	"gorm.io/gorm"
+	gormlog "gorm.io/gorm/logger"
+
+	"videoassistant/backend/internal/apiserver"
+	"videoassistant/backend/internal/auth"
+	"videoassistant/backend/internal/collections"
+	"videoassistant/backend/internal/config"
+	"videoassistant/backend/migrations"
+)
+
+func main() {
+	envFile := flag.String("env-file", "../.env", "path to a local KEY=VALUE file")
+	migrationOnly := flag.Bool("migrate-only", false, "apply schema migrations and exit")
+	flag.Parse()
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, *envFile, *migrationOnly, logger); err != nil {
+		logger.Error("api stopped", "error", err.Error())
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, envFile string, migrationOnly bool, logger *slog.Logger) error {
+	cfg, err := config.Load(envFile, migrationOnly)
+	if err != nil {
+		return err
+	}
+	if migrationOnly {
+		cfg.MySQL.MultiStatements = true
+		cfg.MySQL.ReadTimeout = 0
+	}
+	connector, err := mysql.NewConnector(cfg.MySQL)
+	if err != nil {
+		return err
+	}
+	sqlDB := sql.OpenDB(connector)
+	defer sqlDB.Close()
+	sqlDB.SetMaxOpenConns(16)
+	sqlDB.SetMaxIdleConns(4)
+	sqlDB.SetConnMaxLifetime(5 * time.Minute)
+
+	if migrationOnly {
+		if err := migrations.Apply(ctx, sqlDB); err != nil {
+			return fmt.Errorf("migrate database: %w", err)
+		}
+		logger.Info("database migrations applied")
+		return nil
+	}
+	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	err = migrations.Check(startup, sqlDB)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("verify database schema (run with -migrate-only): %w", err)
+	}
+	db, err := gorm.Open(gormmysql.New(gormmysql.Config{Conn: sqlDB}), &gorm.Config{
+		Logger: gormlog.Default.LogMode(gormlog.Silent),
+	})
+	if err != nil {
+		return fmt.Errorf("open application database: %w", err)
+	}
+	authService, err := auth.NewService(auth.NewRepository(db), cfg.SigningKey)
+	if err != nil {
+		return err
+	}
+	collectionService := collections.NewService(collections.NewRepository(db), cfg.SigningKey)
+	gin.SetMode(gin.ReleaseMode)
+	api := &http.Server{
+		Addr: cfg.Address, Handler: apiserver.New(authService, collectionService, sqlDB.PingContext, logger),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
+		WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
+	}
+	listener, err := net.Listen("tcp", api.Addr)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	stopped := make(chan error, 1)
+	logger.Info("api listening", "address", listener.Addr().String())
+	go func() {
+		stopped <- api.Serve(listener)
+	}()
+	select {
+	case err := <-stopped:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return api.Shutdown(shutdown)
+	}
+}

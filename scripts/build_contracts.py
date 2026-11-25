@@ -119,7 +119,7 @@ def operation(path, method, name, tag, response=None, body=None, status=200, ide
         if part.startswith('{'):
             parameters.append({'name': part[1:-1], 'in': 'path', 'required': True, 'schema': ID})
     if idempotent:
-        parameters.append({'name': 'Idempotency-Key', 'in': 'header', 'required': True, 'schema': {'type': 'string', 'minLength': 1, 'maxLength': 191}})
+        parameters.append({'name': 'Idempotency-Key', 'in': 'header', 'required': True, 'schema': {'type': 'string', 'minLength': 1, 'maxLength': 191, 'pattern': '^[!-~]+$'}})
     if method == 'get' and status == 200 and name.startswith('list'):
         parameters += [{'name': 'cursor', 'in': 'query', 'schema': {'type': 'string'}}, {'name': 'limit', 'in': 'query', 'schema': {'type': 'integer', 'minimum': 1, 'maximum': 100, 'default': 20}}]
     result = {'description': 'Success'}
@@ -142,6 +142,7 @@ def main():
     args = parser.parse_args()
     schemas.update({'VideoPage': page('Video'), 'VersionPage': page('Version'), 'MessagePage': page('Message'), 'ExperimentPage': page('Experiment')})
     schemas.update({'CollectionPage': page('Collection'), 'CollectionItemPage': page('CollectionItem')})
+    schemas['Health'] = obj({'status': {'const': 'ok'}}, ['status'])
     routes = [
         ('/auth/register', 'post', 'register', 'auth', 'User', 'Credentials', 201, False, True),
         ('/auth/login', 'post', 'login', 'auth', 'Token', 'Credentials', 200, False, True),
@@ -170,6 +171,14 @@ def main():
     ]
     for route in routes:
         operation('/api/v1' + route[0], *route[1:])
+    operation('/health/live', 'get', 'checkLiveness', 'health', 'Health', public=True,
+              description='Check whether the API process is serving requests.')
+    readiness = operation('/health/ready', 'get', 'checkReadiness', 'health', 'Health', public=True,
+                          description='Check whether the database is reachable.')
+    readiness['responses']['503'] = {
+        'description': 'Database is unavailable.',
+        'content': {'application/json': {'schema': ref('Error')}},
+    }
     operation('/api/v1/collections', 'post', 'createCollection', 'collections',
               'Collection', 'CollectionCreate', 201, idempotent=True)
     operation('/api/v1/collections', 'get', 'listCollections', 'collections', 'CollectionPage')
@@ -209,7 +218,7 @@ def main():
     comparison = operation('/api/v1/eval/compare', 'get', 'compareExperiments', 'evaluation', description='Only compare runs with the same dataset/material/scorer snapshots; show other config differences explicitly.')
     comparison['parameters'] = [{'name': 'experiment_ids', 'in': 'query', 'required': True, 'style': 'form', 'explode': False, 'schema': {'type': 'array', 'minItems': 2, 'maxItems': 4, 'items': ID}}]
     comparison['responses']['200']['content'] = {'application/json': {'schema': {'type': 'object'}}}
-    document = {'openapi': '3.1.0', 'info': {'title': 'Video Assistant API', 'version': '0.2.0', 'description': 'Public interface contract for the video assistant.'}, 'servers': [{'url': 'http://localhost:8080'}], 'security': [{'BearerAuth': []}], 'paths': paths, 'components': {'securitySchemes': {'BearerAuth': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT'}}, 'schemas': schemas}}
+    document = {'openapi': '3.1.0', 'info': {'title': 'Video Assistant API', 'version': '0.2.1', 'description': 'Public interface contract for the video assistant.'}, 'servers': [{'url': 'http://localhost:8080'}], 'security': [{'BearerAuth': []}], 'paths': paths, 'components': {'securitySchemes': {'BearerAuth': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT'}}, 'schemas': schemas}}
     output = ROOT / 'contracts/openapi.json'
     rendered = json.dumps(document, ensure_ascii=False, indent=2) + '\n'
     if args.check:

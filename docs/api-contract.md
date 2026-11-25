@@ -5,12 +5,13 @@
 ## 公共约定
 
 - `/api/v1`，UTF-8 JSON，外部 UUID，时间戳 ISO 8601 UTC，媒体时间为原文件轴上的毫秒。
-- 登录获得短期 Bearer access token。内部服务凭证与用户 token 分开；内部接口不直接对浏览器开放。
+- 登录获得有效期 30 分钟的 Bearer access token。受保护接口校验签名、签发方、受众、到期时间与当前账号状态。内部服务凭证与用户 token 分开。
 - 资产不存在与不可访问统一返回 404；登录无效 401；范围/额度策略拒绝使用稳定错误码。
 - 列表使用 cursor/limit，默认20、最大100，排序包含稳定 ID。游标属于用户与过滤条件，不能跨范围复用。
-- 创建上传、确认视频、创建会话、提问、发起分析、数据集导入、创建实验、重跑任务携带 `Idempotency-Key`。
+- 创建合集、上传、确认视频、创建会话、提问、发起分析、数据集导入、创建实验、重跑任务携带 `Idempotency-Key`。键使用 1 至 191 个无空格的可打印 ASCII 字符。
 - 幂等键作用域为用户+接口+Key，绑定规范化请求摘要。相同内容返回原逻辑资源；不同内容返回409。有效期后重用规则需明确，首版默认按24小时保留记录。
 - 返回202的接口表示已接受任务，使用 run/task查询最终状态；HTTP成功不代表模型已完成。
+- 健康检查位于 `/health/live` 和 `/health/ready`。后者检查数据库连通性，故障时返回 503。
 
 错误结构：`{request_id, error: {code, message, details?}}`。稳定错误码候选：VALIDATION_ERROR、UNAUTHENTICATED、NOT_FOUND、IDEMPOTENCY_CONFLICT、REVISION_CONFLICT、CONVERSATION_BUSY、CAPABILITY_NOT_READY、QUOTA_EXCEEDED、DEPENDENCY_UNAVAILABLE、RUN_CANCELLED。
 
@@ -23,6 +24,8 @@
 `POST /videos` 支持直接确认一个上传。省略处理选项时默认准备问答索引，便于沿用原字幕检索链路。批量导入要求逐项提供选项，必要依赖由 Go 规划。索引验证发布后才开放检索能力。
 
 ## 合集与批量导入
+
+合集列表按 UUID 分页，成员列表按位置分页。游标绑定当前账号与查询范围，成员游标的合集版本过期时返回 409。
 
 - 合集成员按 position 分页。重命名与移动要求当前 revision，过期返回 409。移动时填写目标成员及其新的后继，后继为 null 表示移到末尾。成员增减和实际重排更新 revision。移出成员只改变合集关系。
 - `POST /collections/{collection_id}/import-batches` 注册 1 至 10 项并保留请求顺序。上传 ID 必须互异、归当前用户所有且未被直接确认或其他批次使用。批次注册、整批确认和逐项确认携带 `Idempotency-Key`，同一键与请求重放返回原资源的当前状态。重复上传 ID 返回 409。

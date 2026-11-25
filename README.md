@@ -14,6 +14,7 @@ Go 后端优先、四角色多 Agent 协作的视频助手。当前处于第一�
 4. 在当前 PowerShell 执行 `. ./scripts/activate.ps1`，启用项目内工具与缓存路径。
 5. 执行 `python scripts/check_preparation.py` 验证准备材料。
 6. Docker 引擎可用后执行 `./scripts/infra.ps1 -Action up`；使用 `-Action smoke` 核验基础设施。
+7. 在 `backend` 目录迁移并启动 API。命令见 [Go 后端启动说明](backend/README.md)。
 
 模型密钥只填写本地 `.env`，不要提交。没有真实模型时，先使用仓库自带的合成字幕完成第一条入库链路。
 

@@ -17,10 +17,11 @@ switch ($Action) {
     'smoke' {
         & docker @dockerArgs info --format '{{.ServerVersion}}'
         if ($LASTEXITCODE -ne 0) { throw 'Docker engine unavailable.' }
-        $tableCount = & docker @composeArgs exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" "$MYSQL_DATABASE" --batch --skip-column-names -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE();"'
+        $coreTableQuery = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('users','videos','video_versions','processing_tasks','outbox_events')"
+        $tableCount = & docker @composeArgs exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" "$MYSQL_DATABASE" --batch --skip-column-names -e "$1"' sh $coreTableQuery
         if ($LASTEXITCODE -ne 0) { throw 'MySQL schema probe failed.' }
-        if ("$tableCount".Trim() -ne '24') { throw 'Unexpected MySQL table count; initial migration did not complete.' }
-        Write-Host 'PASS: MySQL initial migration, 24 tables'
+        if ("$tableCount".Trim() -ne '5') { throw 'Expected core MySQL tables are missing.' }
+        Write-Host 'PASS: MySQL core tables available'
         & docker @composeArgs exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -e ping'
         if ($LASTEXITCODE -ne 0) { throw 'Redis probe failed.' }
         & docker @composeArgs exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -e JSON.SET preparation:smoke . true'

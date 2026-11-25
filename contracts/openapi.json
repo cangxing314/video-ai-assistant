@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Video Assistant API",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "description": "Public interface contract for the video assistant."
   },
   "servers": [
@@ -140,7 +140,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 191
+              "maxLength": 191,
+              "pattern": "^[!-~]+$"
             }
           }
         ],
@@ -194,7 +195,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 191
+              "maxLength": 191,
+              "pattern": "^[!-~]+$"
             }
           }
         ],
@@ -486,7 +488,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 191
+              "maxLength": 191,
+              "pattern": "^[!-~]+$"
             }
           }
         ]
@@ -539,7 +542,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 191
+              "maxLength": 191,
+              "pattern": "^[!-~]+$"
             }
           }
         ],
@@ -660,7 +664,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 191
+              "maxLength": 191,
+              "pattern": "^[!-~]+$"
             }
           }
         ],
@@ -723,7 +728,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 191
+              "maxLength": 191,
+              "pattern": "^[!-~]+$"
             }
           }
         ],
@@ -999,7 +1005,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 191
+              "maxLength": 191,
+              "pattern": "^[!-~]+$"
             }
           }
         ],
@@ -1053,7 +1060,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 191
+              "maxLength": 191,
+              "pattern": "^[!-~]+$"
             }
           }
         ],
@@ -1204,6 +1212,82 @@
         ]
       }
     },
+    "/health/live": {
+      "get": {
+        "operationId": "checkLiveness",
+        "tags": [
+          "health"
+        ],
+        "summary": "checkLiveness",
+        "description": "Check whether the API process is serving requests.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "checkReadiness",
+        "tags": [
+          "health"
+        ],
+        "summary": "checkReadiness",
+        "description": "Check whether the database is reachable.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
     "/api/v1/collections": {
       "post": {
         "operationId": "createCollection",
@@ -1242,7 +1326,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 191
+              "maxLength": 191,
+              "pattern": "^[!-~]+$"
             }
           }
         ],
@@ -1656,7 +1741,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 191
+              "maxLength": 191,
+              "pattern": "^[!-~]+$"
             }
           }
         ],
@@ -1762,7 +1848,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 191
+              "maxLength": 191,
+              "pattern": "^[!-~]+$"
             }
           }
         ]
@@ -1824,7 +1911,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 191
+              "maxLength": 191,
+              "pattern": "^[!-~]+$"
             }
           }
         ]
@@ -3404,6 +3492,18 @@
         "required": [
           "items",
           "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "const": "ok"
+          }
+        },
+        "required": [
+          "status"
         ],
         "additionalProperties": false
       }
