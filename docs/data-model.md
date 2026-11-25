@@ -1,0 +1,58 @@
+# 数据模型与一致性规则
+
+首版可执行结构：[000001_initial.up.sql](../backend/migrations/000001_initial.up.sql)。该迁移针对空开发数据库，实际执行结果见 [环境报告](environment-report.md)。
+
+产品范围以 [v0.5](architecture-v0.5.md) 为准，一致性规则沿用 [v0.4](architecture-v0.4.md)。已执行的初始化迁移作为基线，新增实体使用后续迁移。
+
+## 事实归属
+
+- MySQL：用户、权限、原文件归属、素材/处理版本、片段元数据、任务、会话、笔记、评测、发布指针。
+- Milvus：可重建向量及过滤字段，不独立决定访问权限。
+- 对象存储：视频、字幕、音频、关键帧、Embedding快照、导出文件。Milvus内部桶与业务桶分开。
+- Redis：队列、执行控制与图检查点。必要状态持久化，MySQL可扫描补投未完成任务。
+
+## 关系
+
+用户 → 视频 → 不可变处理版本 → 片段/产物/索引构建。版本+模态在index_publications中指向已核验构建。视频active_version_id指向对用户可见版本。
+
+用户 → 当前视频会话 → 消息 → run → steps/events/outputs → 可编辑note。评测集 → 不可变用例版本 → experiment → 逐例run/result → 多种score。
+
+active_version_id、active_run_id等环状指针避免循环外键，由Go事务检查目标归属/版本并条件更新。外键无法证明video/version/owner跨行对应关系，Go仍必须在同一事务校验，不能只依赖“ID存在”。
+
+## 必须实现的约束
+
+1. 请求幂等唯一：owner+接口scope+Key，绑定请求hash。
+2. 逻辑阶段唯一：version+stage+配置hash，重试产生attempt，不能重复造同一业务阶段。
+3. 索引构建与执行尝试隔离；发布指针只切换到已验证且属于当前版本/模态的build。
+4. 片段时间start>=0、end>start，写入时另检查end<=源时长。
+5. 消息seq、运行事件seq在父资源事务中分配；唯一索引提供最终约束。
+6. 笔记保存`WHERE id=? AND owner_id=? AND revision=?`，成功后revision+1。
+7. 评测case属于实验冻结的数据集版本；SQL中FK不能替代该跨表校验。
+
+## 发布与删除
+
+任务与Outbox同事务写入；Worker产出不可变manifest、Embedding快照与buildID，Milvus写入并核验读取可见性后，MySQL条件发布。MySQL与Milvus之间没有跨库原子事务。
+
+检索先读已发布manifest并带owner/version/build过滤，再回MySQL校验命中片段。如果返回不足，有限补取或返回较少结果。旧构建保留到没有会话/实验引用后清理；用户删除优先，立即阻断访问，再异步清理物理数据。
+
+## Milvus首版集合
+
+每套Embedding维度/模型配置对应集合。字段：主键`vector_id`（buildID与segmentID组成）、`segment_id`、`owner_id`、`version_id`、`index_build_id`、`modality`、`vector`。dimension由真实模型测试确认；环境模板1024是占位参数，烟测使用4维合成向量，不用于语义效果评价。
+
+索引构建重启时复用Embedding产物；新执行权使用新build空间，旧请求即使迟到也不能写入新命名空间。发布后不再覆盖该构建的向量。
+
+## 待实施的数据增量
+
+- 合集和成员记录所有者、顺序及 revision，导入批次和逐项记录保存产物选项、状态、幂等身份和取消结果。
+- 确认上传时把素材版本绑定到写入后不可覆盖的源对象及校验过的 SHA-256。处理和重试均从该版本读取。
+- 合集会话及每轮运行保留范围与发布清单快照，证据读取与导出仍检查当前授权。网页证据独立保存来源、抓取时间及片段。
+- 笔记修改提案绑定基础 revision 和目标内容，用户确认后才尝试应用。合集导出固定成员顺序、笔记 revision 与图片清单。
+
+- 证据：evidences/evidence_links统一字幕、截图、OCR和视觉描述，记录原始来源、父链、版本、时间与实际观察范围；生成笔记不是原视频的原始证据。
+- 笔记：结构化NoteDocument与Markdown分开，块包含evidence_ids和source_grounded/supplementary_explanation/user_edit属性；生成基线与人工稿通过revision关联。
+- 配置：config_revisions及阶段/run的有效配置快照，冻结模型、提示词、检索、模板、图和评分器版本，排除密钥。
+- 尝试：run_attempts及accepted_checkpoint_ref，Redis空间按run+epoch+graph隔离；Go的条件提交决定当前有效检查点与业务结果。
+- 用量：model_call_reservations/usage_events的幂等预占、结算和unknown对账；旧epoch的已发生费用仍可结算。
+- 运维：清理任务、失败归档、限期检索轨迹；人工修改/反馈保留审核和授权标记，不自动转成训练标签。
+
+新增字段、索引与外键在对应里程碑形成迁移和集成验证。独立向量库不会提供跨库原子性；证据、配置和发布指针仍以MySQL为准。

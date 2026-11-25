@@ -1,0 +1,22 @@
+[
+  {
+    "image": "mysql:8.4",
+    "digests": "mysql@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902"
+  },
+  {
+    "image": "redis:8.2",
+    "digests": "redis@sha256:b0b01167ff47bc3868e56a967895a26be4230891a1f42a78ab61cdd227accc8d"
+  },
+  {
+    "image": "quay.io/coreos/etcd:v3.5.25",
+    "digests": "quay.io/coreos/etcd@sha256:52f17f7e56e4f7239f0320dbfcbcc24721163d7d78ae710b466af3254ccf6366"
+  },
+  {
+    "image": "milvusdb/minio:RELEASE.2024-12-18T13-15-44Z",
+    "digests": "milvusdb/minio@sha256:1dce27c494a16bae114774f1cec295493f3613142713130c2d22dd5696be6ad3"
+  },
+  {
+    "image": "milvusdb/milvus:v3.0.5",
+    "digests": "milvusdb/milvus@sha256:b9b79b4a284b41cd12d60abc418310f84621fa4c977d409b38f501519a7ccf8a"
+  }
+]

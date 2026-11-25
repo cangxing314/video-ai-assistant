@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object", "additionalProperties": false,
+  "required": ["case_id", "category", "split", "input", "expected", "provenance"],
+  "properties": {
+    "case_id": {"type": "string", "minLength": 1},
+    "category": {"enum": ["summary", "chapters", "qa", "visual", "note", "insufficient_evidence"]},
+    "split": {"enum": ["development", "holdout"]},
+    "input": {
+      "type": "object", "additionalProperties": false,
+      "required": ["asset_ref", "instruction"],
+      "properties": {
+        "asset_ref": {"type": "string", "minLength": 1},
+        "instruction": {"type": "string", "minLength": 1},
+        "conversation": {"type": "array", "items": {"type": "object", "required": ["role", "content"], "properties": {"role": {"enum": ["user", "assistant"]}, "content": {"type": "string"}}, "additionalProperties": false}}
+      }
+    },
+    "expected": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "keywords": {"type": "array", "items": {"type": "string"}},
+        "must_abstain": {"type": "boolean"},
+        "must_explain_missing_video": {"type": "boolean"},
+        "reference_ranges": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["start_ms", "end_ms"], "properties": {"start_ms": {"type": "integer", "minimum": 0}, "end_ms": {"type": "integer", "minimum": 1}}}},
+        "rubric": {"type": "string", "minLength": 1}
+      },
+      "required": ["rubric"]
+    },
+    "provenance": {"const": "synthetic_fixture"}
+  }
+}
+

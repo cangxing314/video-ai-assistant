@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+.tools/
+.local/
+.venv/
+.idea/
+**/__pycache__/
+**/.pytest_cache/
+node_modules/
+dist/
+coverage/
+*.log
+evaluation/reports/*
+!evaluation/reports/.gitkeep
+deploy/volumes/

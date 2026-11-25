@@ -1,0 +1,15 @@
+{
+  "go": {
+    "url": "https://go.dev/dl/go1.27.4.windows-amd64.zip",
+    "sha256": "178ab98950ac69ab25069307dc6ade79f3816e414cce95b4da166a115cde1e7e",
+    "directory": ".tools\\go1.27.4",
+    "bin": ".tools\\go1.27.4/go/bin",
+    "version": "go1.27.4"
+  },
+  "ffmpeg": {
+    "url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+    "sha256": "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba",
+    "directory": ".tools\\ffmpeg-60f467265b1e",
+    "bin": ".tools/ffmpeg-60f467265b1e/ffmpeg-9.0.2-essentials_build/bin"
+  }
+}

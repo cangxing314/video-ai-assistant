@@ -1,0 +1,7 @@
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+langgraph>=1.0.10,<2
+langgraph-checkpoint-redis>=0.5.2,<0.6
+httpx>=0.28,<1
+PyMySQL[rsa]>=1.1,<2
+

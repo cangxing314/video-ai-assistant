@@ -1,0 +1,11 @@
+{
+  "cache-basics": {
+    "kind": "subtitle",
+    "path": "evaluation/fixtures/cache-basics.srt",
+    "duration_ms": 32000,
+    "provenance": "synthetic_fixture",
+    "has_video": false,
+    "description": "自编的合成字幕，仅供链路与评测格式验证；并非真实用户数据或完整知识正确性基准。"
+  }
+}
+

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://video-assistant.local/contracts/events.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "seq", "type", "execution_epoch", "payload", "created_at"],
+  "properties": {
+    "run_id": {"type": "string", "format": "uuid"},
+    "seq": {"type": "integer", "minimum": 1},
+    "type": {"enum": ["run.started", "step.started", "step.completed", "evidence.found", "run.retrying", "run.cancel_requested", "run.completed", "run.partially_completed", "run.failed", "run.cancelled", "run.timed_out"]},
+    "execution_epoch": {"type": "integer", "minimum": 1},
+    "payload": {"type": "object"},
+    "created_at": {"type": "string", "format": "date-time"}
+  }
+}
+

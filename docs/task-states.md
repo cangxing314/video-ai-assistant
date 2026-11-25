@@ -1,0 +1,43 @@
+# 任务、运行与恢复状态
+
+## 固定处理阶段
+
+`queued → running → succeeded`；可重试错误进入`retry_wait → queued`；不可恢复或重试耗尽进入`failed`；取消进入`cancelled`。
+
+阶段依赖：文件校验 → 字幕导入/转写 → 有效字幕。此后摘要、章节和分段/Embedding分别执行，只有检索分支继续构建 → 核验 → 发布。摘要不等待索引；视觉增强、笔记按各自产物依赖执行。每种能力分别记录状态，不能用一个video.ready掩盖差异。
+
+阶段冻结输入、上游产物、effective_config、模型/提示词/解析器版本和复用键。重试沿用原快照，仅重跑失效阶段及受影响下游；显式改变配置才生成新版本。章节迟到不静默改写稳定segment ID。
+
+## 交互运行
+
+`queued → running → succeeded / partially_succeeded / failed / timed_out`。
+
+取消：queued可直接cancelled；running先写cancel_requested，再停止后续调用并传播给Python/子进程，清理后cancelled。终态不可被迟到结果回写为成功。已交给供应商的请求可能继续消耗额度，记录实际结果。
+
+## 执行权
+
+Go在MySQL保存递增epoch、租约、attempt和heartbeat。取得执行权与状态修改必须条件更新；旧epoch的新工具请求、业务事件和结果被拒绝。Python不持有业务MySQL命名锁。
+
+检查点空间按run_id+epoch+graph_revision隔离。Python只写本尝试空间，Go只接受有效epoch的完整检查点回执并记录accepted_checkpoint_ref。新尝试恢复Go已接受且版本兼容的检查点，再写新空间；旧图迟到不能污染新尝试。跨尝试恢复适配须保留完整CheckpointTuple、metadata和pending writes并通过实际中断测试，无法验证时明确失败或重跑可幂等步骤。
+
+接受的checkpoint_ref指向在一致提交边界封存的不可变恢复包，包含内容摘要与版本；不指向仍可追加pending writes的活跃Redis键。快照导出、持久化、条件接受和恢复分别验证。
+
+租约丢失主动停机，但正确性不能依赖旧进程立即退出。外部请求可能继续计费；已存在reservation的迟到用量允许幂等结算，不能被“拒绝旧epoch”一起丢弃。
+
+## 重试分层
+
+- 连接中断、可恢复限流、依赖短暂不可用：指数退避、抖动、有限次数。
+- 输入格式、权限、素材删除、维度不匹配：明确失败，不能无脑重试。
+- 外部请求结果未知：优先查询/复用供应商请求ID或已保存产物；重试可能重复计费，记录不确定性。
+- Asynq重投只代表需要重新检查任务，业务阶段是否继续由MySQL状态判断。
+
+## 队列、巡检与模型额度
+
+ingest、interactive、evaluation各自有独立Worker和并发上限，初始2/2/1，仅作为开发配置。模型供应商总额度还需要跨Worker预占；队列并发不等于全局模型并发。
+
+维护入口独立低并发运行，负责Outbox补投、卡住任务巡检和清理。巡检结合心跳与实际排队/活动记录，不能把队列积压当成Worker死亡；重试耗尽保留失败归档与受控重跑记录。
+
+Go统一约束Python推理和Go侧ASR/Embedding/视觉调用。模型调用以reservation_id幂等预占次数、并发与预算，按实际或标注的估算用量结算。结果未知进入unknown待对账；租约超时不直接证明供应商停止，也不自动按零费用退回全部额度。
+
+离线评测取消停止派发新用例，处理已运行用例的取消结果；失败/超时/取消不从报告分母消失。
+
