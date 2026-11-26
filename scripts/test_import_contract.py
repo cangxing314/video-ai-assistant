@@ -62,6 +62,14 @@ class ImportContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             validator.validate({**options, 'content_type': 'text/vtt'})
 
+    def test_task_cancellation_has_an_explicit_intermediate_status(self):
+        operation = SPEC['paths']['/api/v1/tasks/{task_id}/cancel']['post']
+        schema = operation['responses']['202']['content']['application/json']['schema']
+        validator_for(schema).validate({
+            'id': str(uuid4()), 'stage': 'ingest_prepare', 'status': 'cancel_requested',
+            'attempt_count': 1, 'cancel_requested': True, 'error_code': None,
+        })
+
     def test_batch_response_reports_success_and_failure_separately(self):
         operation = SPEC['paths']['/api/v1/import-batches/{batch_id}/confirm']['post']
         schema = operation['responses']['202']['content']['application/json']['schema']

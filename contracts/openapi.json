@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Video Assistant API",
-    "version": "0.2.2",
+    "version": "0.2.3",
     "description": "Public interface contract for the video assistant."
   },
   "servers": [
@@ -490,6 +490,49 @@
               "minLength": 1,
               "maxLength": 191,
               "pattern": "^[!-~]+$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/cancel": {
+      "post": {
+        "operationId": "cancelTask",
+        "tags": [
+          "tasks"
+        ],
+        "summary": "cancelTask",
+        "description": "",
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
             }
           }
         ]
@@ -2897,6 +2940,14 @@
                 "playback"
               ]
             }
+          },
+          "task_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "uniqueItems": true
           }
         },
         "required": [
@@ -2904,7 +2955,8 @@
           "title",
           "source_kind",
           "status",
-          "capabilities"
+          "capabilities",
+          "task_ids"
         ],
         "additionalProperties": false
       },
@@ -2956,6 +3008,7 @@
               "retry_wait",
               "succeeded",
               "failed",
+              "cancel_requested",
               "cancelled"
             ]
           },
@@ -2968,13 +3021,17 @@
               "string",
               "null"
             ]
+          },
+          "cancel_requested": {
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "stage",
           "status",
-          "attempt_count"
+          "attempt_count",
+          "cancel_requested"
         ],
         "additionalProperties": false
       },

@@ -1,0 +1,359 @@
+package tasks
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"videoassistant/backend/internal/idempotency"
+)
+
+const (
+	StagePrepare = "ingest_prepare"
+	EventType    = "ingest.requested"
+	maxRetries   = 2
+)
+
+var (
+	ErrNotFound     = errors.New("resource not found")
+	ErrNotRetryable = errors.New("only failed processing tasks can be retried")
+	ErrLeaseLost    = errors.New("task lease is no longer valid")
+)
+
+type Task struct {
+	ID              string  `json:"id"`
+	Stage           string  `json:"stage"`
+	Status          string  `json:"status"`
+	AttemptCount    uint64  `json:"attempt_count"`
+	ErrorCode       *string `json:"error_code"`
+	CancelRequested bool    `json:"cancel_requested"`
+}
+
+type taskRow struct {
+	Task
+	OwnerID        string
+	VersionID      string
+	DispatchID     *string
+	ExecutionEpoch uint64
+	RetryCount     uint
+	LeaseExpiresAt *time.Time
+}
+
+type Delivery struct {
+	TaskID  string `json:"task_id"`
+	EventID string `json:"event_id"`
+}
+
+type Attempt struct {
+	Delivery
+	ID        string
+	Stage     string
+	Epoch     uint64
+	VersionID string
+	SourceKey string
+	Digest    string
+	Size      int64
+}
+
+type Outcome struct {
+	ErrorCode string
+	Retryable bool
+}
+
+type Repository struct {
+	db *gorm.DB
+}
+
+func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
+
+func CreateInitial(tx *gorm.DB, owner, version, digest string) error {
+	task, event := uuid.NewString(), uuid.NewString()
+	if err := tx.Table("processing_tasks").Create(map[string]any{
+		"id": task, "owner_id": owner, "version_id": version, "stage": StagePrepare,
+		"config_sha256": digest, "dispatch_id": event,
+	}).Error; err != nil {
+		return err
+	}
+	return insertEvent(tx, task, version, event)
+}
+
+func insertEvent(tx *gorm.DB, task, version, event string) error {
+	if err := tx.Table("outbox_events").Create(map[string]any{
+		"id": event, "event_type": EventType, "aggregate_id": task,
+		"payload": string(marshalJSON(map[string]string{"task_id": task, "version_id": version})),
+	}).Error; err != nil {
+		return err
+	}
+	return nil
+}
+
+func (r *Repository) Get(ctx context.Context, owner, id string) (Task, error) {
+	var task Task
+	err := r.db.WithContext(ctx).Table("processing_tasks AS t").Select("t.*").
+		Joins("JOIN video_versions AS vv ON vv.id = t.version_id").
+		Joins("JOIN videos AS v ON v.id = vv.video_id AND v.deleted_at IS NULL").
+		Where("t.owner_id = ? AND t.id = ?", owner, id).Take(&task).Error
+	return task, notFound(err)
+}
+
+func (r *Repository) Claim(ctx context.Context, delivery Delivery, lease time.Duration) (*Attempt, error) {
+	var claimed *Attempt
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		task, err := lockTask(tx, delivery.TaskID)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if task.Status != "queued" || task.DispatchID == nil || *task.DispatchID != delivery.EventID {
+			return nil
+		}
+		now, err := databaseTime(tx)
+		if err != nil {
+			return err
+		}
+		source, err := sourceFor(tx, task)
+		if err != nil {
+			return err
+		}
+		if task.CancelRequested || source.DeletedAt != nil {
+			return changeStatus(tx, task, "cancelled", "", map[string]any{"cancel_requested": true})
+		}
+		attempt := Attempt{Delivery: delivery, ID: uuid.NewString(), Stage: task.Stage, Epoch: task.ExecutionEpoch + 1,
+			VersionID: task.VersionID, SourceKey: source.SourceKey, Digest: source.Digest, Size: source.Size}
+		if err := changeStatus(tx, task, "running", "", map[string]any{
+			"attempt_count": task.AttemptCount + 1, "execution_epoch": attempt.Epoch,
+			"lease_expires_at": now.Add(lease), "next_retry_at": nil,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Table("task_attempts").Create(map[string]any{
+			"id": attempt.ID, "task_id": task.ID, "attempt_no": task.AttemptCount + 1,
+			"execution_epoch": attempt.Epoch, "status": "running", "heartbeat_at": now,
+		}).Error; err != nil {
+			return err
+		}
+		claimed = &attempt
+		return nil
+	})
+	return claimed, err
+}
+
+func (r *Repository) Renew(ctx context.Context, attempt Attempt, lease time.Duration) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		changed := tx.Table("processing_tasks").Where(`id = ? AND execution_epoch = ? AND status = 'running'
+			AND cancel_requested = FALSE AND lease_expires_at > UTC_TIMESTAMP(6)`, attempt.TaskID, attempt.Epoch).
+			Update("lease_expires_at", gorm.Expr("TIMESTAMPADD(MICROSECOND, ?, UTC_TIMESTAMP(6))", lease.Microseconds()))
+		if changed.Error != nil {
+			return changed.Error
+		}
+		if changed.RowsAffected != 1 {
+			return ErrLeaseLost
+		}
+		return tx.Table("task_attempts").Where("id = ?", attempt.ID).
+			Update("heartbeat_at", gorm.Expr("UTC_TIMESTAMP(6)")).Error
+	})
+}
+
+func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcome) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		task, err := lockTask(tx, attempt.TaskID)
+		if err != nil {
+			return err
+		}
+		now, err := databaseTime(tx)
+		if err != nil {
+			return err
+		}
+		if !running(task) || task.ExecutionEpoch != attempt.Epoch || !task.LeaseExpiresAt.After(now) {
+			return ErrLeaseLost
+		}
+		source, err := sourceFor(tx, task)
+		if err != nil {
+			return err
+		}
+		if task.CancelRequested || source.DeletedAt != nil {
+			if err := closeAttempt(tx, task, now, "cancelled", ""); err != nil {
+				return err
+			}
+			return changeStatus(tx, task, "cancelled", "", map[string]any{"lease_expires_at": nil, "cancel_requested": true})
+		}
+		if outcome.ErrorCode != "" {
+			if err := closeAttempt(tx, task, now, "failed", outcome.ErrorCode); err != nil {
+				return err
+			}
+			return failTask(tx, task, now, outcome)
+		}
+		if err := tx.Table("artifacts").Clauses(clause.OnConflict{DoUpdates: []clause.Assignment{
+			{Column: clause.Column{Name: "id"}, Value: clause.Column{Name: "id"}},
+		}}).Create(map[string]any{
+			"id": uuid.NewString(), "version_id": task.VersionID, "kind": "source_verified", "logical_key": "original",
+			"object_key": source.SourceKey, "sha256": source.Digest,
+			"metadata": string(marshalJSON(map[string]int64{"size_bytes": source.Size})),
+		}).Error; err != nil {
+			return err
+		}
+		if err := closeAttempt(tx, task, now, "succeeded", ""); err != nil {
+			return err
+		}
+		return changeStatus(tx, task, "succeeded", "", map[string]any{"lease_expires_at": nil})
+	})
+}
+
+func lockTask(tx *gorm.DB, id string) (taskRow, error) {
+	var task taskRow
+	err := tx.Table("processing_tasks").Where("id = ?", id).
+		Clauses(clause.Locking{Strength: "UPDATE"}).Take(&task).Error
+	return task, notFound(err)
+}
+
+type sourceRow struct {
+	SourceKey string
+	Digest    string
+	Size      int64
+	DeletedAt *time.Time
+}
+
+func sourceFor(tx *gorm.DB, task taskRow) (sourceRow, error) {
+	var video struct {
+		VideoID   string
+		DeletedAt *time.Time
+	}
+	err := tx.Table("videos AS v").Select("v.id AS video_id, v.deleted_at").
+		Joins("JOIN video_versions AS vv ON vv.video_id = v.id").
+		Where("v.owner_id = ? AND vv.id = ?", task.OwnerID, task.VersionID).
+		Clauses(clause.Locking{Strength: "UPDATE"}).Take(&video).Error
+	if err != nil {
+		return sourceRow{}, notFound(err)
+	}
+	source := sourceRow{DeletedAt: video.DeletedAt}
+	if video.DeletedAt != nil {
+		return source, nil
+	}
+	// A missing binding is handled by the worker as a permanent input error.
+	err = tx.Table("video_version_sources AS s").Select("u.source_object_key AS source_key, vv.content_sha256 AS digest, u.size_bytes AS size").
+		Joins("JOIN upload_intents AS u ON u.id = s.upload_id").
+		Joins("JOIN video_versions AS vv ON vv.id = s.version_id").
+		Where("s.version_id = ? AND s.owner_id = ?", task.VersionID, task.OwnerID).Scan(&source).Error
+	return source, err
+}
+
+func changeStatus(tx *gorm.DB, task taskRow, status, code string, fields map[string]any) error {
+	fields["status"], fields["error_code"] = status, optionalCode(code)
+	if err := tx.Table("processing_tasks").Where("id = ? AND owner_id = ?", task.ID, task.OwnerID).Updates(fields).Error; err != nil {
+		return err
+	}
+	return tx.Table("import_items").Where("owner_id = ? AND version_id = ?", task.OwnerID, task.VersionID).
+		Updates(map[string]any{"status": status, "error_code": optionalCode(code)}).Error
+}
+
+func closeAttempt(tx *gorm.DB, task taskRow, now time.Time, status, code string) error {
+	fields := map[string]any{"status": status, "finished_at": now}
+	if code != "" {
+		fields["error_detail"] = string(marshalJSON(map[string]string{"code": code}))
+	}
+	return tx.Table("task_attempts").Where("task_id = ? AND execution_epoch = ?", task.ID, task.ExecutionEpoch).Updates(fields).Error
+}
+
+func failTask(tx *gorm.DB, task taskRow, now time.Time, outcome Outcome) error {
+	fields := map[string]any{"lease_expires_at": nil, "next_retry_at": nil}
+	if !outcome.Retryable || task.RetryCount >= maxRetries {
+		return changeStatus(tx, task, "failed", outcome.ErrorCode, fields)
+	}
+	fields["retry_count"] = task.RetryCount + 1
+	fields["next_retry_at"] = now.Add((3 * time.Second) << task.RetryCount)
+	return changeStatus(tx, task, "retry_wait", outcome.ErrorCode, fields)
+}
+
+func requeue(tx *gorm.DB, task taskRow, resetBudget bool) error {
+	event := uuid.NewString()
+	if err := insertEvent(tx, task.ID, task.VersionID, event); err != nil {
+		return err
+	}
+	fields := map[string]any{"dispatch_id": event, "next_retry_at": nil, "lease_expires_at": nil}
+	if resetBudget {
+		fields["retry_count"] = 0
+	}
+	return changeStatus(tx, task, "queued", "", fields)
+}
+
+func databaseTime(db *gorm.DB) (time.Time, error) {
+	var now time.Time
+	err := db.Raw("SELECT UTC_TIMESTAMP(6)").Row().Scan(&now)
+	return now, err
+}
+
+func running(task taskRow) bool {
+	return (task.Status == "running" || task.Status == "cancel_requested") && task.LeaseExpiresAt != nil
+}
+
+func optionalCode(code string) any {
+	if code == "" {
+		return nil
+	}
+	return code
+}
+
+func notFound(err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrNotFound
+	}
+	return err
+}
+
+func marshalJSON(value any) []byte {
+	body, _ := json.Marshal(value)
+	return body
+}
+
+func (r *Repository) Retry(ctx context.Context, owner, id, key string) (Task, error) {
+	if err := idempotency.Validate(key); err != nil {
+		return Task{}, err
+	}
+	const scope = "task.retry"
+	digest := idempotency.Digest([]byte(id))
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := idempotency.LockOwner(tx, owner); err != nil {
+			return notFound(err)
+		}
+		now, err := databaseTime(tx)
+		if err != nil {
+			return err
+		}
+		previous, err := idempotency.Lookup(tx, owner, scope, key, digest, now)
+		if err != nil || previous != "" {
+			return err
+		}
+		task, err := lockTask(tx, id)
+		if err != nil {
+			return err
+		}
+		if task.OwnerID != owner {
+			return ErrNotFound
+		}
+		source, err := sourceFor(tx, task)
+		if err != nil {
+			return err
+		}
+		if source.DeletedAt != nil {
+			return ErrNotFound
+		}
+		if task.Status != "failed" {
+			return ErrNotRetryable
+		}
+		if err := requeue(tx, task, true); err != nil {
+			return err
+		}
+		return idempotency.Remember(tx, owner, scope, key, digest, id, now)
+	})
+	if err != nil {
+		return Task{}, err
+	}
+	return r.Get(ctx, owner, id)
+}

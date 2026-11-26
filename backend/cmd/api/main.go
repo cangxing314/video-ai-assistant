@@ -26,6 +26,7 @@ import (
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/storage"
+	"videoassistant/backend/internal/tasks"
 	"videoassistant/backend/migrations"
 )
 
@@ -95,7 +96,7 @@ func run(ctx context.Context, envFile string, migrationOnly bool, logger *slog.L
 	})
 	gin.SetMode(gin.ReleaseMode)
 	api := &http.Server{
-		Addr: cfg.Address, Handler: apiserver.New(authService, collectionService, uploadService, sqlDB.PingContext, logger),
+		Addr: cfg.Address, Handler: apiserver.New(authService, collectionService, uploadService, tasks.NewRepository(db), sqlDB.PingContext, logger),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Minute,
 		WriteTimeout: 5*time.Minute + 15*time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
 	}

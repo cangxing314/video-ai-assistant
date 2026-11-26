@@ -64,6 +64,7 @@ type Video struct {
 	ActiveVersionID *string  `json:"active_version_id"`
 	Status          string   `json:"status" gorm:"-"`
 	Capabilities    []string `json:"capabilities" gorm:"-"`
+	TaskIDs         []string `json:"task_ids" gorm:"-"`
 }
 
 type Item struct {

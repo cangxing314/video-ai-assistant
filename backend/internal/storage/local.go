@@ -99,6 +99,15 @@ func (s *Local) OpenSource(key string) (*os.File, error) {
 	return os.Open(path)
 }
 
+func (s *Local) VerifySource(ctx context.Context, key string, size int64, digest []byte) error {
+	file, err := s.OpenSource(key)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return copyVerified(ctx, io.Discard, file, size, digest)
+}
+
 func (s *Local) objectPath(key, namespace string) (string, error) {
 	id, ok := strings.CutPrefix(key, namespace+"/")
 	parsed, err := uuid.Parse(id)

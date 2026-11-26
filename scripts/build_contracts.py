@@ -77,9 +77,9 @@ schemas = {
             IMPORT_STATUSES,
         ),
     }, ['id', 'collection_id', 'items', 'counts']),
-    'Video': obj({'id': ID, 'title': TEXT, 'source_kind': {'enum': ['video', 'subtitle']}, 'active_version_id': {'type': ['string', 'null'], 'format': 'uuid'}, 'status': TEXT, 'capabilities': {'type': 'array', 'items': {'enum': ['text_search', 'text_qa', 'visual_qa', 'visual_search', 'playback']}}}, ['id', 'title', 'source_kind', 'status', 'capabilities']),
+    'Video': obj({'id': ID, 'title': TEXT, 'source_kind': {'enum': ['video', 'subtitle']}, 'active_version_id': {'type': ['string', 'null'], 'format': 'uuid'}, 'status': TEXT, 'capabilities': {'type': 'array', 'items': {'enum': ['text_search', 'text_qa', 'visual_qa', 'visual_search', 'playback']}}, 'task_ids': {'type': 'array', 'items': ID, 'uniqueItems': True}}, ['id', 'title', 'source_kind', 'status', 'capabilities', 'task_ids']),
     'Version': obj({'id': ID, 'revision': {'type': 'integer', 'minimum': 1}, 'status': TEXT, 'index_builds': {'type': 'array', 'items': {'type': 'object'}}}, ['id', 'revision', 'status', 'index_builds']),
-    'Task': obj({'id': ID, 'stage': TEXT, 'status': {'enum': ['queued', 'running', 'retry_wait', 'succeeded', 'failed', 'cancelled']}, 'attempt_count': {'type': 'integer', 'minimum': 0}, 'error_code': {'type': ['string', 'null']}}, ['id', 'stage', 'status', 'attempt_count']),
+    'Task': obj({'id': ID, 'stage': TEXT, 'status': {'enum': ['queued', 'running', 'retry_wait', 'succeeded', 'failed', 'cancel_requested', 'cancelled']}, 'attempt_count': {'type': 'integer', 'minimum': 0}, 'error_code': {'type': ['string', 'null']}, 'cancel_requested': {'type': 'boolean'}}, ['id', 'stage', 'status', 'attempt_count', 'cancel_requested']),
     'ConversationCreate': obj({'version_id': ID}, ['version_id']),
     'Conversation': obj({'id': ID, 'video_id': ID, 'version_id': ID}, ['id', 'video_id', 'version_id']),
     'MessageCreate': obj({'content': {'type': 'string', 'minLength': 1, 'maxLength': 8000}, 'playback_ms': {'type': 'integer', 'minimum': 0}}, ['content']),
@@ -158,6 +158,7 @@ def main():
         ('/videos/{video_id}/versions', 'get', 'listVersions', 'data', 'VersionPage'),
         ('/tasks/{task_id}', 'get', 'getTask', 'tasks', 'Task'),
         ('/tasks/{task_id}/retry', 'post', 'retryTask', 'tasks', 'Task', None, 202, True),
+        ('/tasks/{task_id}/cancel', 'post', 'cancelTask', 'tasks', 'Task', None, 202),
         ('/videos/{video_id}/conversations', 'post', 'createConversation', 'chat', 'Conversation', 'ConversationCreate', 201, True),
         ('/conversations/{conversation_id}/messages', 'get', 'listMessages', 'chat', 'MessagePage'),
         ('/conversations/{conversation_id}/messages', 'post', 'askVideo', 'chat', 'RunAccepted', 'MessageCreate', 202, True),
@@ -232,7 +233,7 @@ def main():
     comparison = operation('/api/v1/eval/compare', 'get', 'compareExperiments', 'evaluation', description='Only compare runs with the same dataset/material/scorer snapshots; show other config differences explicitly.')
     comparison['parameters'] = [{'name': 'experiment_ids', 'in': 'query', 'required': True, 'style': 'form', 'explode': False, 'schema': {'type': 'array', 'minItems': 2, 'maxItems': 4, 'items': ID}}]
     comparison['responses']['200']['content'] = {'application/json': {'schema': {'type': 'object'}}}
-    document = {'openapi': '3.1.0', 'info': {'title': 'Video Assistant API', 'version': '0.2.2', 'description': 'Public interface contract for the video assistant.'}, 'servers': [{'url': 'http://localhost:8080'}], 'security': [{'BearerAuth': []}], 'paths': paths, 'components': {'securitySchemes': {'BearerAuth': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT'}}, 'schemas': schemas}}
+    document = {'openapi': '3.1.0', 'info': {'title': 'Video Assistant API', 'version': '0.2.3', 'description': 'Public interface contract for the video assistant.'}, 'servers': [{'url': 'http://localhost:8080'}], 'security': [{'BearerAuth': []}], 'paths': paths, 'components': {'securitySchemes': {'BearerAuth': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT'}}, 'schemas': schemas}}
     output = ROOT / 'contracts/openapi.json'
     rendered = json.dumps(document, ensure_ascii=False, indent=2) + '\n'
     if args.check:

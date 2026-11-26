@@ -20,6 +20,8 @@ func (s *server) registerIngestRoutes(router *gin.Engine, api, collections *gin.
 	batches.GET("", s.getBatch)
 	batches.POST("/confirm", s.confirmBatch)
 	batches.POST("/items/:item_id/confirm", s.confirmItem)
+	batches.POST("/cancel", s.cancelBatch)
+	batches.POST("/items/:item_id/cancel", s.cancelImportItem)
 }
 
 func (s *server) createUpload(c *gin.Context) {

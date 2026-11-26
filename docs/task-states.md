@@ -14,6 +14,12 @@
 
 阶段冻结输入、上游产物、effective_config、模型/提示词/解析器版本和复用键。重试沿用原快照，仅重跑失效阶段及受影响下游；显式改变配置才生成新版本。章节迟到不静默改写稳定segment ID。
 
+当前执行 `ingest_prepare`，Worker 从固定路径读取源文件并校验大小和 SHA-256。验证成功时，任务状态、尝试结果及唯一的 `source_verified` 产物在同一事务提交。之后的字幕和索引阶段会沿用同一素材版本。
+
+Outbox 通过短租约认领，Redis I/O 在事务之外执行。重复投递沿用同一个 Outbox ID 作为 Asynq 消息 ID。任务取得执行权时核对当前投递 ID，为每次尝试递增 epoch。巡检会重新派发丢失的投递，回收过期的执行权。过期的 Worker 不能提交结果。
+
+可恢复的源文件读取错误最多自动重试两次。手动重试保留任务 ID、输入版本及历史尝试，同时重置自动重试预算。运行中收到取消请求会停止续租，并在有权的尝试结束或巡检回收后落为 cancelled。已经成功的任务保留终态。
+
 ## 交互运行
 
 `queued → running → succeeded / partially_succeeded / failed / timed_out`。

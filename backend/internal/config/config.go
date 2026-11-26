@@ -23,6 +23,9 @@ type Config struct {
 	ProbeBinary        string
 	MaxVideoBytes      int64
 	MaxVideoDurationMS int64
+	RedisAddress       string
+	RedisPassword      string
+	IngestConcurrency  int
 }
 
 func Load(envFile string, migrationOnly bool) (Config, error) {
@@ -81,6 +84,14 @@ func loadConfig(get func(string) string, migrationOnly bool) (Config, error) {
 	if err != nil || maxDuration < 1 {
 		return Config{}, errors.New("MAX_VIDEO_DURATION_MS must be positive")
 	}
+	redisPort := withDefault(get("REDIS_PORT"), "6379")
+	if value, err := strconv.ParseUint(redisPort, 10, 16); err != nil || value == 0 {
+		return Config{}, errors.New("REDIS_PORT must be a TCP port")
+	}
+	ingestConcurrency, err := strconv.Atoi(withDefault(get("INGEST_CONCURRENCY"), "2"))
+	if err != nil || ingestConcurrency < 1 || ingestConcurrency > 32 {
+		return Config{}, errors.New("INGEST_CONCURRENCY must be between 1 and 32")
+	}
 	return Config{
 		Address:            net.JoinHostPort(withDefault(get("API_HOST"), "127.0.0.1"), apiPort),
 		MySQL:              database,
@@ -90,6 +101,9 @@ func loadConfig(get func(string) string, migrationOnly bool) (Config, error) {
 		ProbeBinary:        withDefault(get("FFPROBE_PATH"), "ffprobe"),
 		MaxVideoBytes:      maxBytes,
 		MaxVideoDurationMS: maxDuration,
+		RedisAddress:       net.JoinHostPort(withDefault(get("REDIS_HOST"), "127.0.0.1"), redisPort),
+		RedisPassword:      get("REDIS_PASSWORD"),
+		IngestConcurrency:  ingestConcurrency,
 	}, nil
 }
 

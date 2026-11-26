@@ -14,6 +14,7 @@ import (
 
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/storage"
+	"videoassistant/backend/internal/tasks"
 )
 
 type Repository struct {
@@ -261,13 +262,35 @@ func (r *Repository) confirmVideo(ctx context.Context, owner string, selection S
 
 func (r *Repository) video(ctx context.Context, owner, id string) (Video, error) {
 	var video Video
-	err := r.db.WithContext(ctx).Table("videos").Where("owner_id = ? AND id = ? AND deleted_at IS NULL", owner, id).Take(&video).Error
+	db := r.db.WithContext(ctx)
+	err := db.Table("videos").Where("owner_id = ? AND id = ? AND deleted_at IS NULL", owner, id).Take(&video).Error
+	if err != nil {
+		return Video{}, found(err)
+	}
 	video.Capabilities = []string{}
+	video.TaskIDs = []string{}
 	video.Status = queued
 	if video.ActiveVersionID != nil {
 		video.Status = "ready"
+		return video, nil
 	}
-	return video, found(err)
+	var current struct{ ID, Status string }
+	if err := db.Table("processing_tasks AS t").Select("t.id, t.status").
+		Joins("JOIN video_versions AS vv ON vv.id = t.version_id AND vv.video_id = ? AND vv.revision = 1", id).
+		Where("t.owner_id = ? AND t.stage = ?", owner, tasks.StagePrepare).Scan(&current).Error; err != nil {
+		return Video{}, err
+	}
+	if current.ID != "" {
+		video.TaskIDs = append(video.TaskIDs, current.ID)
+	}
+	switch current.Status {
+	case "succeeded":
+		video.Status = "processing"
+	case "":
+	default:
+		video.Status = current.Status
+	}
+	return video, nil
 }
 
 func unclaimed(tx *gorm.DB, upload uploadRow) error {
@@ -360,7 +383,7 @@ func acceptSource(tx *gorm.DB, upload uploadRow, input Selection, duration int64
 	if duration <= 0 {
 		return "", "", ErrInvalidMedia
 	}
-	video, version, task := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	video, version := uuid.NewString(), uuid.NewString()
 	key := storage.SourceKey(upload.ID)
 	config, _ := json.Marshal(processingConfig{
 		Revision: 1, ContentType: upload.ContentType, ProcessingOptions: input.ProcessingOptions,
@@ -389,17 +412,10 @@ func acceptSource(tx *gorm.DB, upload uploadRow, input Selection, duration int64
 	}).Error; err != nil {
 		return "", "", err
 	}
-	if err := tx.Table("processing_tasks").Create(map[string]any{
-		"id": task, "owner_id": upload.OwnerID, "version_id": version, "stage": "ingest_prepare",
-		"config_sha256": idempotency.Digest(config),
-	}).Error; err != nil {
+	if err := tasks.CreateInitial(tx, upload.OwnerID, version, idempotency.Digest(config)); err != nil {
 		return "", "", err
 	}
-	payload, _ := json.Marshal(map[string]string{"task_id": task, "version_id": version})
-	err := tx.Table("outbox_events").Create(map[string]any{
-		"id": uuid.NewString(), "event_type": "ingest.requested", "aggregate_id": task, "payload": string(payload),
-	}).Error
-	return video, version, err
+	return video, version, nil
 }
 
 func found(err error) error {

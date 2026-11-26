@@ -1,6 +1,6 @@
 # 数据模型与一致性规则
 
-Go 迁移命令在空库按顺序应用 [000001 初始结构](../backend/migrations/000001_initial.up.sql) 和 [000002 合集与导入](../backend/migrations/000002_collections_and_imports.up.sql)。已有 Compose 准备库登记 000001 后应用后续增量。命令和验证入口见 [Go 后端](../backend/README.md)。
+Go 迁移命令在空库依次应用 [000001 初始结构](../backend/migrations/000001_initial.up.sql)、[000002 合集与导入](../backend/migrations/000002_collections_and_imports.up.sql) 和 [000003 任务调度](../backend/migrations/000003_task_dispatch.up.sql)。已有 Compose 准备库登记 000001 后应用后续增量。命令和验证入口见 [Go 后端](../backend/README.md)。
 
 产品范围以 [v0.5](architecture-v0.5.md) 为准，一致性规则沿用 [v0.4](architecture-v0.4.md)。已执行的初始化迁移作为基线，新增实体使用后续迁移。
 

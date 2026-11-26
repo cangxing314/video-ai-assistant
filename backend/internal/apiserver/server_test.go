@@ -3,9 +3,11 @@ package apiserver
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -25,6 +27,7 @@ import (
 	"videoassistant/backend/internal/collections"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/storage"
+	"videoassistant/backend/internal/tasks"
 	"videoassistant/backend/migrations"
 )
 
@@ -32,7 +35,7 @@ const collectionsURL = "/api/v1/collections"
 
 func TestHealthAndErrorEnvelope(t *testing.T) {
 	var logs bytes.Buffer
-	handler := New(nil, nil, nil, func(context.Context) error { return errors.New("private database error") },
+	handler := New(nil, nil, nil, nil, func(context.Context) error { return errors.New("private database error") },
 		slog.New(slog.NewJSONHandler(&logs, nil)))
 	wantStatus(t, request(handler, "GET", "/health/live", "", "", nil), 200)
 	reply := request(handler, "GET", "/health/ready", "", "", nil)
@@ -86,6 +89,33 @@ func TestDatabaseMigrations(t *testing.T) {
 		dbExec(t, db, "CREATE TABLE users (id VARCHAR(36) PRIMARY KEY)")
 		if err := migrations.Apply(t.Context(), db); err == nil || !strings.Contains(err.Error(), "only part") {
 			t.Fatalf("expected partially initialized schema to be rejected: %v", err)
+		}
+	})
+	t.Run("queue migration keeps existing events runnable", func(t *testing.T) {
+		db := testDatabase(t)
+		for _, name := range []string{"000001_initial.up.sql", "000002_collections_and_imports.up.sql"} {
+			source, err := os.ReadFile("../../migrations/" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source = bytes.ReplaceAll(source, []byte("\r\n"), []byte("\n"))
+			dbExec(t, db, string(source))
+			dbExec(t, db, "CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(191) PRIMARY KEY, checksum CHAR(64), dirty BOOLEAN)")
+			dbExec(t, db, "INSERT INTO schema_migrations VALUES (?, ?, FALSE)", name, fmt.Sprintf("%x", sha256.Sum256(source)))
+		}
+		owner, version, task, event := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+		dbExec(t, db, "INSERT INTO users(id,account,password_hash) VALUES (?, 'legacy', 'fixture')", owner)
+		video := addVideo(t, db, owner)
+		dbExec(t, db, "INSERT INTO video_versions(id,video_id,revision,content_sha256,processing_config) VALUES (?,?,1,?,'{}')",
+			version, video, strings.Repeat("0", 64))
+		dbExec(t, db, "INSERT INTO processing_tasks(id,owner_id,version_id,stage,config_sha256) VALUES (?,?,?,'ingest_prepare',?)",
+			task, owner, version, strings.Repeat("0", 64))
+		dbExec(t, db, "INSERT INTO outbox_events(id,event_type,aggregate_id,payload) VALUES (?,'ingest.requested',?,'{}')", event, task)
+		if err := migrations.Apply(t.Context(), db); err != nil {
+			t.Fatal(err)
+		}
+		if delivery := loadDelivery(t, db, task); delivery.EventID != event {
+			t.Fatal("migration changed the pending delivery identity")
 		}
 	})
 }
@@ -251,12 +281,7 @@ func testDatabase(t *testing.T) *sql.DB {
 
 func testHandler(t *testing.T, sqlDB *sql.DB, output io.Writer, files *storage.Local) http.Handler {
 	t.Helper()
-	db, err := gorm.Open(gormmysql.New(gormmysql.Config{Conn: sqlDB}), &gorm.Config{
-		Logger: gormlog.Default.LogMode(gormlog.Silent),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := testGORM(t, sqlDB)
 	key := []byte("fixture-signing-key-for-collection-tests")
 	authService, err := auth.NewService(auth.NewRepository(db), key)
 	if err != nil {
@@ -269,8 +294,19 @@ func testHandler(t *testing.T, sqlDB *sql.DB, output io.Writer, files *storage.L
 			MaxBytes: 524288000, MaxDurationMS: 1800000,
 		})
 	}
-	return New(authService, collections.NewService(collections.NewRepository(db), key), importService, sqlDB.PingContext,
+	return New(authService, collections.NewService(collections.NewRepository(db), key), importService, tasks.NewRepository(db), sqlDB.PingContext,
 		slog.New(slog.NewJSONHandler(output, nil)))
+}
+
+func testGORM(t *testing.T, sqlDB *sql.DB) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(gormmysql.New(gormmysql.Config{Conn: sqlDB}), &gorm.Config{
+		Logger: gormlog.Default.LogMode(gormlog.Silent),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db
 }
 
 func request(handler http.Handler, method, path, token, key string, data any) *httptest.ResponseRecorder {

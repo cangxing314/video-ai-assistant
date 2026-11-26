@@ -19,12 +19,14 @@ import (
 	"videoassistant/backend/internal/collections"
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/ingest"
+	"videoassistant/backend/internal/tasks"
 )
 
 type server struct {
 	auth        *auth.Service
 	collections *collections.Service
 	ingest      *ingest.Service
+	tasks       *tasks.Repository
 	log         *slog.Logger
 }
 
@@ -33,8 +35,8 @@ const (
 	ownerIDKey   = "owner_id"
 )
 
-func New(authService *auth.Service, collectionService *collections.Service, uploadService *ingest.Service, ready func(context.Context) error, logger *slog.Logger) http.Handler {
-	s := &server{auth: authService, collections: collectionService, ingest: uploadService, log: logger}
+func New(authService *auth.Service, collectionService *collections.Service, uploadService *ingest.Service, taskRepo *tasks.Repository, ready func(context.Context) error, logger *slog.Logger) http.Handler {
+	s := &server{auth: authService, collections: collectionService, ingest: uploadService, tasks: taskRepo, log: logger}
 	router := gin.New()
 	router.RedirectTrailingSlash = false
 	router.HandleMethodNotAllowed = true
@@ -71,6 +73,10 @@ func New(authService *auth.Service, collectionService *collections.Service, uplo
 	protected.PUT("/:collection_id/items/:video_id", s.addMember)
 	protected.DELETE("/:collection_id/items/:video_id", s.removeMember)
 	s.registerIngestRoutes(router, api, protected)
+	taskRoutes := api.Group("/tasks/:task_id", s.requireAuth)
+	taskRoutes.GET("", s.getTask)
+	taskRoutes.POST("/retry", s.retryTask)
+	taskRoutes.POST("/cancel", s.cancelTask)
 	return router
 }
 
@@ -163,10 +169,12 @@ func (s *server) serviceError(c *gin.Context, err error) {
 		problem(c, http.StatusUnauthorized, "UNAUTHENTICATED", "missing or invalid credentials", nil)
 	case errors.Is(err, auth.ErrAccountExists):
 		problem(c, http.StatusConflict, "ACCOUNT_EXISTS", "account already exists", nil)
-	case errors.Is(err, collections.ErrNotFound), errors.Is(err, ingest.ErrNotFound):
+	case errors.Is(err, collections.ErrNotFound), errors.Is(err, ingest.ErrNotFound), errors.Is(err, tasks.ErrNotFound):
 		problem(c, http.StatusNotFound, "NOT_FOUND", "resource not found", nil)
 	case errors.Is(err, idempotency.ErrConflict):
 		problem(c, http.StatusConflict, "IDEMPOTENCY_CONFLICT", err.Error(), nil)
+	case errors.Is(err, tasks.ErrNotRetryable):
+		problem(c, http.StatusConflict, "TASK_NOT_RETRYABLE", err.Error(), nil)
 	case errors.As(err, &revision):
 		problem(c, http.StatusConflict, "REVISION_CONFLICT", revision.Error(), gin.H{"current_revision": revision.Current})
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
