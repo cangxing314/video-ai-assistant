@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -14,9 +15,14 @@ import (
 )
 
 type Config struct {
-	Address    string
-	MySQL      *mysql.Config
-	SigningKey []byte
+	Address            string
+	MySQL              *mysql.Config
+	SigningKey         []byte
+	PublicURL          string
+	StorageDir         string
+	ProbeBinary        string
+	MaxVideoBytes      int64
+	MaxVideoDurationMS int64
 }
 
 func Load(envFile string, migrationOnly bool) (Config, error) {
@@ -61,10 +67,29 @@ func loadConfig(get func(string) string, migrationOnly bool) (Config, error) {
 	if !migrationOnly && len(signingKey) < 32 {
 		return Config{}, errors.New("JWT_SECRET must contain at least 32 bytes")
 	}
+	publicURL := withDefault(get("PUBLIC_API_URL"), "http://127.0.0.1:"+apiPort)
+	parsed, err := url.Parse(publicURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" ||
+		parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
+		return Config{}, errors.New("PUBLIC_API_URL must be an HTTP origin")
+	}
+	maxBytes, err := strconv.ParseInt(withDefault(get("MAX_VIDEO_BYTES"), "524288000"), 10, 64)
+	if err != nil || maxBytes < 1 || maxBytes > 524288000 {
+		return Config{}, errors.New("MAX_VIDEO_BYTES must be between 1 and 524288000")
+	}
+	maxDuration, err := strconv.ParseInt(withDefault(get("MAX_VIDEO_DURATION_MS"), "1800000"), 10, 64)
+	if err != nil || maxDuration < 1 {
+		return Config{}, errors.New("MAX_VIDEO_DURATION_MS must be positive")
+	}
 	return Config{
-		Address:    net.JoinHostPort(withDefault(get("API_HOST"), "127.0.0.1"), apiPort),
-		MySQL:      database,
-		SigningKey: signingKey,
+		Address:            net.JoinHostPort(withDefault(get("API_HOST"), "127.0.0.1"), apiPort),
+		MySQL:              database,
+		SigningKey:         signingKey,
+		PublicURL:          publicURL,
+		StorageDir:         withDefault(get("ASSET_STORAGE_DIR"), "../.local/assets"),
+		ProbeBinary:        withDefault(get("FFPROBE_PATH"), "ffprobe"),
+		MaxVideoBytes:      maxBytes,
+		MaxVideoDurationMS: maxDuration,
 	}, nil
 }
 

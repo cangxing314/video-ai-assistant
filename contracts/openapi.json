@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Video Assistant API",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "description": "Public interface contract for the video assistant."
   },
   "servers": [
@@ -1212,6 +1212,75 @@
         ]
       }
     },
+    "/api/v1/upload-data/{upload_id}": {
+      "put": {
+        "operationId": "putUploadData",
+        "tags": [
+          "assets"
+        ],
+        "summary": "putUploadData",
+        "description": "Send the original bytes to the signed upload address.",
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "upload_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "signature",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "video/mp4": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "application/x-subrip": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "text/vtt": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
     "/health/live": {
       "get": {
         "operationId": "checkLiveness",
@@ -2311,7 +2380,8 @@
         "properties": {
           "filename": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 255
           },
           "content_type": {
             "enum": [
@@ -2336,7 +2406,28 @@
           "size_bytes",
           "sha256"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "content_type": {
+                  "enum": [
+                    "application/x-subrip",
+                    "text/vtt"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "size_bytes": {
+                  "maximum": 10485760
+                }
+              }
+            }
+          }
+        ]
       },
       "Upload": {
         "type": "object",

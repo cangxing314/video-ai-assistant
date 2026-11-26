@@ -9,11 +9,12 @@ import (
 	"errors"
 	"strings"
 	"unicode/utf8"
+
+	"videoassistant/backend/internal/idempotency"
 )
 
 var (
 	ErrInvalidTitle  = errors.New("title must contain 1 to 255 characters")
-	ErrInvalidKey    = errors.New("Idempotency-Key must contain 1 to 191 printable ASCII characters")
 	ErrInvalidCursor = errors.New("invalid cursor for this collection or account")
 )
 
@@ -45,10 +46,8 @@ func (s *Service) Create(ctx context.Context, owner, title, key string) (Collect
 	if err != nil {
 		return Collection{}, err
 	}
-	if len(key) == 0 || len(key) > 191 || strings.IndexFunc(key, func(r rune) bool {
-		return r < '!' || r > '~'
-	}) >= 0 {
-		return Collection{}, ErrInvalidKey
+	if err := idempotency.Validate(key); err != nil {
+		return Collection{}, err
 	}
 	return s.repo.create(ctx, owner, title, key)
 }

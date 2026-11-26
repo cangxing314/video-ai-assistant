@@ -17,11 +17,14 @@ import (
 
 	"videoassistant/backend/internal/auth"
 	"videoassistant/backend/internal/collections"
+	"videoassistant/backend/internal/idempotency"
+	"videoassistant/backend/internal/ingest"
 )
 
 type server struct {
 	auth        *auth.Service
 	collections *collections.Service
+	ingest      *ingest.Service
 	log         *slog.Logger
 }
 
@@ -30,8 +33,8 @@ const (
 	ownerIDKey   = "owner_id"
 )
 
-func New(authService *auth.Service, collectionService *collections.Service, ready func(context.Context) error, logger *slog.Logger) http.Handler {
-	s := &server{auth: authService, collections: collectionService, log: logger}
+func New(authService *auth.Service, collectionService *collections.Service, uploadService *ingest.Service, ready func(context.Context) error, logger *slog.Logger) http.Handler {
+	s := &server{auth: authService, collections: collectionService, ingest: uploadService, log: logger}
 	router := gin.New()
 	router.RedirectTrailingSlash = false
 	router.HandleMethodNotAllowed = true
@@ -67,6 +70,7 @@ func New(authService *auth.Service, collectionService *collections.Service, read
 	protected.PATCH("/:collection_id/items/order", s.moveMember)
 	protected.PUT("/:collection_id/items/:video_id", s.addMember)
 	protected.DELETE("/:collection_id/items/:video_id", s.removeMember)
+	s.registerIngestRoutes(router, api, protected)
 	return router
 }
 
@@ -75,7 +79,16 @@ func (s *server) requestContext(c *gin.Context) {
 	id := uuid.NewString()
 	c.Set(requestIDKey, id)
 	c.Header("X-Request-ID", id)
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	timeout := 10 * time.Second
+	switch c.FullPath() {
+	case ingest.UploadDataPath + "/:upload_id":
+		timeout = 5 * time.Minute
+	case "/api/v1/videos", "/api/v1/import-batches/:batch_id/confirm", "/api/v1/import-batches/:batch_id/items/:item_id/confirm":
+		timeout = 3 * time.Minute
+	}
+	_ = http.NewResponseController(c.Writer).SetReadDeadline(start.Add(timeout))
+	_ = http.NewResponseController(c.Writer).SetWriteDeadline(start.Add(timeout + 5*time.Second))
+	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 	defer cancel()
 	c.Request = c.Request.WithContext(ctx)
 	defer func() {
@@ -140,24 +153,28 @@ func (s *server) login(c *gin.Context) {
 
 func (s *server) serviceError(c *gin.Context, err error) {
 	var revision collections.RevisionConflict
+	var badInput ingest.InvalidInput
 	switch {
-	case errors.Is(err, auth.ErrInvalidCredentials), errors.Is(err, collections.ErrInvalidKey),
-		errors.Is(err, collections.ErrInvalidTitle), errors.Is(err, collections.ErrInvalidCursor):
+	case errors.Is(err, auth.ErrInvalidCredentials), errors.Is(err, idempotency.ErrInvalidKey),
+		errors.Is(err, collections.ErrInvalidTitle), errors.Is(err, collections.ErrInvalidCursor), errors.As(err, &badInput):
 		invalid(c, err.Error())
 	case errors.Is(err, auth.ErrUnauthenticated):
 		c.Header("WWW-Authenticate", "Bearer")
 		problem(c, http.StatusUnauthorized, "UNAUTHENTICATED", "missing or invalid credentials", nil)
 	case errors.Is(err, auth.ErrAccountExists):
 		problem(c, http.StatusConflict, "ACCOUNT_EXISTS", "account already exists", nil)
-	case errors.Is(err, collections.ErrNotFound):
+	case errors.Is(err, collections.ErrNotFound), errors.Is(err, ingest.ErrNotFound):
 		problem(c, http.StatusNotFound, "NOT_FOUND", "resource not found", nil)
-	case errors.Is(err, collections.ErrIdempotencyConflict):
+	case errors.Is(err, idempotency.ErrConflict):
 		problem(c, http.StatusConflict, "IDEMPOTENCY_CONFLICT", err.Error(), nil)
 	case errors.As(err, &revision):
 		problem(c, http.StatusConflict, "REVISION_CONFLICT", revision.Error(), gin.H{"current_revision": revision.Current})
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		problem(c, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "request could not complete in time", nil)
 	default:
+		if s.reportUploadError(c, err) {
+			return
+		}
 		s.log.Error("request failed", "request_id", c.GetString(requestIDKey), "route", c.FullPath(),
 			"error_type", fmt.Sprintf("%T", err))
 		problem(c, http.StatusInternalServerError, "INTERNAL_ERROR", "internal error", nil)

@@ -1,0 +1,160 @@
+package apiserver
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"videoassistant/backend/internal/ingest"
+	"videoassistant/backend/internal/storage"
+)
+
+func (s *server) registerIngestRoutes(router *gin.Engine, api, collections *gin.RouterGroup) {
+	api.POST("/uploads", s.requireAuth, s.createUpload)
+	router.PUT(ingest.UploadDataPath+"/:upload_id", s.putUpload)
+	api.POST("/videos", s.requireAuth, s.confirmVideo)
+	api.GET("/videos/:video_id", s.requireAuth, s.getVideo)
+	collections.POST("/:collection_id/import-batches", s.createBatch)
+	batches := api.Group("/import-batches/:batch_id", s.requireAuth)
+	batches.GET("", s.getBatch)
+	batches.POST("/confirm", s.confirmBatch)
+	batches.POST("/items/:item_id/confirm", s.confirmItem)
+}
+
+func (s *server) createUpload(c *gin.Context) {
+	var input ingest.UploadRequest
+	if !decodeJSON(c, &input) {
+		return
+	}
+	result, err := s.ingest.CreateUpload(c.Request.Context(), c.GetString(ownerIDKey), c.GetHeader("Idempotency-Key"), input)
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusCreated, result)
+}
+
+func (s *server) putUpload(c *gin.Context) {
+	id, ok := pathID(c, "upload_id")
+	if !ok {
+		return
+	}
+	err := s.ingest.PutUpload(c.Request.Context(), id, c.Query("signature"), c.GetHeader("Content-Type"),
+		c.Request.ContentLength, c.Request.Body)
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (s *server) confirmVideo(c *gin.Context) {
+	var input ingest.Selection
+	if !decodeJSON(c, &input) {
+		return
+	}
+	result, err := s.ingest.ConfirmVideo(c.Request.Context(), c.GetString(ownerIDKey), c.GetHeader("Idempotency-Key"), input)
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, result)
+}
+
+func (s *server) getVideo(c *gin.Context) {
+	id, ok := pathID(c, "video_id")
+	if !ok {
+		return
+	}
+	result, err := s.ingest.GetVideo(c.Request.Context(), c.GetString(ownerIDKey), id)
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func (s *server) createBatch(c *gin.Context) {
+	id, ok := pathID(c, "collection_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		Items []ingest.Selection `json:"items"`
+	}
+	if !decodeJSON(c, &input) {
+		return
+	}
+	result, err := s.ingest.CreateBatch(c.Request.Context(), c.GetString(ownerIDKey), id, c.GetHeader("Idempotency-Key"), input.Items)
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, result)
+}
+
+func (s *server) getBatch(c *gin.Context) {
+	id, ok := pathID(c, "batch_id")
+	if !ok {
+		return
+	}
+	result, err := s.ingest.GetBatch(c.Request.Context(), c.GetString(ownerIDKey), id)
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func (s *server) confirmBatch(c *gin.Context) {
+	id, ok := pathID(c, "batch_id")
+	if !ok {
+		return
+	}
+	result, err := s.ingest.ConfirmBatch(c.Request.Context(), c.GetString(ownerIDKey), id, c.GetHeader("Idempotency-Key"))
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, result)
+}
+
+func (s *server) confirmItem(c *gin.Context) {
+	batch, ok := pathID(c, "batch_id")
+	if !ok {
+		return
+	}
+	item, ok := pathID(c, "item_id")
+	if !ok {
+		return
+	}
+	result, err := s.ingest.ConfirmItem(c.Request.Context(), c.GetString(ownerIDKey), batch, item, c.GetHeader("Idempotency-Key"))
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, result)
+}
+
+func (s *server) reportUploadError(c *gin.Context, err error) bool {
+	var status int
+	switch {
+	case errors.Is(err, storage.ErrSizeMismatch), errors.Is(err, storage.ErrDigestMismatch):
+		status = http.StatusBadRequest
+	case errors.Is(err, storage.ErrIncomplete), errors.Is(err, ingest.ErrUploadClaimed):
+		status = http.StatusConflict
+	case errors.Is(err, ingest.ErrUploadExpired):
+		status = http.StatusGone
+	case errors.Is(err, ingest.ErrInvalidMedia), errors.Is(err, ingest.ErrMediaTooLong):
+		status = http.StatusUnprocessableEntity
+	case errors.Is(err, ingest.ErrWrongMediaType):
+		problem(c, http.StatusUnsupportedMediaType, "VALIDATION_ERROR", err.Error(), nil)
+		return true
+	default:
+		return false
+	}
+	problem(c, status, ingest.ErrorCode(err), err.Error(), nil)
+	return true
+}

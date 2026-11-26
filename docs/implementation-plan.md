@@ -4,7 +4,7 @@
 
 ## 当前起点
 
-准备环境、Compose、初始迁移、基线契约、合成字幕与评测样例已有验证记录，见 [环境报告](environment-report.md)。第 1 步已补齐 [合集与批量导入契约](api-contract.md) 和 [数据增量](data-model.md)。第 2 步已实现 [Go 服务、用户及合集管理](../backend/README.md)。下一步接入上传与逐项幂等确认。
+准备环境、Compose、初始迁移、基线契约、合成字幕与评测样例已有验证记录，见 [环境报告](environment-report.md)。前 3 步已实现 [Go 服务、用户、合集及上传确认](../backend/README.md)。下一步接入 Outbox 投递、Worker 执行权、取消和阶段重试。
 
 ## M1 可靠的字幕检索链路
 

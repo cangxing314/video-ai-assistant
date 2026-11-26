@@ -50,6 +50,18 @@ class ImportContractTests(unittest.TestCase):
         validator = validator_for(request_schema('/videos', 'post'))
         validator.validate({key: self.first[key] for key in ('upload_id', 'title', 'source_kind')})
 
+    def test_signed_upload_path_and_media_specific_size_limit(self):
+        upload = SPEC['paths']['/api/v1/upload-data/{upload_id}']['put']
+        self.assertEqual(upload['security'], [])
+        self.assertTrue(any(parameter['name'] == 'signature' and parameter['required']
+                            for parameter in upload['parameters']))
+        self.assertIn('204', upload['responses'])
+        validator = validator_for(request_schema('/uploads', 'post'))
+        options = {'filename': 'test', 'size_bytes': 10485761, 'sha256': '0' * 64}
+        validator.validate({**options, 'content_type': 'video/mp4'})
+        with self.assertRaises(ValidationError):
+            validator.validate({**options, 'content_type': 'text/vtt'})
+
     def test_batch_response_reports_success_and_failure_separately(self):
         operation = SPEC['paths']['/api/v1/import-batches/{batch_id}/confirm']['post']
         schema = operation['responses']['202']['content']['application/json']['schema']

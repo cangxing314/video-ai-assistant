@@ -2,15 +2,15 @@ package collections
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"videoassistant/backend/internal/idempotency"
 )
 
 type Collection struct {
@@ -30,15 +30,6 @@ type collectionRow struct {
 	NextPosition uint64
 }
 
-type idempotencyRow struct {
-	OwnerID       string
-	Scope         string
-	RequestKey    string
-	RequestSHA256 string `gorm:"column:request_sha256"`
-	ResourceID    string
-	ExpiresAt     time.Time
-}
-
 type RevisionConflict struct {
 	Current uint64
 }
@@ -46,8 +37,7 @@ type RevisionConflict struct {
 func (RevisionConflict) Error() string { return "collection revision has changed" }
 
 var (
-	ErrNotFound            = errors.New("resource not found")
-	ErrIdempotencyConflict = errors.New("idempotency key has already been used with different input")
+	ErrNotFound = errors.New("resource not found")
 )
 
 type Repository struct {
@@ -60,27 +50,19 @@ func NewRepository(db *gorm.DB) *Repository {
 
 func (r *Repository) create(ctx context.Context, owner, title, key string) (Collection, error) {
 	const scope = "collection.create"
-	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(title)))
+	digest := idempotency.Digest([]byte(title))
 	var result Collection
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Serialize matching keys before reading or writing the idempotency record.
-		var user struct{ ID string }
-		if err := tx.Table("users").Select("id").Where("id = ? AND status = 'active'", owner).
-			Clauses(clause.Locking{Strength: "UPDATE"}).Take(&user).Error; err != nil {
+		if err := idempotency.LockOwner(tx, owner); err != nil {
 			return mapNotFound(err)
 		}
-		var previous idempotencyRow
-		err := tx.Table("idempotency_records").
-			Where("owner_id = ? AND scope = ? AND request_key = ?", owner, scope, key).Take(&previous).Error
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		now := time.Now().UTC()
+		previous, err := idempotency.Lookup(tx, owner, scope, key, digest, now)
+		if err != nil {
 			return err
 		}
-		now := time.Now().UTC()
-		if err == nil && (previous.ExpiresAt.IsZero() || previous.ExpiresAt.After(now)) {
-			if previous.RequestSHA256 != digest {
-				return ErrIdempotencyConflict
-			}
-			current, err := loadCollection(tx, owner, previous.ResourceID, false)
+		if previous != "" {
+			current, err := loadCollection(tx, owner, previous, false)
 			result = current.Collection
 			return err
 		}
@@ -91,13 +73,7 @@ func (r *Repository) create(ctx context.Context, owner, title, key string) (Coll
 		}).Error; err != nil {
 			return err
 		}
-		record := idempotencyRow{
-			OwnerID: owner, Scope: scope, RequestKey: key, RequestSHA256: digest,
-			ResourceID: result.ID, ExpiresAt: now.Add(24 * time.Hour),
-		}
-		return tx.Table("idempotency_records").Clauses(clause.OnConflict{
-			DoUpdates: clause.AssignmentColumns([]string{"request_sha256", "resource_id", "expires_at"}),
-		}).Create(&record).Error
+		return idempotency.Remember(tx, owner, scope, key, digest, result.ID, now)
 	})
 	return result, err
 }

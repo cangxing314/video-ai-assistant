@@ -23,6 +23,8 @@ import (
 
 	"videoassistant/backend/internal/auth"
 	"videoassistant/backend/internal/collections"
+	"videoassistant/backend/internal/ingest"
+	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/migrations"
 )
 
@@ -30,7 +32,7 @@ const collectionsURL = "/api/v1/collections"
 
 func TestHealthAndErrorEnvelope(t *testing.T) {
 	var logs bytes.Buffer
-	handler := New(nil, nil, func(context.Context) error { return errors.New("private database error") },
+	handler := New(nil, nil, nil, func(context.Context) error { return errors.New("private database error") },
 		slog.New(slog.NewJSONHandler(&logs, nil)))
 	wantStatus(t, request(handler, "GET", "/health/live", "", "", nil), 200)
 	reply := request(handler, "GET", "/health/ready", "", "", nil)
@@ -95,7 +97,7 @@ func TestAuthenticationAndCollectionRequests(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	// Each concurrent request gets its own recorder. Discard logs in the concurrent case.
-	handler := testHandler(t, db, io.Discard)
+	handler := testHandler(t, db, io.Discard, nil)
 	accountA := map[string]string{"account": "visitor-a", "password": strings.Repeat("练习密码", 24)}
 	accountB := map[string]string{"account": "visitor-b", "password": "a different valid password"}
 	userA, tokenA := registerAndLogin(t, handler, accountA)
@@ -206,7 +208,7 @@ func TestAuthenticationAndCollectionRequests(t *testing.T) {
 	dbExec(t, db, "UPDATE videos SET deleted_at = UTC_TIMESTAMP(6) WHERE id = ?", videoB)
 	assertMembers(t, handler, tokenA, url, []collections.Member{{VideoID: videoA, Position: 1}})
 
-	logHandler := testHandler(t, db, &logs)
+	logHandler := testHandler(t, db, &logs, nil)
 	wantStatus(t, request(logHandler, "GET", url, tokenA, "", nil), 200)
 	wantStatus(t, request(logHandler, "POST", "/api/v1/auth/login", "", "", accountA), 200)
 	if strings.Contains(logs.String(), accountA["password"]) || strings.Contains(logs.String(), tokenA) {
@@ -247,7 +249,7 @@ func testDatabase(t *testing.T) *sql.DB {
 	return schema
 }
 
-func testHandler(t *testing.T, sqlDB *sql.DB, output io.Writer) http.Handler {
+func testHandler(t *testing.T, sqlDB *sql.DB, output io.Writer, files *storage.Local) http.Handler {
 	t.Helper()
 	db, err := gorm.Open(gormmysql.New(gormmysql.Config{Conn: sqlDB}), &gorm.Config{
 		Logger: gormlog.Default.LogMode(gormlog.Silent),
@@ -260,7 +262,14 @@ func testHandler(t *testing.T, sqlDB *sql.DB, output io.Writer) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(authService, collections.NewService(collections.NewRepository(db), key), sqlDB.PingContext,
+	var importService *ingest.Service
+	if files != nil {
+		importService = ingest.NewService(ingest.NewRepository(db), files, ingest.Config{
+			PublicURL: "http://127.0.0.1:8080", SigningKey: key, ProbeBinary: "ffprobe",
+			MaxBytes: 524288000, MaxDurationMS: 1800000,
+		})
+	}
+	return New(authService, collections.NewService(collections.NewRepository(db), key), importService, sqlDB.PingContext,
 		slog.New(slog.NewJSONHandler(output, nil)))
 }
 

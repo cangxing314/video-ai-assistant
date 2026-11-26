@@ -1,0 +1,144 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/google/uuid"
+)
+
+var (
+	ErrSizeMismatch   = errors.New("uploaded size does not match its declaration")
+	ErrDigestMismatch = errors.New("uploaded SHA-256 does not match its declaration")
+	ErrIncomplete     = errors.New("upload is incomplete")
+)
+
+type Local struct {
+	root string
+}
+
+func NewLocal(root string) (*Local, error) {
+	for _, folder := range []string{"staging", "sources"} {
+		if err := os.MkdirAll(filepath.Join(root, folder), 0700); err != nil {
+			return nil, err
+		}
+	}
+	return &Local{root: root}, nil
+}
+
+func StagingKey(id string) string { return "staging/" + id }
+func SourceKey(id string) string  { return "sources/" + id }
+
+func (s *Local) Stage(ctx context.Context, key string, body io.Reader, size int64, digest []byte) error {
+	target, err := s.objectPath(key, "staging")
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(target), ".upload-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if err := copyVerified(ctx, file, body, size, digest); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return publish(file.Name(), target)
+}
+
+func (s *Local) Seal(ctx context.Context, stagingKey, sourceKey string, size int64, digest []byte, probe func(string) (int64, error)) (int64, error) {
+	staged, err := s.objectPath(stagingKey, "staging")
+	if err != nil {
+		return 0, err
+	}
+	source, err := s.objectPath(sourceKey, "sources")
+	if err != nil {
+		return 0, err
+	}
+	file, err := os.Open(staged)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, ErrIncomplete
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	if err := copyVerified(ctx, io.Discard, file, size, digest); err != nil {
+		return 0, err
+	}
+	duration, err := probe(staged)
+	if err != nil {
+		return 0, err
+	}
+	// A staged upload is published once. Linking it gives the version a stable
+	// name even after staging is collected and cannot overwrite an existing source.
+	if err := publish(staged, source); err != nil {
+		return 0, err
+	}
+	return duration, nil
+}
+
+func (s *Local) OpenSource(key string) (*os.File, error) {
+	path, err := s.objectPath(key, "sources")
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(path)
+}
+
+func (s *Local) objectPath(key, namespace string) (string, error) {
+	id, ok := strings.CutPrefix(key, namespace+"/")
+	parsed, err := uuid.Parse(id)
+	if !ok || err != nil || parsed.String() != id {
+		return "", errors.New("invalid object key")
+	}
+	return filepath.Join(s.root, namespace, id), nil
+}
+
+func publish(from, to string) error {
+	err := os.Link(from, to)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	return err
+}
+
+func copyVerified(ctx context.Context, dst io.Writer, src io.Reader, size int64, digest []byte) error {
+	hash := sha256.New()
+	n, err := io.Copy(io.MultiWriter(dst, hash), io.LimitReader(contextReader{ctx, src}, size+1))
+	if err != nil {
+		return err
+	}
+	if n != size {
+		return ErrSizeMismatch
+	}
+	if !bytes.Equal(hash.Sum(nil), digest) {
+		return ErrDigestMismatch
+	}
+	return ctx.Err()
+}
+
+type contextReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}

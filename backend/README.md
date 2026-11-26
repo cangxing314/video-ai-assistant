@@ -1,6 +1,6 @@
 # Go 后端实施入口
 
-Go 模块为 `videoassistant/backend`。当前提供存活与就绪检查、注册登录、合集与成员管理。视频上传、批量确认和 Worker 位于后续步骤。
+Go 模块为 `videoassistant/backend`。当前提供存活与就绪检查、注册登录、合集与成员管理，以及 MP4、SRT、VTT 的上传与确认。确认会创建待执行任务和 Outbox 记录。
 
 ## 启动
 
@@ -25,6 +25,14 @@ Invoke-RestMethod http://127.0.0.1:8080/health/ready
 2. 注册保存密码哈希。登录校验密码，签发短期 JWT。合集请求先验证 JWT 签名、有效期和当前账号状态。
 3. 合集服务验证标题、分页和幂等键。Repository 把用户 ID 带入查询，查不到自己的资源就返回 404。成员写入同时核实视频归属。
 4. 修改排序时锁定合集行，检查 `revision`，在事务中搬移占用的位置后更新版本。旧版本返回 409，保留批量导入预留的空位。
+
+## 上传和确认
+
+1. 登录后发 `POST /api/v1/uploads`，提交文件名、MIME 类型、字节数与 SHA-256。
+2. 对返回的 `upload_url` 发 PUT，使用返回的请求头和原始文件字节。
+3. 单文件使用 `POST /api/v1/videos` 确认。合集导入先注册批次，再用批次整体确认或逐项确认接口。查看批次详情可看到每项排队、上传未完成或失败原因。
+
+当前使用本地文件存储，默认路径为仓库的 `.local/assets`。可通过 `ASSET_STORAGE_DIR` 配置本地路径，临时上传和固定源路径位于同一个文件系统。签名地址默认使用 API 的本机地址，转发时可配置 `PUBLIC_API_URL`。MP4 元数据检查使用 `ffprobe`，可通过 `FFPROBE_PATH` 指定程序。
 
 接口路径和数据结构见 [OpenAPI](../contracts/openapi.json)。数据库集成测试使用独立的本机 MySQL 实例。在 `backend` 目录设置 `API_TEST_MYSQL_PORT`，按需设置 `API_TEST_MYSQL_USER` 与 `API_TEST_MYSQL_PASSWORD`，再运行 `go test ./...`。测试账户需能创建并清理随机命名的测试库。
 

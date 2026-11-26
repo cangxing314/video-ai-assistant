@@ -30,7 +30,7 @@ schemas = {
     'Credentials': obj({'account': {'type': 'string', 'minLength': 3, 'maxLength': 191}, 'password': {'type': 'string', 'minLength': 12, 'maxLength': 128}}, ['account', 'password']),
     'Token': obj({'access_token': TEXT, 'token_type': {'const': 'Bearer'}, 'expires_in': {'type': 'integer', 'minimum': 1}}, ['access_token', 'token_type', 'expires_in']),
     'User': obj({'id': ID, 'account': TEXT}, ['id', 'account']),
-    'UploadRequest': obj({'filename': TEXT, 'content_type': {'enum': ['video/mp4', 'application/x-subrip', 'text/vtt']}, 'size_bytes': {'type': 'integer', 'minimum': 1, 'maximum': 524288000}, 'sha256': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}}, ['filename', 'content_type', 'size_bytes', 'sha256']),
+    'UploadRequest': obj({'filename': TITLE, 'content_type': {'enum': ['video/mp4', 'application/x-subrip', 'text/vtt']}, 'size_bytes': {'type': 'integer', 'minimum': 1, 'maximum': 524288000}, 'sha256': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}}, ['filename', 'content_type', 'size_bytes', 'sha256']),
     'Upload': obj({'id': ID, 'upload_url': {'type': 'string', 'format': 'uri'}, 'headers': {'type': 'object', 'additionalProperties': {'type': 'string'}}, 'expires_at': {'type': 'string', 'format': 'date-time'}}, ['id', 'upload_url', 'expires_at']),
     'ProcessingOptions': {
         'type': 'array', 'minItems': 1, 'uniqueItems': True,
@@ -106,6 +106,10 @@ schemas['ImportItem']['oneOf'] = [
         'status': {'enum': ['awaiting_upload', 'failed', 'cancelled']},
     }},
 ]
+schemas['UploadRequest']['allOf'] = [{
+    'if': {'properties': {'content_type': {'enum': ['application/x-subrip', 'text/vtt']}}},
+    'then': {'properties': {'size_bytes': {'maximum': 10485760}}},
+}]
 paths = {}
 
 
@@ -171,6 +175,16 @@ def main():
     ]
     for route in routes:
         operation('/api/v1' + route[0], *route[1:])
+    upload_data = operation('/api/v1/upload-data/{upload_id}', 'put', 'putUploadData', 'assets',
+                            status=204, public=True, description='Send the original bytes to the signed upload address.')
+    upload_data['parameters'].append({
+        'name': 'signature', 'in': 'query', 'required': True, 'schema': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'},
+    })
+    upload_data['requestBody'] = {
+        'required': True,
+        'content': {media: {'schema': {'type': 'string', 'format': 'binary'}}
+                    for media in ('video/mp4', 'application/x-subrip', 'text/vtt')},
+    }
     operation('/health/live', 'get', 'checkLiveness', 'health', 'Health', public=True,
               description='Check whether the API process is serving requests.')
     readiness = operation('/health/ready', 'get', 'checkReadiness', 'health', 'Health', public=True,
@@ -218,7 +232,7 @@ def main():
     comparison = operation('/api/v1/eval/compare', 'get', 'compareExperiments', 'evaluation', description='Only compare runs with the same dataset/material/scorer snapshots; show other config differences explicitly.')
     comparison['parameters'] = [{'name': 'experiment_ids', 'in': 'query', 'required': True, 'style': 'form', 'explode': False, 'schema': {'type': 'array', 'minItems': 2, 'maxItems': 4, 'items': ID}}]
     comparison['responses']['200']['content'] = {'application/json': {'schema': {'type': 'object'}}}
-    document = {'openapi': '3.1.0', 'info': {'title': 'Video Assistant API', 'version': '0.2.1', 'description': 'Public interface contract for the video assistant.'}, 'servers': [{'url': 'http://localhost:8080'}], 'security': [{'BearerAuth': []}], 'paths': paths, 'components': {'securitySchemes': {'BearerAuth': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT'}}, 'schemas': schemas}}
+    document = {'openapi': '3.1.0', 'info': {'title': 'Video Assistant API', 'version': '0.2.2', 'description': 'Public interface contract for the video assistant.'}, 'servers': [{'url': 'http://localhost:8080'}], 'security': [{'BearerAuth': []}], 'paths': paths, 'components': {'securitySchemes': {'BearerAuth': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT'}}, 'schemas': schemas}}
     output = ROOT / 'contracts/openapi.json'
     rendered = json.dumps(document, ensure_ascii=False, indent=2) + '\n'
     if args.check:
