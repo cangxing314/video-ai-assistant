@@ -39,16 +39,13 @@ func probeSubtitle(path, mime string) (int64, error) {
 	}
 	var duration int64
 	for scanner.Scan() {
-		times := cueTimes.FindStringSubmatch(strings.TrimSpace(scanner.Text()))
-		if times == nil {
-			continue
+		cue, matched, err := readCueTiming(scanner.Text(), separator)
+		if err != nil {
+			return 0, err
 		}
-		start, ok := parseTimestamp(times[1], separator)
-		end, valid := parseTimestamp(times[2], separator)
-		if !ok || !valid || start >= end {
-			return 0, ErrInvalidMedia
+		if matched {
+			duration = max(duration, cue.EndMS)
 		}
-		duration = max(duration, end)
 	}
 	if err := scanner.Err(); err != nil {
 		if errors.Is(err, bufio.ErrTooLong) {
@@ -60,6 +57,19 @@ func probeSubtitle(path, mime string) (int64, error) {
 		return 0, ErrInvalidMedia
 	}
 	return duration, nil
+}
+
+func readCueTiming(line, separator string) (SubtitleCue, bool, error) {
+	times := cueTimes.FindStringSubmatch(strings.TrimSpace(line))
+	if times == nil {
+		return SubtitleCue{}, false, nil
+	}
+	start, startOK := parseTimestamp(times[1], separator)
+	end, endOK := parseTimestamp(times[2], separator)
+	if !startOK || !endOK || start >= end {
+		return SubtitleCue{}, true, ErrInvalidMedia
+	}
+	return SubtitleCue{StartMS: start, EndMS: end}, true, nil
 }
 
 func parseTimestamp(value, separator string) (int64, bool) {
