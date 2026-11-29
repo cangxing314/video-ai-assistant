@@ -51,18 +51,26 @@ type Delivery struct {
 
 type Attempt struct {
 	Delivery
-	ID        string
-	Stage     string
-	Epoch     uint64
-	VersionID string
-	SourceKey string
-	Digest    string
-	Size      int64
+	ID          string
+	Stage       string
+	Epoch       uint64
+	VersionID   string
+	SourceKey   string
+	ContentType string
+	Digest      string
+	Size        int64
 }
 
 type Outcome struct {
 	ErrorCode string
 	Retryable bool
+	SRTCues   []SubtitleCue
+}
+
+type SubtitleCue struct {
+	StartMS int64
+	EndMS   int64
+	Text    string
 }
 
 type Repository struct {
@@ -126,7 +134,7 @@ func (r *Repository) Claim(ctx context.Context, delivery Delivery, lease time.Du
 			return changeStatus(tx, task, "cancelled", "", map[string]any{"cancel_requested": true})
 		}
 		attempt := Attempt{Delivery: delivery, ID: uuid.NewString(), Stage: task.Stage, Epoch: task.ExecutionEpoch + 1,
-			VersionID: task.VersionID, SourceKey: source.SourceKey, Digest: source.Digest, Size: source.Size}
+			VersionID: task.VersionID, SourceKey: source.SourceKey, ContentType: source.ContentType, Digest: source.Digest, Size: source.Size}
 		if err := changeStatus(tx, task, "running", "", map[string]any{
 			"attempt_count": task.AttemptCount + 1, "execution_epoch": attempt.Epoch,
 			"lease_expires_at": now.Add(lease), "next_retry_at": nil,
@@ -184,6 +192,12 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 			}
 			return changeStatus(tx, task, "cancelled", "", map[string]any{"lease_expires_at": nil, "cancel_requested": true})
 		}
+		for _, cue := range outcome.SRTCues {
+			if source.DurationMS == nil || cue.StartMS < 0 || cue.EndMS <= cue.StartMS || cue.EndMS > *source.DurationMS {
+				outcome = Outcome{ErrorCode: "INVALID_SRT"}
+				break
+			}
+		}
 		if outcome.ErrorCode != "" {
 			if err := closeAttempt(tx, task, now, "failed", outcome.ErrorCode); err != nil {
 				return err
@@ -199,11 +213,35 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 		}).Error; err != nil {
 			return err
 		}
+		// 字幕和任务状态一起提交，写入失败时整次事务回滚。
+		if len(outcome.SRTCues) > 0 {
+			if err := insertSubtitleSegments(tx, task.VersionID, outcome.SRTCues); err != nil {
+				return err
+			}
+		}
 		if err := closeAttempt(tx, task, now, "succeeded", ""); err != nil {
 			return err
 		}
 		return changeStatus(tx, task, "succeeded", "", map[string]any{"lease_expires_at": nil})
 	})
+}
+
+func insertSubtitleSegments(tx *gorm.DB, versionID string, cues []SubtitleCue) error {
+	var source struct{ ID string }
+	if err := tx.Table("artifacts").Select("id").
+		Where("version_id = ? AND kind = 'source_verified' AND logical_key = 'original'", versionID).
+		Take(&source).Error; err != nil {
+		return err
+	}
+	segments := make([]map[string]any, 0, len(cues))
+	for ordinal, cue := range cues {
+		// 序号按照文件中的出现顺序从 0 编排，SRT 的原始编号可以跳号。
+		segments = append(segments, map[string]any{
+			"id": uuid.NewString(), "version_id": versionID, "modality": "transcript", "ordinal": ordinal,
+			"start_ms": cue.StartMS, "end_ms": cue.EndMS, "content": cue.Text, "artifact_id": source.ID,
+		})
+	}
+	return tx.Table("segments").CreateInBatches(segments, 200).Error
 }
 
 func lockTask(tx *gorm.DB, id string) (taskRow, error) {
@@ -214,10 +252,12 @@ func lockTask(tx *gorm.DB, id string) (taskRow, error) {
 }
 
 type sourceRow struct {
-	SourceKey string
-	Digest    string
-	Size      int64
-	DeletedAt *time.Time
+	SourceKey   string
+	ContentType string
+	Digest      string
+	Size        int64
+	DurationMS  *int64
+	DeletedAt   *time.Time
 }
 
 func sourceFor(tx *gorm.DB, task taskRow) (sourceRow, error) {
@@ -237,7 +277,7 @@ func sourceFor(tx *gorm.DB, task taskRow) (sourceRow, error) {
 		return source, nil
 	}
 	// A missing binding is handled by the worker as a permanent input error.
-	err = tx.Table("video_version_sources AS s").Select("u.source_object_key AS source_key, vv.content_sha256 AS digest, u.size_bytes AS size").
+	err = tx.Table("video_version_sources AS s").Select("u.source_object_key AS source_key, u.content_type, vv.content_sha256 AS digest, u.size_bytes AS size, vv.duration_ms").
 		Joins("JOIN upload_intents AS u ON u.id = s.upload_id").
 		Joins("JOIN video_versions AS vv ON vv.id = s.version_id").
 		Where("s.version_id = ? AND s.owner_id = ?", task.VersionID, task.OwnerID).Scan(&source).Error

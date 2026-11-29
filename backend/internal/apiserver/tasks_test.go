@@ -2,12 +2,14 @@ package apiserver
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,7 +28,7 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 	db, files, handler := ingestFixture(t)
 	repo := tasks.NewRepository(testGORM(t, db))
 	owner, token := registerAndLogin(t, handler, map[string]string{"account": "queue-user", "password": "fixture password"})
-	taskURL, delivery := queuedSource(t, db, handler, token)
+	taskURL, delivery := queuedSource(t, db, handler, token, srtA)
 	ctx := t.Context()
 	bound, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -75,7 +77,16 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 		Queues: map[string]int{tasks.QueueName: 1}, Concurrency: 1, TaskCheckInterval: 50 * time.Millisecond,
 		ShutdownTimeout: time.Second, LogLevel: asynq.ErrorLevel,
 	})
-	if err := worker.Start(tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)))); err != nil {
+	parsed := make(chan int, 1)
+	inspect := func(reader io.Reader) tasks.Outcome {
+		result := ingest.InspectSRT(reader)
+		select {
+		case parsed <- len(result.SRTCues):
+		default:
+		}
+		return result
+	}
+	if err := worker.Start(tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), inspect)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(worker.Shutdown)
@@ -93,11 +104,115 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	select {
+	case count := <-parsed:
+		if count != 1 {
+			t.Fatalf("worker parsed %d cues, want 1", count)
+		}
+	default:
+		t.Fatal("worker completed without reading the SRT")
+	}
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM task_attempts WHERE status = 'succeeded'")
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM artifacts WHERE kind = 'source_verified'")
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM segments")
 	if duplicate, err := repo.Claim(ctx, delivery, time.Minute); duplicate != nil || err != nil {
 		t.Fatalf("a redelivery must not start a completed task: %+v, %v", duplicate, err)
 	}
+}
+
+func TestWorkerStoresSRTSegments(t *testing.T) {
+	db, files, handler := ingestFixture(t)
+	repo := tasks.NewRepository(testGORM(t, db))
+	_, token := registerAndLogin(t, handler, map[string]string{"account": "segment-user", "password": "fixture password"})
+	source := "8\n00:00:01,250 --> 00:00:04,000\n第一行\n第二行\n\n21\n00:00:00,250 --> 00:00:01,000\n另一条"
+	taskURL, delivery := queuedSource(t, db, handler, token, source)
+	payload, err := json.Marshal(delivery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.InspectSRT)
+	message := asynq.NewTask(tasks.EventType, payload)
+	for range 2 {
+		if err := worker.ProcessTask(t.Context(), message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantTaskStatus(t, handler, taskURL, token, "succeeded")
+	assertSQLCount(t, db, 2, "SELECT COUNT(*) FROM segments")
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM task_attempts")
+	for ordinal, want := range []tasks.SubtitleCue{
+		{StartMS: 1250, EndMS: 4000, Text: "第一行\n第二行"},
+		{StartMS: 250, EndMS: 1000, Text: "另一条"},
+	} {
+		var got tasks.SubtitleCue
+		err := db.QueryRow(`SELECT s.start_ms, s.end_ms, s.content FROM segments s
+			JOIN processing_tasks t ON t.version_id = s.version_id
+			JOIN artifacts a ON a.id = s.artifact_id AND a.version_id = s.version_id
+			WHERE t.id = ? AND s.modality = 'transcript' AND s.ordinal = ?
+			AND a.kind = 'source_verified' AND a.logical_key = 'original'`, delivery.TaskID, ordinal).
+			Scan(&got.StartMS, &got.EndMS, &got.Text)
+		if err != nil || got != want {
+			t.Fatalf("segment %d = %+v, %v; want %+v", ordinal, got, err, want)
+		}
+	}
+}
+
+func TestWorkerRejectsInvalidSRTWithoutPublishingSegments(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		shorten      bool
+	}{
+		{name: "malformed cue", source: srtA + "\n2\n缺了时间轴\n"},
+		{name: "invalid text encoding", source: srtA + "\xff\n"},
+		{name: "outside source duration", source: srtA, shorten: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, files, handler := ingestFixture(t)
+			repo := tasks.NewRepository(testGORM(t, db))
+			owner, token := registerAndLogin(t, handler, map[string]string{"account": "invalid-subtitle", "password": "fixture password"})
+			_, delivery := queuedSource(t, db, handler, token, tc.source)
+			if tc.shorten {
+				dbExec(t, db, "UPDATE video_versions SET duration_ms = 1000")
+			}
+			payload, err := json.Marshal(delivery)
+			if err != nil {
+				t.Fatal(err)
+			}
+			worker := tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.InspectSRT)
+			if err := worker.ProcessTask(t.Context(), asynq.NewTask(tasks.EventType, payload)); err != nil {
+				t.Fatal(err)
+			}
+			task, err := repo.Get(t.Context(), owner.ID, delivery.TaskID)
+			if err != nil || task.Status != "failed" || task.ErrorCode == nil || *task.ErrorCode != "INVALID_SRT" {
+				t.Fatalf("invalid subtitle task = %+v, %v", task, err)
+			}
+			assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM segments")
+			assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM artifacts")
+		})
+	}
+}
+
+func TestSubtitleSegmentsRollBackWithAttempt(t *testing.T) {
+	db, _, handler := ingestFixture(t)
+	repo := tasks.NewRepository(testGORM(t, db))
+	_, token := registerAndLogin(t, handler, map[string]string{"account": "segment-rollback", "password": "fixture password"})
+	taskURL, delivery := queuedSource(t, db, handler, token, srtA)
+	attempt := claim(t, repo, delivery)
+	result := ingest.InspectSRT(strings.NewReader(srtA))
+	dbExec(t, db, `CREATE TRIGGER fail_attempt_update BEFORE UPDATE ON task_attempts FOR EACH ROW
+		SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test attempt update failure'`)
+	if err := repo.Finish(t.Context(), *attempt, result); err == nil || !strings.Contains(err.Error(), "test attempt update failure") {
+		t.Fatalf("expected the final attempt update to fail, got %v", err)
+	}
+	assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM segments")
+	assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM artifacts")
+	wantTaskStatus(t, handler, taskURL, token, "running")
+	dbExec(t, db, "DROP TRIGGER fail_attempt_update")
+	if err := repo.Finish(t.Context(), *attempt, result); err != nil {
+		t.Fatal(err)
+	}
+	wantTaskStatus(t, handler, taskURL, token, "succeeded")
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM segments")
 }
 
 func TestExpiredWorkerCannotPublishAfterRecoveryOrCancellation(t *testing.T) {
@@ -105,7 +220,7 @@ func TestExpiredWorkerCannotPublishAfterRecoveryOrCancellation(t *testing.T) {
 	repo := tasks.NewRepository(testGORM(t, db))
 	_, token := registerAndLogin(t, handler, map[string]string{"account": "lease-user", "password": "fixture password"})
 	_, other := registerAndLogin(t, handler, map[string]string{"account": "lease-other", "password": "fixture password"})
-	taskURL, delivery := queuedSource(t, db, handler, token)
+	taskURL, delivery := queuedSource(t, db, handler, token, srtA)
 	old := claim(t, repo, delivery)
 	if err := repo.Renew(t.Context(), *old, time.Minute); err != nil {
 		t.Fatal(err)
@@ -130,7 +245,11 @@ func TestExpiredWorkerCannotPublishAfterRecoveryOrCancellation(t *testing.T) {
 	if current.Epoch <= old.Epoch || current.SourceKey != old.SourceKey || current.Digest != old.Digest {
 		t.Fatal("retry must issue a new epoch and reuse the original source")
 	}
-	if err := repo.Finish(t.Context(), *old, tasks.Outcome{}); !errors.Is(err, tasks.ErrLeaseLost) {
+	if old.ContentType != subrip || current.ContentType != old.ContentType {
+		t.Fatal("worker should use the media type from the original upload")
+	}
+	result := ingest.InspectSRT(strings.NewReader(srtA))
+	if err := repo.Finish(t.Context(), *old, result); !errors.Is(err, tasks.ErrLeaseLost) {
 		t.Fatalf("old epoch could finish: %v", err)
 	}
 	wantStatus(t, request(handler, "POST", taskURL+"/cancel", other, "", nil), 404)
@@ -142,11 +261,12 @@ func TestExpiredWorkerCannotPublishAfterRecoveryOrCancellation(t *testing.T) {
 	if err := repo.Renew(t.Context(), *current, time.Minute); !errors.Is(err, tasks.ErrLeaseLost) {
 		t.Fatalf("canceled task renewed its lease: %v", err)
 	}
-	if err := repo.Finish(t.Context(), *current, tasks.Outcome{}); err != nil {
+	if err := repo.Finish(t.Context(), *current, result); err != nil {
 		t.Fatal(err)
 	}
 	wantTaskStatus(t, handler, taskURL, token, "cancelled")
 	assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM artifacts")
+	assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM segments")
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM task_attempts WHERE status = 'cancelled'")
 }
 
@@ -154,7 +274,7 @@ func TestManualRetryKeepsTaskIdentityAndRemembersKey(t *testing.T) {
 	db, _, handler := ingestFixture(t)
 	repo := tasks.NewRepository(testGORM(t, db))
 	_, token := registerAndLogin(t, handler, map[string]string{"account": "retry-user", "password": "fixture password"})
-	taskURL, delivery := queuedSource(t, db, handler, token)
+	taskURL, delivery := queuedSource(t, db, handler, token, srtA)
 	wantStatus(t, request(handler, "POST", taskURL+"/retry", token, "retry", nil), 409)
 	started := claim(t, repo, delivery)
 	if err := repo.Finish(t.Context(), *started, tasks.Outcome{ErrorCode: "SOURCE_MISSING"}); err != nil {
@@ -170,11 +290,12 @@ func TestManualRetryKeepsTaskIdentityAndRemembersKey(t *testing.T) {
 	}
 	assertSQLCount(t, db, 2, "SELECT COUNT(*) FROM outbox_events")
 	current := claim(t, repo, loadDelivery(t, db, delivery.TaskID))
-	if err := repo.Finish(t.Context(), *current, tasks.Outcome{}); err != nil {
+	if err := repo.Finish(t.Context(), *current, ingest.InspectSRT(strings.NewReader(srtA))); err != nil {
 		t.Fatal(err)
 	}
 	wantTaskStatus(t, handler, taskURL, token, "succeeded")
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM artifacts WHERE kind = 'source_verified'")
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM segments")
 }
 
 func TestCancelSinglePendingItemAndQueuedBatch(t *testing.T) {
@@ -222,10 +343,10 @@ func TestCancelSinglePendingItemAndQueuedBatch(t *testing.T) {
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM video_versions")
 }
 
-func queuedSource(t *testing.T, db *sql.DB, handler http.Handler, token string) (string, tasks.Delivery) {
+func queuedSource(t *testing.T, db *sql.DB, handler http.Handler, token, source string) (string, tasks.Delivery) {
 	t.Helper()
-	upload := declareUpload(t, handler, token, "authorize", subrip, []byte(srtA))
-	wantStatus(t, putUpload(t, handler, upload, []byte(srtA)), 204)
+	upload := declareUpload(t, handler, token, "authorize", subrip, []byte(source))
+	wantStatus(t, putUpload(t, handler, upload, []byte(source)), 204)
 	reply := request(handler, "POST", "/api/v1/videos", token, "confirm", map[string]string{
 		"upload_id": upload.ID, "title": "Queue fixture", "source_kind": "subtitle",
 	})

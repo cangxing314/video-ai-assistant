@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"time"
@@ -90,13 +91,14 @@ func RunMaintenance(ctx context.Context, repo *Repository, publisher Publisher, 
 }
 
 type Worker struct {
-	repo   *Repository
-	files  *storage.Local
-	logger *slog.Logger
+	repo       *Repository
+	files      *storage.Local
+	logger     *slog.Logger
+	inspectSRT func(io.Reader) Outcome
 }
 
-func NewWorker(repo *Repository, files *storage.Local, logger *slog.Logger) *Worker {
-	return &Worker{repo: repo, files: files, logger: logger}
+func NewWorker(repo *Repository, files *storage.Local, logger *slog.Logger, inspectSRT func(io.Reader) Outcome) *Worker {
+	return &Worker{repo: repo, files: files, logger: logger, inspectSRT: inspectSRT}
 }
 
 func (w *Worker) ProcessTask(ctx context.Context, message *asynq.Task) error {
@@ -146,7 +148,7 @@ func (w *Worker) ProcessTask(ctx context.Context, message *asynq.Task) error {
 		return err
 	}
 	w.logger.Info("attempt recorded", "task_id", attempt.TaskID, "attempt_id", attempt.ID, "epoch", attempt.Epoch,
-		"worker_error_code", outcome.ErrorCode)
+		"worker_error_code", outcome.ErrorCode, "srt_cue_count", len(outcome.SRTCues))
 	return nil
 }
 
@@ -161,7 +163,11 @@ func (w *Worker) process(ctx context.Context, attempt Attempt) Outcome {
 	err = w.files.VerifySource(ctx, attempt.SourceKey, attempt.Size, digest)
 	switch {
 	case err == nil:
-		return Outcome{}
+		// 只有固定源校验通过后才读字幕。媒体类型沿用上传时保存的值。
+		if attempt.ContentType != "application/x-subrip" {
+			return Outcome{}
+		}
+		return w.readSRT(ctx, attempt.SourceKey)
 	case errors.Is(err, os.ErrNotExist):
 		return Outcome{ErrorCode: "SOURCE_MISSING"}
 	case errors.Is(err, storage.ErrSizeMismatch), errors.Is(err, storage.ErrDigestMismatch):
@@ -169,4 +175,19 @@ func (w *Worker) process(ctx context.Context, attempt Attempt) Outcome {
 	default:
 		return Outcome{ErrorCode: "SOURCE_READ_INTERRUPTED", Retryable: true}
 	}
+}
+
+func (w *Worker) readSRT(ctx context.Context, key string) Outcome {
+	if ctx.Err() != nil {
+		return Outcome{ErrorCode: "SOURCE_READ_INTERRUPTED", Retryable: true}
+	}
+	file, err := w.files.OpenSource(key)
+	if errors.Is(err, os.ErrNotExist) {
+		return Outcome{ErrorCode: "SOURCE_MISSING"}
+	}
+	if err != nil {
+		return Outcome{ErrorCode: "SOURCE_READ_INTERRUPTED", Retryable: true}
+	}
+	defer file.Close()
+	return w.inspectSRT(file)
 }

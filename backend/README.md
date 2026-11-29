@@ -44,3 +44,29 @@ API 和入库 Worker 需要读取同一个本地文件目录。确认返回的 `
 
 接口路径和数据结构见 [OpenAPI](../contracts/openapi.json)。数据库集成测试使用独立的本机 MySQL 实例。在 `backend` 目录设置 `API_TEST_MYSQL_PORT`，按需设置 `API_TEST_MYSQL_USER` 与 `API_TEST_MYSQL_PASSWORD`，再运行 `go test ./...`。测试账户需能创建并清理随机命名的测试库。
 
+## 预览字幕索引输入
+
+SRT 入库任务成功后，在 `backend` 目录运行。`$ownerId` 取注册响应里的用户 `id`。批量导入从对应导入项读取 `$versionId`。单文件确认可用返回的任务 ID 在 MySQL 的 `processing_tasks` 表查 `version_id`。
+
+```powershell
+go run ./cmd/index-preview -owner $ownerId -version $versionId
+```
+
+命令读取 MySQL 并按字幕顺序输出片段 ID 和四维测试向量。相同正文会生成相同向量。向量用来核对片段与索引的对应关系，语义效果由后续接入的 Embedding 模型评估。
+
+Milvus 就绪后，显式传入地址可将同一批输入写到 `transcript_synthetic_v1` 测试集合。
+
+```powershell
+go run ./cmd/index-preview -owner $ownerId -version $versionId -milvus-url http://127.0.0.1:19530
+```
+
+写入成功后命令输出集合名、本次 `build_id` 和写入条数。每次运行生成新的 `build_id`，后续可用它筛出这一批向量。分批写入中途失败时，错误带上失败的构建 ID，便于定位已经写入的批次。
+
+把写入回执的 `build_id` 传给同一个命令，可以读回核对这一批向量。
+
+```powershell
+go run ./cmd/index-preview -owner $ownerId -version $versionId -milvus-url http://127.0.0.1:19530 -build-id $buildId
+```
+
+命令等待测试集合加载完成，先核对该构建的记录数，再按主键逐条比对向量、片段 ID、归属和版本。全部相符时返回 `verified_count`。
+

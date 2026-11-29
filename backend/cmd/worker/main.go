@@ -18,6 +18,7 @@ import (
 	gormlog "gorm.io/gorm/logger"
 
 	"videoassistant/backend/internal/config"
+	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/tasks"
 	"videoassistant/backend/migrations"
@@ -80,7 +81,7 @@ func run(ctx context.Context, envFile, role string, logger *slog.Logger) error {
 			ShutdownTimeout: 10 * time.Second,
 		})
 		mux := asynq.NewServeMux()
-		mux.Handle(tasks.EventType, tasks.NewWorker(repo, files, logger))
+		mux.Handle(tasks.EventType, tasks.NewWorker(repo, files, logger, ingest.InspectSRT))
 		if err := server.Start(mux); err != nil {
 			return err
 		}
