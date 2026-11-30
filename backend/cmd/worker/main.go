@@ -81,7 +81,8 @@ func run(ctx context.Context, envFile, role string, logger *slog.Logger) error {
 			ShutdownTimeout: 10 * time.Second,
 		})
 		mux := asynq.NewServeMux()
-		mux.Handle(tasks.EventType, tasks.NewWorker(repo, files, logger, ingest.InspectSRT))
+		mux.Handle(tasks.EventType, tasks.NewWorker(repo, files, logger, ingest.InspectSRT,
+			ingest.NewEmbeddedSubtitleInspector(cfg.ProbeBinary, cfg.FFmpegBinary)))
 		if err := server.Start(mux); err != nil {
 			return err
 		}

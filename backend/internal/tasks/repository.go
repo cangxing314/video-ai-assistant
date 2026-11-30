@@ -59,12 +59,22 @@ type Attempt struct {
 	ContentType string
 	Digest      string
 	Size        int64
+	// nil 表示旧版本尚未保存轨道清单，空列表表示已确认没有字幕轨。
+	SubtitleTracks []MediaTrack
 }
 
 type Outcome struct {
-	ErrorCode string
-	Retryable bool
-	SRTCues   []SubtitleCue
+	ErrorCode        string
+	Retryable        bool
+	SRTCues          []SubtitleCue
+	EmbeddedSubtitle *MediaTrack
+}
+
+type MediaTrack struct {
+	Index    int    `json:"index"`
+	Codec    string `json:"codec,omitempty"`
+	Language string `json:"language,omitempty"`
+	Default  bool   `json:"default"`
 }
 
 type SubtitleCue struct {
@@ -135,6 +145,12 @@ func (r *Repository) Claim(ctx context.Context, delivery Delivery, lease time.Du
 		}
 		attempt := Attempt{Delivery: delivery, ID: uuid.NewString(), Stage: task.Stage, Epoch: task.ExecutionEpoch + 1,
 			VersionID: task.VersionID, SourceKey: source.SourceKey, ContentType: source.ContentType, Digest: source.Digest, Size: source.Size}
+		if source.ContentType == "video/mp4" {
+			attempt.SubtitleTracks, err = readSubtitleTracks(tx, task.VersionID, source)
+			if err != nil {
+				return err
+			}
+		}
 		if err := changeStatus(tx, task, "running", "", map[string]any{
 			"attempt_count": task.AttemptCount + 1, "execution_epoch": attempt.Epoch,
 			"lease_expires_at": now.Add(lease), "next_retry_at": nil,
@@ -194,6 +210,10 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 		}
 		for _, cue := range outcome.SRTCues {
 			if source.DurationMS == nil || cue.StartMS < 0 || cue.EndMS <= cue.StartMS || cue.EndMS > *source.DurationMS {
+				if outcome.EmbeddedSubtitle != nil {
+					outcome = Outcome{ErrorCode: "INVALID_EMBEDDED_SUBTITLE"}
+					break
+				}
 				outcome = Outcome{ErrorCode: "INVALID_SRT"}
 				break
 			}
@@ -204,12 +224,16 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 			}
 			return failTask(tx, task, now, outcome)
 		}
+		metadata := struct {
+			SizeBytes        int64       `json:"size_bytes"`
+			EmbeddedSubtitle *MediaTrack `json:"embedded_subtitle,omitempty"`
+		}{SizeBytes: source.Size, EmbeddedSubtitle: outcome.EmbeddedSubtitle}
 		if err := tx.Table("artifacts").Clauses(clause.OnConflict{DoUpdates: []clause.Assignment{
 			{Column: clause.Column{Name: "id"}, Value: clause.Column{Name: "id"}},
 		}}).Create(map[string]any{
 			"id": uuid.NewString(), "version_id": task.VersionID, "kind": "source_verified", "logical_key": "original",
 			"object_key": source.SourceKey, "sha256": source.Digest,
-			"metadata": string(marshalJSON(map[string]int64{"size_bytes": source.Size})),
+			"metadata": string(marshalJSON(metadata)),
 		}).Error; err != nil {
 			return err
 		}
@@ -258,6 +282,26 @@ type sourceRow struct {
 	Size        int64
 	DurationMS  *int64
 	DeletedAt   *time.Time
+}
+
+func readSubtitleTracks(tx *gorm.DB, versionID string, source sourceRow) ([]MediaTrack, error) {
+	var artifact struct{ Metadata []byte }
+	err := tx.Table("artifacts").Select("metadata").
+		Where("version_id = ? AND kind = 'source_media' AND logical_key = 'original' AND object_key = ? AND sha256 = ?",
+			versionID, source.SourceKey, source.Digest).Take(&artifact).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var media struct {
+		SubtitleTracks []MediaTrack `json:"subtitle_tracks"`
+	}
+	if err := json.Unmarshal(artifact.Metadata, &media); err != nil {
+		return nil, err
+	}
+	return media.SubtitleTracks, nil
 }
 
 func sourceFor(tx *gorm.DB, task taskRow) (sourceRow, error) {

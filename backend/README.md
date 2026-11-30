@@ -40,9 +40,33 @@ go run ./cmd/worker
 
 当前使用本地文件存储，默认路径为仓库的 `.local/assets`。可通过 `ASSET_STORAGE_DIR` 配置本地路径，临时上传和固定源路径位于同一个文件系统。签名地址默认使用 API 的本机地址，转发时可配置 `PUBLIC_API_URL`。MP4 元数据检查使用 `ffprobe`，可通过 `FFPROBE_PATH` 指定程序。
 
+确认 MP4 时会记录音轨和内嵌字幕轨的流编号、编码、文件语言标签和默认轨标记。结果保存在该视频版本的 `source_media` 产物中，并关联固定源文件的 SHA-256。没有音轨或内嵌字幕轨时，对应列表为空。
+
+入库 Worker 校验固定源文件后，用 FFmpeg 提取 MP4 的 `mov_text` 字幕。多个文字轨时优先使用默认轨，提取后沿用 SRT 的时间范围校验和片段入库流程。选中的轨号与语言标签写入 `source_verified` 产物，字幕片段通过它关联原文件。没有可复用的文字轨时只完成源文件校验。FFmpeg 默认从 PATH 查找，可用 `FFMPEG_PATH` 指定。
+
 API 和入库 Worker 需要读取同一个本地文件目录。确认返回的 `task_ids` 可用于查询、取消和重试。当前 Worker 启动第一个源文件验证阶段，并把验证结果和任务终态一并提交。运行真实投递故障测试时，在 MySQL 测试配置之外设置 `TASK_TEST_REDIS_PORT`，指向独立的本机测试 Redis。
 
 接口路径和数据结构见 [OpenAPI](../contracts/openapi.json)。数据库集成测试使用独立的本机 MySQL 实例。在 `backend` 目录设置 `API_TEST_MYSQL_PORT`，按需设置 `API_TEST_MYSQL_USER` 与 `API_TEST_MYSQL_PASSWORD`，再运行 `go test ./...`。测试账户需能创建并清理随机命名的测试库。
+
+## 验证转写音频
+
+在 `backend` 目录用本地 MP4 生成一份可供转写的 WAV。
+
+```powershell
+go run ./cmd/audio-preview -input $videoPath -output $wavPath
+```
+
+命令优先选默认音轨，输出 16 kHz 单声道 16 位 PCM WAV，并打印轨号和文件语言标签。音轨晚于画面开始时会补齐开头静音，保留音频与视频时间轴的对应关系。输出路径应指向所在目录已存在的新文件名。没有音轨时会报告原因。命令从 PATH 查找 FFmpeg 和 ffprobe，也可显式传入 `-ffmpeg` 和 `-ffprobe`。
+
+## 验证语音转写
+
+`asr-preview` 读取 `ASR_MODEL_BASE_URL`、`ASR_MODEL_NAME` 和可选的 `ASR_MODEL_API_KEY`。Base URL 填到 API 前缀，例如 `/v1`。选用支持 `verbose_json` 与片段时间戳的 OpenAI 兼容转写服务。
+
+```powershell
+go run ./cmd/asr-preview -input $wavPath
+```
+
+命令接收前一步生成的 WAV，单个文件最多 25 MB。结果包含语言和带 `start_ms`、`end_ms` 的转写片段。全零 PCM 在本地返回 `no_speech`，服务返回空文字时也返回该状态。服务给出的时间戳缺失或超出音频范围时会返回错误。
 
 ## 预览字幕索引输入
 

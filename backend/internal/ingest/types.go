@@ -124,6 +124,7 @@ type action struct {
 
 type inspection struct {
 	Duration int64
+	Video    *videoMetadata
 	Err      error
 }
 

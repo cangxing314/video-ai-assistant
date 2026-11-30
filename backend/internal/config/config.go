@@ -21,6 +21,7 @@ type Config struct {
 	PublicURL          string
 	StorageDir         string
 	ProbeBinary        string
+	FFmpegBinary       string
 	MaxVideoBytes      int64
 	MaxVideoDurationMS int64
 	RedisAddress       string
@@ -107,6 +108,7 @@ func loadConfig(get func(string) string, migrationOnly bool) (Config, error) {
 		PublicURL:          publicURL,
 		StorageDir:         withDefault(get("ASSET_STORAGE_DIR"), "../.local/assets"),
 		ProbeBinary:        withDefault(get("FFPROBE_PATH"), "ffprobe"),
+		FFmpegBinary:       withDefault(get("FFMPEG_PATH"), "ffmpeg"),
 		MaxVideoBytes:      maxBytes,
 		MaxVideoDurationMS: maxDuration,
 		RedisAddress:       net.JoinHostPort(withDefault(get("REDIS_HOST"), "127.0.0.1"), redisPort),

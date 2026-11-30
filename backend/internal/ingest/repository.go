@@ -206,7 +206,7 @@ func (r *Repository) confirmItem(ctx context.Context, owner, batch, id string, r
 			Clauses(clause.Locking{Strength: "UPDATE"}).Take(&collection).Error; err != nil {
 			return "", found(err)
 		}
-		video, version, err := acceptSource(tx, upload, Selection{Title: item.Title, SourceKind: item.SourceKind, ProcessingOptions: options}, media.Duration)
+		video, version, err := acceptSource(tx, upload, Selection{Title: item.Title, SourceKind: item.SourceKind, ProcessingOptions: options}, media)
 		if err != nil {
 			return "", err
 		}
@@ -251,7 +251,7 @@ func (r *Repository) confirmVideo(ctx context.Context, owner string, selection S
 		if media.Err != nil {
 			return "", media.Err
 		}
-		video, _, err := acceptSource(tx, upload, selection, media.Duration)
+		video, _, err := acceptSource(tx, upload, selection, media)
 		return video, err
 	})
 	if err != nil {
@@ -379,12 +379,13 @@ func matchConfirmed(tx *gorm.DB, upload uploadRow, selection Selection) (string,
 	return *upload.ConfirmedVideoID, nil
 }
 
-func acceptSource(tx *gorm.DB, upload uploadRow, input Selection, duration int64) (string, string, error) {
-	if duration <= 0 {
+func acceptSource(tx *gorm.DB, upload uploadRow, input Selection, media inspection) (string, string, error) {
+	if media.Duration <= 0 {
 		return "", "", ErrInvalidMedia
 	}
 	video, version := uuid.NewString(), uuid.NewString()
 	key := storage.SourceKey(upload.ID)
+	digest := hex.EncodeToString(upload.ContentSHA256)
 	config, _ := json.Marshal(processingConfig{
 		Revision: 1, ContentType: upload.ContentType, ProcessingOptions: input.ProcessingOptions,
 	})
@@ -394,10 +395,22 @@ func acceptSource(tx *gorm.DB, upload uploadRow, input Selection, duration int64
 		return "", "", err
 	}
 	if err := tx.Table("video_versions").Create(map[string]any{
-		"id": version, "video_id": video, "revision": 1, "duration_ms": duration,
-		"content_sha256": hex.EncodeToString(upload.ContentSHA256), "processing_config": string(config),
+		"id": version, "video_id": video, "revision": 1, "duration_ms": media.Duration,
+		"content_sha256": digest, "processing_config": string(config),
 	}).Error; err != nil {
 		return "", "", err
+	}
+	if media.Video != nil {
+		metadata, err := json.Marshal(media.Video)
+		if err != nil {
+			return "", "", err
+		}
+		if err := tx.Table("artifacts").Create(map[string]any{
+			"id": uuid.NewString(), "version_id": version, "kind": "source_media", "logical_key": "original",
+			"object_key": key, "sha256": digest, "metadata": string(metadata),
+		}).Error; err != nil {
+			return "", "", err
+		}
 	}
 	confirmed := tx.Table("upload_intents").Where("id = ? AND owner_id = ? AND confirmed_video_id IS NULL", upload.ID, upload.OwnerID).
 		Updates(map[string]any{"confirmed_video_id": video, "source_object_key": key})

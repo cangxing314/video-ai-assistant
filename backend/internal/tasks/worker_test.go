@@ -38,7 +38,7 @@ func TestWorkerReadsSRTAfterVerification(t *testing.T) {
 			t.Fatalf("解析器应收到已确认的字幕，实际读取 %q，错误 %v", body, err)
 		}
 		return Outcome{SRTCues: []SubtitleCue{{StartMS: 0, EndMS: 1000, Text: "测试字幕"}}}
-	})
+	}, nil)
 	attempt := Attempt{
 		Stage: StagePrepare, SourceKey: source, ContentType: "application/x-subrip",
 		Size: int64(len(data)), Digest: hex.EncodeToString(digest[:]),

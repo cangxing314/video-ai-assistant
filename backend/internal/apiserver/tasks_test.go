@@ -86,7 +86,7 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 		}
 		return result
 	}
-	if err := worker.Start(tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), inspect)); err != nil {
+	if err := worker.Start(tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), inspect, nil)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(worker.Shutdown)
@@ -130,7 +130,7 @@ func TestWorkerStoresSRTSegments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker := tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.InspectSRT)
+	worker := tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.InspectSRT, nil)
 	message := asynq.NewTask(tasks.EventType, payload)
 	for range 2 {
 		if err := worker.ProcessTask(t.Context(), message); err != nil {
@@ -178,7 +178,7 @@ func TestWorkerRejectsInvalidSRTWithoutPublishingSegments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			worker := tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.InspectSRT)
+			worker := tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.InspectSRT, nil)
 			if err := worker.ProcessTask(t.Context(), asynq.NewTask(tasks.EventType, payload)); err != nil {
 				t.Fatal(err)
 			}

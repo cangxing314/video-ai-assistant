@@ -36,3 +36,16 @@ func TestSubtitleProbe(t *testing.T) {
 		})
 	}
 }
+
+func TestVideoMetadataRejectsCoverArtWithoutVideo(t *testing.T) {
+	data := []byte(`{
+		"format": {"duration": "2.000000"},
+		"streams": [
+			{"index": 0, "codec_type": "audio"},
+			{"index": 1, "codec_type": "video", "disposition": {"attached_pic": 1}}
+		]
+	}`)
+	if _, err := decodeVideoMetadata(data); !errors.Is(err, ErrInvalidMedia) {
+		t.Fatalf("expected an audio file with cover art to be rejected, got %v", err)
+	}
+}

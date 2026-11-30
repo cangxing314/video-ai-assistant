@@ -95,10 +95,12 @@ type Worker struct {
 	files      *storage.Local
 	logger     *slog.Logger
 	inspectSRT func(io.Reader) Outcome
+	inspectMP4 func(context.Context, string, []MediaTrack) Outcome
 }
 
-func NewWorker(repo *Repository, files *storage.Local, logger *slog.Logger, inspectSRT func(io.Reader) Outcome) *Worker {
-	return &Worker{repo: repo, files: files, logger: logger, inspectSRT: inspectSRT}
+func NewWorker(repo *Repository, files *storage.Local, logger *slog.Logger, inspectSRT func(io.Reader) Outcome,
+	inspectMP4 func(context.Context, string, []MediaTrack) Outcome) *Worker {
+	return &Worker{repo: repo, files: files, logger: logger, inspectSRT: inspectSRT, inspectMP4: inspectMP4}
 }
 
 func (w *Worker) ProcessTask(ctx context.Context, message *asynq.Task) error {
@@ -164,10 +166,12 @@ func (w *Worker) process(ctx context.Context, attempt Attempt) Outcome {
 	switch {
 	case err == nil:
 		// 只有固定源校验通过后才读字幕。媒体类型沿用上传时保存的值。
-		if attempt.ContentType != "application/x-subrip" {
+		switch attempt.ContentType {
+		case "application/x-subrip", "video/mp4":
+			return w.readSubtitles(ctx, attempt)
+		default:
 			return Outcome{}
 		}
-		return w.readSRT(ctx, attempt.SourceKey)
 	case errors.Is(err, os.ErrNotExist):
 		return Outcome{ErrorCode: "SOURCE_MISSING"}
 	case errors.Is(err, storage.ErrSizeMismatch), errors.Is(err, storage.ErrDigestMismatch):
@@ -177,11 +181,11 @@ func (w *Worker) process(ctx context.Context, attempt Attempt) Outcome {
 	}
 }
 
-func (w *Worker) readSRT(ctx context.Context, key string) Outcome {
+func (w *Worker) readSubtitles(ctx context.Context, attempt Attempt) Outcome {
 	if ctx.Err() != nil {
 		return Outcome{ErrorCode: "SOURCE_READ_INTERRUPTED", Retryable: true}
 	}
-	file, err := w.files.OpenSource(key)
+	file, err := w.files.OpenSource(attempt.SourceKey)
 	if errors.Is(err, os.ErrNotExist) {
 		return Outcome{ErrorCode: "SOURCE_MISSING"}
 	}
@@ -189,5 +193,11 @@ func (w *Worker) readSRT(ctx context.Context, key string) Outcome {
 		return Outcome{ErrorCode: "SOURCE_READ_INTERRUPTED", Retryable: true}
 	}
 	defer file.Close()
+	if attempt.ContentType == "video/mp4" {
+		if w.inspectMP4 == nil {
+			return Outcome{ErrorCode: "SUBTITLE_EXTRACTOR_UNAVAILABLE"}
+		}
+		return w.inspectMP4(ctx, file.Name(), attempt.SubtitleTracks)
+	}
 	return w.inspectSRT(file)
 }

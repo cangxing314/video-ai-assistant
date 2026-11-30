@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,10 +18,12 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/hibiken/asynq"
 
 	"videoassistant/backend/internal/collections"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/storage"
+	"videoassistant/backend/internal/tasks"
 	"videoassistant/backend/migrations"
 )
 
@@ -184,28 +188,121 @@ func TestVideoConfirmationReadsMP4Metadata(t *testing.T) {
 	if _, err := exec.LookPath("ffprobe"); err != nil {
 		t.Skip("ffprobe is needed to inspect the MP4 fixture")
 	}
-	db, _, handler := ingestFixture(t)
+	db, files, handler := ingestFixture(t)
 	_, token := registerAndLogin(t, handler, map[string]string{"account": "video-upload", "password": "fixture password"})
-	name := filepath.Join(t.TempDir(), "tiny.mp4")
-	command := exec.CommandContext(t.Context(), ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
-		"color=black:s=32x32:d=0.2", "-c:v", "mpeg4", name)
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("create test video: %v, %s", err, output)
+	worker := tasks.NewWorker(tasks.NewRepository(testGORM(t, db)), files, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ingest.InspectSRT, ingest.NewEmbeddedSubtitleInspector("ffprobe", ffmpeg))
+	type track struct {
+		Index    int    `json:"index"`
+		Codec    string `json:"codec"`
+		Language string `json:"language"`
+		Default  bool   `json:"default"`
 	}
-	data, err := os.ReadFile(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	upload := declareUpload(t, handler, token, "authorize", "video/mp4", data)
-	wantStatus(t, putUpload(t, handler, upload, data), 204)
-	reply := request(handler, "POST", "/api/v1/videos", token, "confirm", map[string]string{
-		"upload_id": upload.ID, "title": "Small video", "source_kind": "video",
-	})
-	wantStatus(t, reply, 202)
-	id := readResponse[ingest.Video](t, reply).ID
-	var duration int64
-	if err := db.QueryRow("SELECT duration_ms FROM video_versions WHERE video_id = ?", id).Scan(&duration); err != nil || duration != 200 {
-		t.Fatalf("duration = %d, err = %v", duration, err)
+	for _, name := range []string{"video-only", "video-audio-and-subtitles", "legacy-video-audio-and-subtitles"} {
+		withTracks := name != "video-only"
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			video := filepath.Join(dir, "tiny.mp4")
+			args := []string{"-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=black:s=32x32:d=0.2"}
+			if withTracks {
+				english, chinese := filepath.Join(dir, "english.srt"), filepath.Join(dir, "chinese.srt")
+				for path, text := range map[string]string{english: "English", chinese: "中文字幕"} {
+					if err := os.WriteFile(path, []byte("1\n00:00:00,050 --> 00:00:00,150\n"+text+"\n"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				args = append(args, "-f", "lavfi", "-i", "sine=frequency=440:duration=0.2", "-i", english, "-i", chinese,
+					"-map", "0:v:0", "-map", "1:a:0", "-map", "2:s:0", "-map", "3:s:0", "-c:a", "aac", "-c:s", "mov_text",
+					"-metadata:s:a:0", "language=eng", "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=zho",
+					"-disposition:s:0", "0", "-disposition:s:1", "default")
+			}
+			command := exec.CommandContext(t.Context(), ffmpeg, append(args, "-c:v", "mpeg4", video)...)
+			if output, err := command.CombinedOutput(); err != nil {
+				t.Fatalf("create test video: %v, %s", err, output)
+			}
+			data, err := os.ReadFile(video)
+			if err != nil {
+				t.Fatal(err)
+			}
+			upload := declareUpload(t, handler, token, "authorize-"+name, "video/mp4", data)
+			wantStatus(t, putUpload(t, handler, upload, data), 204)
+			reply := request(handler, "POST", "/api/v1/videos", token, "confirm-"+name, map[string]string{
+				"upload_id": upload.ID, "title": name, "source_kind": "video",
+			})
+			wantStatus(t, reply, 202)
+			confirmed := readResponse[ingest.Video](t, reply)
+			if len(confirmed.TaskIDs) != 1 {
+				t.Fatalf("expected one prepare task, got %+v", confirmed)
+			}
+			taskID := confirmed.TaskIDs[0]
+			var duration int64
+			var key, digest string
+			var metadata []byte
+			err = db.QueryRow(`SELECT vv.duration_ms, a.object_key, a.sha256, a.metadata
+				FROM video_versions vv JOIN artifacts a ON a.version_id = vv.id
+				WHERE vv.video_id = ? AND a.kind = 'source_media' AND a.logical_key = 'original'`, confirmed.ID).
+				Scan(&duration, &key, &digest, &metadata)
+			if err != nil || duration != 200 || key != storage.SourceKey(upload.ID) || digest != fmt.Sprintf("%x", sha256.Sum256(data)) {
+				t.Fatalf("unexpected source metadata duration=%d key=%q digest=%q err=%v", duration, key, digest, err)
+			}
+			var tracks struct {
+				Audio    []track `json:"audio_tracks"`
+				Subtitle []track `json:"subtitle_tracks"`
+			}
+			if err := json.Unmarshal(metadata, &tracks); err != nil {
+				t.Fatal(err)
+			}
+			if name == "legacy-video-audio-and-subtitles" {
+				dbExec(t, db, `DELETE a FROM artifacts a JOIN processing_tasks t ON a.version_id = t.version_id
+					WHERE t.id = ? AND a.kind = 'source_media'`, taskID)
+			}
+			payload, err := json.Marshal(loadDelivery(t, db, taskID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := worker.ProcessTask(t.Context(), asynq.NewTask(tasks.EventType, payload)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wantTaskStatus(t, handler, "/api/v1/tasks/"+taskID, token, "succeeded")
+			if !withTracks {
+				if tracks.Audio == nil || tracks.Subtitle == nil || len(tracks.Audio) != 0 || len(tracks.Subtitle) != 0 {
+					t.Fatalf("expected two empty track lists, got %s", metadata)
+				}
+				assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM segments")
+				return
+			}
+			if len(tracks.Audio) != 1 || tracks.Audio[0].Index != 1 || tracks.Audio[0].Codec != "aac" || tracks.Audio[0].Language != "eng" {
+				t.Fatalf("unexpected audio tracks: %s", metadata)
+			}
+			defaultTrack := track{Index: 3, Codec: "mov_text", Language: "zho", Default: true}
+			englishTrack := track{Index: 2, Codec: "mov_text", Language: "eng"}
+			if len(tracks.Subtitle) != 2 || tracks.Subtitle[0] != englishTrack || tracks.Subtitle[1] != defaultTrack {
+				t.Fatalf("unexpected subtitle tracks: %s", metadata)
+			}
+			var cue tasks.SubtitleCue
+			var sourceMetadata []byte
+			err = db.QueryRow(`SELECT s.start_ms, s.end_ms, s.content, a.metadata
+				FROM segments s JOIN processing_tasks t ON t.version_id = s.version_id
+				JOIN artifacts a ON a.id = s.artifact_id AND a.version_id = s.version_id
+				WHERE t.id = ? AND s.modality = 'transcript' AND a.kind = 'source_verified'`, taskID).
+				Scan(&cue.StartMS, &cue.EndMS, &cue.Text, &sourceMetadata)
+			if err != nil || cue != (tasks.SubtitleCue{StartMS: 50, EndMS: 150, Text: "中文字幕"}) {
+				t.Fatalf("unexpected subtitle segment: %+v, %v", cue, err)
+			}
+			var source struct {
+				EmbeddedSubtitle track `json:"embedded_subtitle"`
+			}
+			if err := json.Unmarshal(sourceMetadata, &source); err != nil || source.EmbeddedSubtitle != defaultTrack {
+				t.Fatalf("unexpected subtitle provenance: %s, %v", sourceMetadata, err)
+			}
+			var count int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM segments s JOIN processing_tasks t ON t.version_id = s.version_id WHERE t.id = ?`, taskID).
+				Scan(&count); err != nil || count != 1 {
+				t.Fatalf("expected one subtitle segment after duplicate delivery, got %d, %v", count, err)
+			}
+		})
 	}
 }
 

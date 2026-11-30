@@ -249,12 +249,15 @@ func (s *Service) inspect(ctx context.Context, upload uploadRow, kind string) (i
 		return inspection{}, err
 	}
 	defer release()
+	var video *videoMetadata
 	duration, err := s.files.Seal(ctx, upload.StagingObjectKey, storage.SourceKey(upload.ID), upload.SizeBytes, upload.ContentSHA256,
 		func(path string) (int64, error) {
 			var duration int64
 			var err error
 			if kind == "video" {
-				duration, err = probeVideo(ctx, s.probeBinary, path)
+				metadata, probeErr := probeVideo(ctx, s.probeBinary, path)
+				video = &metadata
+				duration, err = metadata.DurationMS, probeErr
 			} else {
 				duration, err = probeSubtitle(path, upload.ContentType)
 			}
@@ -266,7 +269,7 @@ func (s *Service) inspect(ctx context.Context, upload uploadRow, kind string) (i
 	if err != nil && ErrorCode(err) == "" {
 		return inspection{}, err
 	}
-	return inspection{Duration: duration, Err: err}, nil
+	return inspection{Duration: duration, Video: video, Err: err}, nil
 }
 
 func uploadUsable(upload uploadRow, sourceKind string) error {
