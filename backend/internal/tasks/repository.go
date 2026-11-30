@@ -66,8 +66,17 @@ type Attempt struct {
 type Outcome struct {
 	ErrorCode        string
 	Retryable        bool
-	SRTCues          []SubtitleCue
+	SubtitleCues     []SubtitleCue
 	EmbeddedSubtitle *MediaTrack
+	ASR              *ASRSource
+}
+
+type ASRSource struct {
+	Status     string      `json:"status"`
+	Model      string      `json:"model,omitempty"`
+	Language   string      `json:"language,omitempty"`
+	Languages  []string    `json:"languages,omitempty"`
+	AudioTrack *MediaTrack `json:"audio_track,omitempty"`
 }
 
 type MediaTrack struct {
@@ -208,13 +217,18 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 			}
 			return changeStatus(tx, task, "cancelled", "", map[string]any{"lease_expires_at": nil, "cancel_requested": true})
 		}
-		for _, cue := range outcome.SRTCues {
+		for _, cue := range outcome.SubtitleCues {
 			if source.DurationMS == nil || cue.StartMS < 0 || cue.EndMS <= cue.StartMS || cue.EndMS > *source.DurationMS {
-				if outcome.EmbeddedSubtitle != nil {
+				switch {
+				case outcome.ASR != nil:
+					outcome = Outcome{ErrorCode: "INVALID_ASR_SUBTITLE"}
+				case outcome.EmbeddedSubtitle != nil:
 					outcome = Outcome{ErrorCode: "INVALID_EMBEDDED_SUBTITLE"}
-					break
+				case source.ContentType == "text/vtt":
+					outcome = Outcome{ErrorCode: "INVALID_VTT"}
+				default:
+					outcome = Outcome{ErrorCode: "INVALID_SRT"}
 				}
-				outcome = Outcome{ErrorCode: "INVALID_SRT"}
 				break
 			}
 		}
@@ -227,7 +241,8 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 		metadata := struct {
 			SizeBytes        int64       `json:"size_bytes"`
 			EmbeddedSubtitle *MediaTrack `json:"embedded_subtitle,omitempty"`
-		}{SizeBytes: source.Size, EmbeddedSubtitle: outcome.EmbeddedSubtitle}
+			ASR              *ASRSource  `json:"asr,omitempty"`
+		}{SizeBytes: source.Size, EmbeddedSubtitle: outcome.EmbeddedSubtitle, ASR: outcome.ASR}
 		if err := tx.Table("artifacts").Clauses(clause.OnConflict{DoUpdates: []clause.Assignment{
 			{Column: clause.Column{Name: "id"}, Value: clause.Column{Name: "id"}},
 		}}).Create(map[string]any{
@@ -238,8 +253,8 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 			return err
 		}
 		// 字幕和任务状态一起提交，写入失败时整次事务回滚。
-		if len(outcome.SRTCues) > 0 {
-			if err := insertSubtitleSegments(tx, task.VersionID, outcome.SRTCues); err != nil {
+		if len(outcome.SubtitleCues) > 0 {
+			if err := insertSubtitleSegments(tx, task.VersionID, outcome.SubtitleCues); err != nil {
 				return err
 			}
 		}

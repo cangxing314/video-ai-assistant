@@ -19,35 +19,53 @@ type SubtitleCue struct {
 func ParseSRT(reader io.Reader) ([]SubtitleCue, error) {
 	scanner := bufio.NewScanner(reader)
 	var cues []SubtitleCue
-	var block []string
-	for {
-		readLine := scanner.Scan()
-		if readLine && strings.TrimSpace(scanner.Text()) != "" {
-			block = append(block, scanner.Text())
-			continue
+	err := scanSubtitleBlocks(scanner, func(block []string) error {
+		cue, err := parseSRTBlock(block)
+		if err != nil {
+			return fmt.Errorf("%w: SRT block %d", err, len(cues)+1)
 		}
-		if err := scanner.Err(); err != nil {
-			if errors.Is(err, bufio.ErrTooLong) {
-				return nil, ErrInvalidMedia
-			}
-			return nil, err
-		}
-		if len(block) > 0 {
-			cue, err := parseSRTBlock(block)
-			if err != nil {
-				return nil, fmt.Errorf("%w: SRT block %d", err, len(cues)+1)
-			}
-			cues = append(cues, cue)
-			block = block[:0]
-		}
-		if !readLine {
-			break
-		}
+		cues = append(cues, cue)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if len(cues) == 0 {
 		return nil, ErrInvalidMedia
 	}
 	return cues, nil
+}
+
+func scanSubtitleBlocks(scanner *bufio.Scanner, readBlock func([]string) error) error {
+	var block []string
+	for scanner.Scan() {
+		line := scanner.Text()
+		if strings.TrimSpace(line) != "" {
+			block = append(block, line)
+			continue
+		}
+		if len(block) > 0 {
+			if err := readBlock(block); err != nil {
+				return err
+			}
+			block = block[:0]
+		}
+	}
+	if err := subtitleScanError(scanner); err != nil {
+		return err
+	}
+	if len(block) > 0 {
+		return readBlock(block)
+	}
+	return nil
+}
+
+func subtitleScanError(scanner *bufio.Scanner) error {
+	err := scanner.Err()
+	if errors.Is(err, bufio.ErrTooLong) {
+		return ErrInvalidMedia
+	}
+	return err
 }
 
 func parseSRTBlock(lines []string) (SubtitleCue, error) {

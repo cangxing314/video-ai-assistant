@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
 
 	"videoassistant/backend/internal/collections"
@@ -28,7 +29,7 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 	db, files, handler := ingestFixture(t)
 	repo := tasks.NewRepository(testGORM(t, db))
 	owner, token := registerAndLogin(t, handler, map[string]string{"account": "queue-user", "password": "fixture password"})
-	taskURL, delivery := queuedSource(t, db, handler, token, srtA)
+	taskURL, delivery := queuedSubtitle(t, db, handler, token, "text/vtt", "WEBVTT\n\n00:00.000 --> 00:02.000\nQueue caption")
 	ctx := t.Context()
 	bound, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -78,10 +79,10 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 		ShutdownTimeout: time.Second, LogLevel: asynq.ErrorLevel,
 	})
 	parsed := make(chan int, 1)
-	inspect := func(reader io.Reader) tasks.Outcome {
-		result := ingest.InspectSRT(reader)
+	inspect := func(reader io.Reader, mime string) tasks.Outcome {
+		result := ingest.InspectSubtitle(reader, mime)
 		select {
-		case parsed <- len(result.SRTCues):
+		case parsed <- len(result.SubtitleCues):
 		default:
 		}
 		return result
@@ -110,7 +111,7 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 			t.Fatalf("worker parsed %d cues, want 1", count)
 		}
 	default:
-		t.Fatal("worker completed without reading the SRT")
+		t.Fatal("worker completed without reading the VTT")
 	}
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM task_attempts WHERE status = 'succeeded'")
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM artifacts WHERE kind = 'source_verified'")
@@ -120,41 +121,102 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 	}
 }
 
-func TestWorkerStoresSRTSegments(t *testing.T) {
-	db, files, handler := ingestFixture(t)
-	repo := tasks.NewRepository(testGORM(t, db))
-	_, token := registerAndLogin(t, handler, map[string]string{"account": "segment-user", "password": "fixture password"})
-	source := "8\n00:00:01,250 --> 00:00:04,000\n第一行\n第二行\n\n21\n00:00:00,250 --> 00:00:01,000\n另一条"
-	taskURL, delivery := queuedSource(t, db, handler, token, source)
-	payload, err := json.Marshal(delivery)
-	if err != nil {
-		t.Fatal(err)
-	}
-	worker := tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.InspectSRT, nil)
-	message := asynq.NewTask(tasks.EventType, payload)
-	for range 2 {
-		if err := worker.ProcessTask(t.Context(), message); err != nil {
-			t.Fatal(err)
-		}
-	}
-	wantTaskStatus(t, handler, taskURL, token, "succeeded")
-	assertSQLCount(t, db, 2, "SELECT COUNT(*) FROM segments")
-	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM task_attempts")
-	for ordinal, want := range []tasks.SubtitleCue{
-		{StartMS: 1250, EndMS: 4000, Text: "第一行\n第二行"},
-		{StartMS: 250, EndMS: 1000, Text: "另一条"},
+func TestWorkerStoresSubtitleSegments(t *testing.T) {
+	for _, tc := range []struct {
+		name, mime, source string
+		cues               []tasks.SubtitleCue
+	}{
+		{name: "SRT", mime: subrip, source: "8\n00:00:01,250 --> 00:00:04,000\n第一行\n第二行\n\n21\n00:00:00,250 --> 00:00:01,000\n另一条",
+			cues: []tasks.SubtitleCue{{StartMS: 1250, EndMS: 4000, Text: "第一行\n第二行"}, {StartMS: 250, EndMS: 1000, Text: "另一条"}}},
+		{name: "VTT", mime: "text/vtt", source: "WEBVTT\n\nNOTE 不入库\n\nintro\n00:01.250 --> 00:04.000 align:start\n<v A>第一行</v> &amp; 第二行\n\n00:00:04.100 --> 00:00:05.200\n另一条",
+			cues: []tasks.SubtitleCue{{StartMS: 1250, EndMS: 4000, Text: "第一行 & 第二行"}, {StartMS: 4100, EndMS: 5200, Text: "另一条"}}},
 	} {
-		var got tasks.SubtitleCue
-		err := db.QueryRow(`SELECT s.start_ms, s.end_ms, s.content FROM segments s
-			JOIN processing_tasks t ON t.version_id = s.version_id
-			JOIN artifacts a ON a.id = s.artifact_id AND a.version_id = s.version_id
-			WHERE t.id = ? AND s.modality = 'transcript' AND s.ordinal = ?
-			AND a.kind = 'source_verified' AND a.logical_key = 'original'`, delivery.TaskID, ordinal).
-			Scan(&got.StartMS, &got.EndMS, &got.Text)
-		if err != nil || got != want {
-			t.Fatalf("segment %d = %+v, %v; want %+v", ordinal, got, err, want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			db, files, handler := ingestFixture(t)
+			repo := tasks.NewRepository(testGORM(t, db))
+			_, token := registerAndLogin(t, handler, map[string]string{"account": "segment-user", "password": "fixture password"})
+			taskURL, delivery := queuedSubtitle(t, db, handler, token, tc.mime, tc.source)
+			payload, err := json.Marshal(delivery)
+			if err != nil {
+				t.Fatal(err)
+			}
+			worker := tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.InspectSubtitle, nil)
+			message := asynq.NewTask(tasks.EventType, payload)
+			for range 2 {
+				if err := worker.ProcessTask(t.Context(), message); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wantTaskStatus(t, handler, taskURL, token, "succeeded")
+			assertSQLCount(t, db, len(tc.cues), "SELECT COUNT(*) FROM segments")
+			assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM task_attempts")
+			var videoID, versionID string
+			if err := db.QueryRow(`SELECT vv.video_id, vv.id FROM video_versions vv
+				JOIN processing_tasks t ON t.version_id = vv.id WHERE t.id = ?`, delivery.TaskID).Scan(&videoID, &versionID); err != nil {
+				t.Fatal(err)
+			}
+			videoReply := request(handler, "GET", "/api/v1/videos/"+videoID, token, "", nil)
+			wantStatus(t, videoReply, 200)
+			summary := readResponse[ingest.Video](t, videoReply).Transcript
+			if summary == nil || summary.VersionID != versionID || summary.Status != "available" ||
+				summary.Source != "subtitle_file" || summary.SegmentCount != len(tc.cues) {
+				t.Fatalf("unexpected subtitle file summary %+v", summary)
+			}
+			for ordinal, want := range tc.cues {
+				var got tasks.SubtitleCue
+				err := db.QueryRow(`SELECT s.start_ms, s.end_ms, s.content FROM segments s
+					JOIN processing_tasks t ON t.version_id = s.version_id
+					JOIN artifacts a ON a.id = s.artifact_id AND a.version_id = s.version_id
+					WHERE t.id = ? AND s.modality = 'transcript' AND s.ordinal = ?
+					AND a.kind = 'source_verified' AND a.logical_key = 'original'`, delivery.TaskID, ordinal).
+					Scan(&got.StartMS, &got.EndMS, &got.Text)
+				if err != nil || got != want {
+					t.Fatalf("segment %d = %+v, %v; want %+v", ordinal, got, err, want)
+				}
+			}
+		})
 	}
+}
+
+func TestVideoTranscriptUsesActiveVersion(t *testing.T) {
+	db, _, handler := ingestFixture(t)
+	owner, token := registerAndLogin(t, handler, map[string]string{"account": "versioned-transcript", "password": "fixture password"})
+	videoID, first, active := addVideo(t, db, owner.ID), uuid.NewString(), uuid.NewString()
+	dbExec(t, db, `INSERT INTO video_versions (id, video_id, revision, content_sha256, processing_config)
+		VALUES (?, ?, 1, REPEAT('0', 64), '{}'), (?, ?, 2, REPEAT('1', 64), '{}')`, first, videoID, active, videoID)
+	dbExec(t, db, `INSERT INTO segments (id, version_id, modality, ordinal, start_ms, end_ms, content)
+		VALUES (?, ?, 'transcript', 0, 0, 1000, 'previous version')`, uuid.NewString(), first)
+	path := "/api/v1/videos/" + videoID
+	reply := request(handler, "GET", path, token, "", nil)
+	wantStatus(t, reply, 200)
+	if summary := readResponse[ingest.Video](t, reply).Transcript; summary == nil ||
+		summary.VersionID != first || summary.Status != "available" || summary.SegmentCount != 1 {
+		t.Fatalf("unexpected initial transcript summary %+v", summary)
+	}
+
+	dbExec(t, db, "UPDATE videos SET active_version_id = ? WHERE id = ?", active, videoID)
+	reply = request(handler, "GET", path, token, "", nil)
+	wantStatus(t, reply, 200)
+	if summary := readResponse[ingest.Video](t, reply).Transcript; summary == nil ||
+		summary.VersionID != active || summary.Status != "unavailable" || summary.SegmentCount != 0 {
+		t.Fatalf("unexpected active transcript summary %+v", summary)
+	}
+	dbExec(t, db, "UPDATE videos SET deleted_at = UTC_TIMESTAMP(6) WHERE id = ?", videoID)
+	wantStatus(t, request(handler, "GET", path, token, "", nil), 404)
+}
+
+func TestConfirmationRejectsMalformedVTTCues(t *testing.T) {
+	db, _, handler := ingestFixture(t)
+	_, token := registerAndLogin(t, handler, map[string]string{"account": "invalid-vtt", "password": "fixture password"})
+	data := []byte("WEBVTT\n\n00:01.000 --> 00:02.000\nvalid cue\n\n00:03.000 --> 00:02.500\nbad timing")
+	upload := declareUpload(t, handler, token, "authorize", "text/vtt", data)
+	wantStatus(t, putUpload(t, handler, upload, data), 204)
+	reply := request(handler, "POST", "/api/v1/videos", token, "confirm", map[string]string{
+		"upload_id": upload.ID, "title": "Malformed VTT", "source_kind": "subtitle",
+	})
+	wantStatus(t, reply, 422)
+	assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM processing_tasks")
+	assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM segments")
 }
 
 func TestWorkerRejectsInvalidSRTWithoutPublishingSegments(t *testing.T) {
@@ -178,7 +240,7 @@ func TestWorkerRejectsInvalidSRTWithoutPublishingSegments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			worker := tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.InspectSRT, nil)
+			worker := tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.InspectSubtitle, nil)
 			if err := worker.ProcessTask(t.Context(), asynq.NewTask(tasks.EventType, payload)); err != nil {
 				t.Fatal(err)
 			}
@@ -345,7 +407,12 @@ func TestCancelSinglePendingItemAndQueuedBatch(t *testing.T) {
 
 func queuedSource(t *testing.T, db *sql.DB, handler http.Handler, token, source string) (string, tasks.Delivery) {
 	t.Helper()
-	upload := declareUpload(t, handler, token, "authorize", subrip, []byte(source))
+	return queuedSubtitle(t, db, handler, token, subrip, source)
+}
+
+func queuedSubtitle(t *testing.T, db *sql.DB, handler http.Handler, token, mime, source string) (string, tasks.Delivery) {
+	t.Helper()
+	upload := declareUpload(t, handler, token, "authorize", mime, []byte(source))
 	wantStatus(t, putUpload(t, handler, upload, []byte(source)), 204)
 	reply := request(handler, "POST", "/api/v1/videos", token, "confirm", map[string]string{
 		"upload_id": upload.ID, "title": "Queue fixture", "source_kind": "subtitle",

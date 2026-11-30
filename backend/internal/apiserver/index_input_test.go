@@ -30,7 +30,7 @@ func TestPrepareIndexInputFromStoredTranscript(t *testing.T) {
 	}
 
 	repo := tasks.NewRepository(testGORM(t, db))
-	worker := tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.InspectSRT, nil)
+	worker := tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.InspectSubtitle, nil)
 	payload, err := json.Marshal(delivery)
 	if err != nil {
 		t.Fatal(err)

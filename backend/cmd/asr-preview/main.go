@@ -18,7 +18,7 @@ func main() {
 	input := flag.String("input", "", "path to WAV from audio-preview")
 	flag.Parse()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	err := run(ctx, *envFile, *input)
 	cancel()
 	if err != nil {

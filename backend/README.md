@@ -42,7 +42,15 @@ go run ./cmd/worker
 
 确认 MP4 时会记录音轨和内嵌字幕轨的流编号、编码、文件语言标签和默认轨标记。结果保存在该视频版本的 `source_media` 产物中，并关联固定源文件的 SHA-256。没有音轨或内嵌字幕轨时，对应列表为空。
 
-入库 Worker 校验固定源文件后，用 FFmpeg 提取 MP4 的 `mov_text` 字幕。多个文字轨时优先使用默认轨，提取后沿用 SRT 的时间范围校验和片段入库流程。选中的轨号与语言标签写入 `source_verified` 产物，字幕片段通过它关联原文件。没有可复用的文字轨时只完成源文件校验。FFmpeg 默认从 PATH 查找，可用 `FFMPEG_PATH` 指定。
+入库 Worker 校验固定源文件后，用 FFmpeg 提取 MP4 的 `mov_text` 字幕。多个文字轨时优先使用默认轨，提取后沿用 SRT 的时间范围校验和片段入库流程。选中的轨号与语言标签写入 `source_verified` 产物，字幕片段通过它关联原文件。FFmpeg 默认从 PATH 查找，可用 `FFMPEG_PATH` 指定。
+
+找不到可复用的字幕时，已配置 ASR 的 Worker 会从原文件生成临时 WAV 并转写。转写片段关联同一视频版本，模型、识别语言、原音轨及 `transcribed`、`no_speech` 或 `no_audio_track` 结果存入 `source_verified`。处理结束后会清理临时 WAV。长音频全部转写完成才写入字幕，任何一段失败时任务进入失败状态，可以手动重试。全部 ASR 配置留空时，Worker 继续原有的字幕复用和源文件校验流程。
+
+独立 SRT 和 WebVTT 都能写入带起止时间的字幕片段。确认 WebVTT 上传时会校验字幕块，Worker 按文件顺序入库。WebVTT 的注释、样式和定位设置留在原文件，检索使用有时间范围的正文。
+
+用 `GET /api/v1/videos/{video_id}` 查看素材的 `transcript` 字段。它返回当前版本的文字状态、片段数和已知来源。静音、无音轨、未配置 ASR 和处理失败都有明确原因。字段定义见 [素材文字状态](../docs/api-contract.md#素材文字状态)。
+
+确认时按导入选项保存版本的 `processing_plan`，并在素材详情返回。只选摘要时，计划包含准备和摘要两个阶段，摘要要求有效文字稿。图文笔记会自动加入章节及画面证据，索引构建和发布只有勾选问答索引时才加入计划。当前队列执行 `ingest_prepare`。字段定义见 [处理计划](../docs/api-contract.md#处理计划)。
 
 API 和入库 Worker 需要读取同一个本地文件目录。确认返回的 `task_ids` 可用于查询、取消和重试。当前 Worker 启动第一个源文件验证阶段，并把验证结果和任务终态一并提交。运行真实投递故障测试时，在 MySQL 测试配置之外设置 `TASK_TEST_REDIS_PORT`，指向独立的本机测试 Redis。
 
@@ -66,11 +74,11 @@ go run ./cmd/audio-preview -input $videoPath -output $wavPath
 go run ./cmd/asr-preview -input $wavPath
 ```
 
-命令接收前一步生成的 WAV，单个文件最多 25 MB。结果包含语言和带 `start_ms`、`end_ms` 的转写片段。全零 PCM 在本地返回 `no_speech`，服务返回空文字时也返回该状态。服务给出的时间戳缺失或超出音频范围时会返回错误。
+命令接收前一步生成的 WAV。25 MB 以内直接发送，超过时按每段最多 10 分钟顺序转写。每段时间戳加上该段在原音频中的起点，输出统一的 `start_ms` 和 `end_ms`。多段识别出不同语言时保留 `languages` 列表。全零 PCM 不发请求，全部无文字时返回 `no_speech`。命令和入库任务都使用 10 分钟的执行超时。
 
 ## 预览字幕索引输入
 
-SRT 入库任务成功后，在 `backend` 目录运行。`$ownerId` 取注册响应里的用户 `id`。批量导入从对应导入项读取 `$versionId`。单文件确认可用返回的任务 ID 在 MySQL 的 `processing_tasks` 表查 `version_id`。
+字幕入库任务成功后，在 `backend` 目录运行。`$ownerId` 取注册响应里的用户 `id`。批量导入从对应导入项读取 `$versionId`。单文件确认可用返回的任务 ID 在 MySQL 的 `processing_tasks` 表查 `version_id`。
 
 ```powershell
 go run ./cmd/index-preview -owner $ownerId -version $versionId

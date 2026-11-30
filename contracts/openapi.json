@@ -2901,6 +2901,116 @@
         ],
         "additionalProperties": false
       },
+      "VideoTranscript": {
+        "type": "object",
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "available",
+              "unavailable",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "segment_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source": {
+            "enum": [
+              "subtitle_file",
+              "embedded_subtitle",
+              "asr"
+            ]
+          },
+          "language": {
+            "type": "string",
+            "minLength": 1
+          },
+          "languages": {
+            "type": "array",
+            "minItems": 2,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "version_id",
+          "status",
+          "segment_count"
+        ],
+        "additionalProperties": false
+      },
+      "PlannedStage": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "minLength": 1
+          },
+          "depends_on": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "requires": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "transcript",
+                "video"
+              ]
+            }
+          }
+        },
+        "required": [
+          "stage"
+        ],
+        "additionalProperties": false
+      },
+      "ProcessingPlan": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "stages": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/PlannedStage"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "stages"
+        ],
+        "additionalProperties": false
+      },
       "Video": {
         "type": "object",
         "properties": {
@@ -2948,6 +3058,12 @@
               "format": "uuid"
             },
             "uniqueItems": true
+          },
+          "transcript": {
+            "$ref": "#/components/schemas/VideoTranscript"
+          },
+          "processing_plan": {
+            "$ref": "#/components/schemas/ProcessingPlan"
           }
         },
         "required": [

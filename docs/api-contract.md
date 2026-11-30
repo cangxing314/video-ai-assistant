@@ -25,6 +25,18 @@
 
 `POST /videos` 支持直接确认一个上传。省略处理选项时默认准备问答索引，便于沿用原字幕检索链路。批量导入要求逐项提供选项，必要依赖由 Go 规划。索引验证发布后才开放检索能力。
 
+## 素材文字状态
+
+`GET /videos/{video_id}` 的 `transcript` 返回版本 ID、片段数和文字状态。有活动版本时读取该版本，首次导入使用导入版本。可用时返回已知来源 `subtitle_file`、`embedded_subtitle` 或 `asr`。有语言或模型记录时同时返回，多语言用 `languages` 列表。
+
+文字状态为 `pending`、`available`、`unavailable`、`failed` 或 `cancelled`。不可用原因包括 `no_speech`、`no_audio_track`、`asr_not_configured` 和 `no_subtitle`。失败保留任务错误码。字幕片段就绪后，检索能力仍以索引发布为准。
+
+## 处理计划
+
+素材详情的 `processing_plan` 与 `transcript` 对应同一版本。`stages` 给出阶段及其前置条件，`depends_on` 指明依赖的阶段，`requires` 指明所需输入 `transcript` 或 `video`。新确认的版本随处理选项保存计划快照。只保存过选项的旧版本会按原选项返回计划预览。
+
+摘要、要点、章节和索引构建各自依赖有效文字稿。索引发布依赖已核验的构建，图文笔记加入章节与画面证据阶段。当前会投递 `ingest_prepare`，其余阶段通过计划字段展示前置条件。
+
 ## 合集与批量导入
 
 合集列表按 UUID 分页，成员列表按位置分页。游标绑定当前账号与查询范围，成员游标的合集版本过期时返回 409。

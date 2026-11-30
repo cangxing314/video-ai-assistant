@@ -40,11 +40,11 @@ func TestInspectSRT(t *testing.T) {
 	source := "1\n00:00:00,000 --> 00:00:01,000\n第一条\n\n2\n00:00:01,000 --> 00:00:02,000\n第二条"
 	result := InspectSRT(strings.NewReader(source))
 	want := []tasks.SubtitleCue{{StartMS: 0, EndMS: 1000, Text: "第一条"}, {StartMS: 1000, EndMS: 2000, Text: "第二条"}}
-	if !slices.Equal(result.SRTCues, want) || result.ErrorCode != "" {
+	if !slices.Equal(result.SubtitleCues, want) || result.ErrorCode != "" {
 		t.Fatalf("想读到两条有效字幕，实际结果为 %+v", result)
 	}
 	result = InspectSRT(strings.NewReader("第一条缺了时间轴"))
-	if result.ErrorCode != "INVALID_SRT" || result.Retryable || len(result.SRTCues) != 0 {
+	if result.ErrorCode != "INVALID_SRT" || result.Retryable || len(result.SubtitleCues) != 0 {
 		t.Fatalf("格式错误应直接失败，实际结果为 %+v", result)
 	}
 }

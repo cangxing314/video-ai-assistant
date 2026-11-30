@@ -24,24 +24,21 @@ func probeSubtitle(path, mime string) (int64, error) {
 		return 0, err
 	}
 	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	separator := ","
 	if mime == mimeVTT {
-		if !scanner.Scan() {
-			if err := scanner.Err(); err != nil {
-				return 0, err
-			}
-			return 0, ErrInvalidMedia
+		cues, err := ParseVTT(file)
+		if err != nil {
+			return 0, err
 		}
-		header := strings.TrimPrefix(scanner.Text(), "\uFEFF")
-		if header != "WEBVTT" && !strings.HasPrefix(header, "WEBVTT ") && !strings.HasPrefix(header, "WEBVTT\t") {
-			return 0, ErrInvalidMedia
+		var duration int64
+		for _, cue := range cues {
+			duration = max(duration, cue.EndMS)
 		}
-		separator = "."
+		return duration, nil
 	}
+	scanner := bufio.NewScanner(file)
 	var duration int64
 	for scanner.Scan() {
-		cue, matched, err := readCueTiming(scanner.Text(), separator)
+		cue, matched, err := readCueTiming(scanner.Text(), ",")
 		if err != nil {
 			return 0, err
 		}
@@ -49,10 +46,7 @@ func probeSubtitle(path, mime string) (int64, error) {
 			duration = max(duration, cue.EndMS)
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		if errors.Is(err, bufio.ErrTooLong) {
-			return 0, ErrInvalidMedia
-		}
+	if err := subtitleScanError(scanner); err != nil {
 		return 0, err
 	}
 	if duration == 0 {

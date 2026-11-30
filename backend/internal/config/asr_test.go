@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -22,5 +23,9 @@ func TestLoadASRReadsExistingProviderSettings(t *testing.T) {
 	t.Setenv("ASR_MODEL_NAME", "")
 	if _, err := LoadASR(file); err == nil {
 		t.Fatal("expected an error for missing ASR model")
+	}
+	t.Setenv("ASR_MODEL_BASE_URL", "")
+	if _, err := LoadASR(file); !errors.Is(err, ErrASRNotConfigured) {
+		t.Fatalf("expected ASR to be unset, got %v", err)
 	}
 }

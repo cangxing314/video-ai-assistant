@@ -32,7 +32,7 @@ func (b *Broker) Close() error { return errors.Join(b.client.Close(), b.inspecto
 
 func (b *Broker) Enqueue(ctx context.Context, delivery Delivery) error {
 	_, err := b.client.EnqueueContext(ctx, asynq.NewTask(EventType, marshalJSON(delivery)),
-		asynq.Queue(QueueName), asynq.TaskID(delivery.EventID), asynq.MaxRetry(3), asynq.Timeout(2*time.Minute))
+		asynq.Queue(QueueName), asynq.TaskID(delivery.EventID), asynq.MaxRetry(3), asynq.Timeout(10*time.Minute))
 	if !errors.Is(err, asynq.ErrTaskIDConflict) {
 		return err
 	}
@@ -91,16 +91,16 @@ func RunMaintenance(ctx context.Context, repo *Repository, publisher Publisher, 
 }
 
 type Worker struct {
-	repo       *Repository
-	files      *storage.Local
-	logger     *slog.Logger
-	inspectSRT func(io.Reader) Outcome
-	inspectMP4 func(context.Context, string, []MediaTrack) Outcome
+	repo            *Repository
+	files           *storage.Local
+	logger          *slog.Logger
+	inspectSubtitle func(io.Reader, string) Outcome
+	inspectMP4      func(context.Context, string, []MediaTrack) Outcome
 }
 
-func NewWorker(repo *Repository, files *storage.Local, logger *slog.Logger, inspectSRT func(io.Reader) Outcome,
+func NewWorker(repo *Repository, files *storage.Local, logger *slog.Logger, inspectSubtitle func(io.Reader, string) Outcome,
 	inspectMP4 func(context.Context, string, []MediaTrack) Outcome) *Worker {
-	return &Worker{repo: repo, files: files, logger: logger, inspectSRT: inspectSRT, inspectMP4: inspectMP4}
+	return &Worker{repo: repo, files: files, logger: logger, inspectSubtitle: inspectSubtitle, inspectMP4: inspectMP4}
 }
 
 func (w *Worker) ProcessTask(ctx context.Context, message *asynq.Task) error {
@@ -150,7 +150,7 @@ func (w *Worker) ProcessTask(ctx context.Context, message *asynq.Task) error {
 		return err
 	}
 	w.logger.Info("attempt recorded", "task_id", attempt.TaskID, "attempt_id", attempt.ID, "epoch", attempt.Epoch,
-		"worker_error_code", outcome.ErrorCode, "srt_cue_count", len(outcome.SRTCues))
+		"worker_error_code", outcome.ErrorCode, "subtitle_cue_count", len(outcome.SubtitleCues))
 	return nil
 }
 
@@ -167,7 +167,7 @@ func (w *Worker) process(ctx context.Context, attempt Attempt) Outcome {
 	case err == nil:
 		// 只有固定源校验通过后才读字幕。媒体类型沿用上传时保存的值。
 		switch attempt.ContentType {
-		case "application/x-subrip", "video/mp4":
+		case "application/x-subrip", "text/vtt", "video/mp4":
 			return w.readSubtitles(ctx, attempt)
 		default:
 			return Outcome{}
@@ -199,5 +199,5 @@ func (w *Worker) readSubtitles(ctx context.Context, attempt Attempt) Outcome {
 		}
 		return w.inspectMP4(ctx, file.Name(), attempt.SubtitleTracks)
 	}
-	return w.inspectSRT(file)
+	return w.inspectSubtitle(file, attempt.ContentType)
 }

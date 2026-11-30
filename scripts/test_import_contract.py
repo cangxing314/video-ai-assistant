@@ -50,6 +50,24 @@ class ImportContractTests(unittest.TestCase):
         validator = validator_for(request_schema('/videos', 'post'))
         validator.validate({key: self.first[key] for key in ('upload_id', 'title', 'source_kind')})
 
+    def test_video_response_reports_transcript_availability(self):
+        operation = SPEC['paths']['/api/v1/videos/{video_id}']['get']
+        schema = operation['responses']['200']['content']['application/json']['schema']
+        validator = validator_for(schema)
+        video = {
+            'id': str(uuid4()), 'title': '访谈', 'source_kind': 'video',
+            'active_version_id': None, 'status': 'processing', 'capabilities': [], 'task_ids': [],
+        }
+        result = {'version_id': str(uuid4()), 'status': 'unavailable', 'segment_count': 0, 'reason': 'no_speech'}
+        validator.validate(video)
+        validator.validate({**video, 'transcript': result})
+        validator.validate({**video, 'transcript': {
+            'version_id': result['version_id'], 'status': 'available', 'segment_count': 3,
+            'source': 'asr', 'languages': ['zh', 'en'], 'model': 'fixture',
+        }})
+        with self.assertRaises(ValidationError):
+            validator.validate({**video, 'transcript': {**result, 'status': 'unknown'}})
+
     def test_signed_upload_path_and_media_specific_size_limit(self):
         upload = SPEC['paths']['/api/v1/upload-data/{upload_id}']['put']
         self.assertEqual(upload['security'], [])
@@ -61,6 +79,21 @@ class ImportContractTests(unittest.TestCase):
         validator.validate({**options, 'content_type': 'video/mp4'})
         with self.assertRaises(ValidationError):
             validator.validate({**options, 'content_type': 'text/vtt'})
+
+    def test_video_processing_plan_separates_stages_and_inputs(self):
+        operation = SPEC['paths']['/api/v1/videos/{video_id}']['get']
+        schema = operation['responses']['200']['content']['application/json']['schema']
+        validator = validator_for(schema)
+        stage = {'stage': 'summary', 'depends_on': ['ingest_prepare'], 'requires': ['transcript']}
+        video = {
+            'id': str(uuid4()), 'title': '摘要', 'source_kind': 'subtitle',
+            'status': 'queued', 'capabilities': [], 'task_ids': [],
+            'processing_plan': {'revision': 1, 'stages': [{'stage': 'ingest_prepare'}, stage]},
+        }
+        validator.validate(video)
+        video['processing_plan']['stages'][1] = {**stage, 'requires': ['unknown']}
+        with self.assertRaises(ValidationError):
+            validator.validate(video)
 
     def test_task_cancellation_has_an_explicit_intermediate_status(self):
         operation = SPEC['paths']['/api/v1/tasks/{task_id}/cancel']['post']

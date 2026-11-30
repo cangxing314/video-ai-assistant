@@ -31,19 +31,19 @@ func TestWorkerReadsSRTAfterVerification(t *testing.T) {
 	}
 
 	calls := 0
-	worker := NewWorker(nil, files, nil, func(reader io.Reader) Outcome {
+	worker := NewWorker(nil, files, nil, func(reader io.Reader, _ string) Outcome {
 		calls++
 		body, err := io.ReadAll(reader)
 		if err != nil || !bytes.Equal(body, data) {
 			t.Fatalf("解析器应收到已确认的字幕，实际读取 %q，错误 %v", body, err)
 		}
-		return Outcome{SRTCues: []SubtitleCue{{StartMS: 0, EndMS: 1000, Text: "测试字幕"}}}
+		return Outcome{SubtitleCues: []SubtitleCue{{StartMS: 0, EndMS: 1000, Text: "测试字幕"}}}
 	}, nil)
 	attempt := Attempt{
 		Stage: StagePrepare, SourceKey: source, ContentType: "application/x-subrip",
 		Size: int64(len(data)), Digest: hex.EncodeToString(digest[:]),
 	}
-	if result := worker.process(t.Context(), attempt); calls != 1 || len(result.SRTCues) != 1 || result.ErrorCode != "" {
+	if result := worker.process(t.Context(), attempt); calls != 1 || len(result.SubtitleCues) != 1 || result.ErrorCode != "" {
 		t.Fatalf("通过校验的 SRT 应被解析一次，实际调用 %d 次，结果 %+v", calls, result)
 	}
 	attempt.Size++

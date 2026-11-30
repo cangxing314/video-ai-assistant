@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -122,8 +123,12 @@ func TestBatchConfirmationKeepsOrderAndIsolatesFailures(t *testing.T) {
 	wantStatus(t, request(handler, "GET", "/api/v1/videos/"+*first.VideoID, other, "", nil), 404)
 	videoReply := request(handler, "GET", "/api/v1/videos/"+*first.VideoID, token, "", nil)
 	wantStatus(t, videoReply, 200)
-	if video := readResponse[ingest.Video](t, videoReply); video.Status != "queued" || video.ActiveVersionID != nil {
+	video := readResponse[ingest.Video](t, videoReply)
+	if video.Status != "queued" || video.ActiveVersionID != nil {
 		t.Fatal("confirmed source must be queued until a version is published")
+	}
+	if want := tasks.PlanIngest([]string{"qa_index"}); !reflect.DeepEqual(video.ProcessingPlan, &want) {
+		t.Fatalf("batch item processing plan = %+v, want %+v", video.ProcessingPlan, want)
 	}
 	wantStatus(t, putUpload(t, handler, a, []byte(srtA)), 204)
 	reply = putUpload(t, handler, a, []byte(srtB))
@@ -147,6 +152,49 @@ func TestBatchConfirmationKeepsOrderAndIsolatesFailures(t *testing.T) {
 	assertSQLCount(t, db, 2, "SELECT COUNT(*) FROM videos")
 	assertSQLCount(t, db, 2, "SELECT COUNT(*) FROM processing_tasks")
 	assertSQLCount(t, db, 2, "SELECT COUNT(*) FROM outbox_events WHERE status = 'pending' AND event_type = 'ingest.requested'")
+}
+
+func TestVideoConfirmationStoresProcessingPlan(t *testing.T) {
+	db, _, handler := ingestFixture(t)
+	_, token := registerAndLogin(t, handler, map[string]string{"account": "plan-owner", "password": "fixture password"})
+	upload := declareUpload(t, handler, token, "authorize-plan", subrip, []byte(srtA))
+	wantStatus(t, putUpload(t, handler, upload, []byte(srtA)), 204)
+	selection := ingest.Selection{UploadID: upload.ID, Title: "Summary only", SourceKind: "subtitle", ProcessingOptions: []string{"summary"}}
+	reply := request(handler, "POST", "/api/v1/videos", token, "confirm-plan", selection)
+	wantStatus(t, reply, 202)
+	video := readResponse[ingest.Video](t, reply)
+	want := tasks.PlanIngest(selection.ProcessingOptions)
+	if !reflect.DeepEqual(video.ProcessingPlan, &want) || video.Transcript == nil {
+		t.Fatalf("unexpected confirmation %+v", video)
+	}
+	versionID := video.Transcript.VersionID
+	var config []byte
+	if err := db.QueryRow("SELECT processing_config FROM video_versions WHERE id = ?", versionID).Scan(&config); err != nil {
+		t.Fatal(err)
+	}
+	var stored struct {
+		Plan *tasks.ProcessingPlan `json:"processing_plan"`
+	}
+	if err := json.Unmarshal(config, &stored); err != nil || !reflect.DeepEqual(stored.Plan, &want) {
+		t.Fatalf("unexpected stored processing plan %s, %v", config, err)
+	}
+
+	// 模拟仅保存选项的早期版本。
+	dbExec(t, db, "UPDATE video_versions SET processing_config = JSON_REMOVE(processing_config, '$.processing_plan') WHERE id = ?", versionID)
+	reply = request(handler, "GET", "/api/v1/videos/"+video.ID, token, "", nil)
+	wantStatus(t, reply, 200)
+	if legacy := readResponse[ingest.Video](t, reply); !reflect.DeepEqual(legacy.ProcessingPlan, &want) {
+		t.Fatalf("unexpected legacy processing plan %+v", legacy.ProcessingPlan)
+	}
+	reply = request(handler, "POST", "/api/v1/videos", token, "confirm-plan-replay", selection)
+	wantStatus(t, reply, 202)
+	if replay := readResponse[ingest.Video](t, reply); replay.ID != video.ID {
+		t.Fatalf("confirmation recreated video %q", replay.ID)
+	}
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM processing_tasks WHERE stage = 'ingest_prepare'")
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM processing_tasks")
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM outbox_events")
+	assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM video_versions WHERE JSON_CONTAINS_PATH(processing_config, 'one', '$.processing_plan')")
 }
 
 func TestSingleConfirmationRollsBackWhenOutboxWriteFails(t *testing.T) {
@@ -191,7 +239,7 @@ func TestVideoConfirmationReadsMP4Metadata(t *testing.T) {
 	db, files, handler := ingestFixture(t)
 	_, token := registerAndLogin(t, handler, map[string]string{"account": "video-upload", "password": "fixture password"})
 	worker := tasks.NewWorker(tasks.NewRepository(testGORM(t, db)), files, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		ingest.InspectSRT, ingest.NewEmbeddedSubtitleInspector("ffprobe", ffmpeg))
+		ingest.InspectSubtitle, ingest.NewEmbeddedSubtitleInspector("ffprobe", ffmpeg))
 	type track struct {
 		Index    int    `json:"index"`
 		Codec    string `json:"codec"`

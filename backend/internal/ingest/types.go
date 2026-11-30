@@ -3,6 +3,8 @@ package ingest
 import (
 	"errors"
 	"time"
+
+	"videoassistant/backend/internal/tasks"
 )
 
 const (
@@ -58,13 +60,26 @@ type Selection struct {
 }
 
 type Video struct {
-	ID              string   `json:"id"`
-	Title           string   `json:"title"`
-	SourceKind      string   `json:"source_kind"`
-	ActiveVersionID *string  `json:"active_version_id"`
-	Status          string   `json:"status" gorm:"-"`
-	Capabilities    []string `json:"capabilities" gorm:"-"`
-	TaskIDs         []string `json:"task_ids" gorm:"-"`
+	ID              string                `json:"id"`
+	Title           string                `json:"title"`
+	SourceKind      string                `json:"source_kind"`
+	ActiveVersionID *string               `json:"active_version_id"`
+	Status          string                `json:"status" gorm:"-"`
+	Capabilities    []string              `json:"capabilities" gorm:"-"`
+	TaskIDs         []string              `json:"task_ids" gorm:"-"`
+	Transcript      *TranscriptSummary    `json:"transcript,omitempty" gorm:"-"`
+	ProcessingPlan  *tasks.ProcessingPlan `json:"processing_plan,omitempty" gorm:"-"`
+}
+
+type TranscriptSummary struct {
+	VersionID    string   `json:"version_id"`
+	Status       string   `json:"status"`
+	SegmentCount int      `json:"segment_count"`
+	Source       string   `json:"source,omitempty"`
+	Language     string   `json:"language,omitempty"`
+	Languages    []string `json:"languages,omitempty"`
+	Model        string   `json:"model,omitempty"`
+	Reason       string   `json:"reason,omitempty"`
 }
 
 type Item struct {
@@ -129,7 +144,8 @@ type inspection struct {
 }
 
 type processingConfig struct {
-	Revision          int      `json:"revision"`
-	ContentType       string   `json:"content_type"`
-	ProcessingOptions []string `json:"processing_options"`
+	Revision          int                   `json:"revision"`
+	ContentType       string                `json:"content_type"`
+	ProcessingOptions []string              `json:"processing_options"`
+	Plan              *tasks.ProcessingPlan `json:"processing_plan,omitempty"`
 }

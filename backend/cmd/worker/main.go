@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 	"gorm.io/gorm"
 	gormlog "gorm.io/gorm/logger"
 
+	"videoassistant/backend/internal/asr"
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/storage"
@@ -76,13 +78,21 @@ func run(ctx context.Context, envFile, role string, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+		var transcriber *asr.Client
+		settings, err := config.LoadASR(envFile)
+		if err == nil {
+			transcriber, err = asr.NewClient(settings.BaseURL, settings.APIKey, settings.Model)
+		}
+		if err != nil && !errors.Is(err, config.ErrASRNotConfigured) {
+			return err
+		}
 		server := asynq.NewServer(options, asynq.Config{
 			Concurrency: cfg.IngestConcurrency, Queues: map[string]int{tasks.QueueName: 1},
 			ShutdownTimeout: 10 * time.Second,
 		})
 		mux := asynq.NewServeMux()
-		mux.Handle(tasks.EventType, tasks.NewWorker(repo, files, logger, ingest.InspectSRT,
-			ingest.NewEmbeddedSubtitleInspector(cfg.ProbeBinary, cfg.FFmpegBinary)))
+		mux.Handle(tasks.EventType, tasks.NewWorker(repo, files, logger, ingest.InspectSubtitle,
+			ingest.NewMP4Inspector(cfg.ProbeBinary, cfg.FFmpegBinary, transcriber)))
 		if err := server.Start(mux); err != nil {
 			return err
 		}

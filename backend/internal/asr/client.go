@@ -12,12 +12,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
 
 const maxWAVBytes = 25_000_000
 const maxResponseBytes = 4 << 20
+const chunkPCMBytes = 10 * 60 * 1000 * pcmBytesPerMS
 
 type Client struct {
 	endpoint, apiKey, model string
@@ -29,6 +31,7 @@ type Transcript struct {
 	Model      string    `json:"model"`
 	DurationMS int64     `json:"duration_ms"`
 	Language   string    `json:"language,omitempty"`
+	Languages  []string  `json:"languages,omitempty"`
 	Segments   []Segment `json:"segments"`
 }
 
@@ -57,24 +60,83 @@ func NewClient(baseURL, apiKey, model string) (*Client, error) {
 	}, nil
 }
 
-func (client *Client) Transcribe(ctx context.Context, audio io.Reader) (Transcript, error) {
+func (client *Client) Transcribe(ctx context.Context, audio io.ReadSeeker) (Transcript, error) {
 	if err := ctx.Err(); err != nil {
 		return Transcript{}, err
 	}
-	wav, err := io.ReadAll(io.LimitReader(audio, maxWAVBytes+1))
-	if err != nil {
-		return Transcript{}, fmt.Errorf("read ASR audio: %w", err)
-	}
-	if len(wav) > maxWAVBytes {
-		return Transcript{}, errors.New("ASR WAV exceeds 25 MB")
-	}
-	samples, err := wavSamples(wav)
+	layout, err := readWAVLayout(ctx, audio)
 	if err != nil {
 		return Transcript{}, err
 	}
+	if layout.fileSize > maxWAVBytes {
+		return client.transcribeChunks(ctx, audio, layout)
+	}
+	if _, err := audio.Seek(0, io.SeekStart); err != nil {
+		return Transcript{}, err
+	}
+	wav := make([]byte, int(layout.fileSize))
+	if _, err := io.ReadFull(audio, wav); err != nil {
+		return Transcript{}, fmt.Errorf("read ASR audio: %w", err)
+	}
+	return client.transcribeWAV(ctx, wav, wav[layout.pcmOffset:layout.pcmOffset+layout.pcmSize])
+}
+
+func (client *Client) transcribeChunks(ctx context.Context, audio io.ReadSeeker, layout wavLayout) (Transcript, error) {
+	if _, err := audio.Seek(layout.pcmOffset, io.SeekStart); err != nil {
+		return Transcript{}, err
+	}
+	result := client.emptyTranscript(layout.pcmSize)
+	buffer := make([]byte, wavHeaderSize+int(min(layout.pcmSize, chunkPCMBytes)))
+	var languages []string
+	for offset := int64(0); offset < layout.pcmSize; {
+		if err := ctx.Err(); err != nil {
+			return Transcript{}, err
+		}
+		size := int(min(layout.pcmSize-offset, chunkPCMBytes))
+		wav := buffer[:wavHeaderSize+size]
+		samples := wav[wavHeaderSize:]
+		if _, err := io.ReadFull(audio, samples); err != nil {
+			return Transcript{}, fmt.Errorf("read ASR audio chunk: %w", err)
+		}
+		writePCMHeader(wav, size)
+		part, err := client.transcribeWAV(ctx, wav, samples)
+		startMS := offset / pcmBytesPerMS
+		if err != nil {
+			return Transcript{}, fmt.Errorf("transcribe audio chunk at %d ms: %w", startMS, err)
+		}
+		// 每段的时间从零开始，加上已读样本对应的时长后才能对回原视频。
+		for _, segment := range part.Segments {
+			segment.StartMS += startMS
+			segment.EndMS += startMS
+			result.Segments = append(result.Segments, segment)
+		}
+		if part.Language != "" && !slices.Contains(languages, part.Language) {
+			languages = append(languages, part.Language)
+		}
+		offset += int64(size)
+	}
+	if len(result.Segments) > 0 {
+		result.Status = "transcribed"
+	}
+	if len(languages) == 1 {
+		result.Language = languages[0]
+	} else if len(languages) > 1 {
+		result.Languages = languages
+	}
+	return result, nil
+}
+
+func (client *Client) emptyTranscript(pcmSize int64) Transcript {
 	// 16 kHz 单声道每毫秒有 16 个样本，每个样本占 2 字节。
-	duration := int64((len(samples) + 31) / 32)
-	transcript := Transcript{Status: "no_speech", Model: client.model, DurationMS: duration, Segments: []Segment{}}
+	duration := (pcmSize + pcmBytesPerMS - 1) / pcmBytesPerMS
+	return Transcript{Status: "no_speech", Model: client.model, DurationMS: duration, Segments: []Segment{}}
+}
+
+func (client *Client) transcribeWAV(ctx context.Context, wav, samples []byte) (Transcript, error) {
+	if err := ctx.Err(); err != nil {
+		return Transcript{}, err
+	}
+	transcript := client.emptyTranscript(int64(len(samples)))
 	if isSilentPCM(samples) {
 		return transcript, nil
 	}

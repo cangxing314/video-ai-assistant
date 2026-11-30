@@ -1,50 +1,95 @@
 package asr
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
+	"io"
 )
+
+const wavHeaderSize = 44
+const pcmBytesPerMS = 32
 
 var errInvalidWAV = errors.New("expected a 16 kHz mono 16-bit PCM WAV with audio samples")
 
-func wavSamples(wav []byte) ([]byte, error) {
-	if len(wav) < 12 || string(wav[:4]) != "RIFF" || string(wav[8:12]) != "WAVE" ||
-		uint64(binary.LittleEndian.Uint32(wav[4:8])) != uint64(len(wav)-8) {
-		return nil, errInvalidWAV
+type wavLayout struct {
+	fileSize, pcmOffset, pcmSize int64
+}
+
+func readWAVLayout(ctx context.Context, audio io.ReadSeeker) (wavLayout, error) {
+	size, err := audio.Seek(0, io.SeekEnd)
+	if err != nil {
+		return wavLayout{}, err
 	}
+	if _, err := audio.Seek(0, io.SeekStart); err != nil {
+		return wavLayout{}, err
+	}
+	var header [12]byte
+	if _, err := io.ReadFull(audio, header[:]); err != nil || string(header[:4]) != "RIFF" ||
+		string(header[8:12]) != "WAVE" || int64(binary.LittleEndian.Uint32(header[4:8])) != size-8 {
+		return wavLayout{}, errInvalidWAV
+	}
+	layout := wavLayout{fileSize: size}
 	hasFormat := false
-	var samples []byte
-	for chunks := wav[12:]; len(chunks) > 0; {
-		if len(chunks) < 8 {
-			return nil, errInvalidWAV
+	for offset := int64(len(header)); offset < size; {
+		if err := ctx.Err(); err != nil {
+			return wavLayout{}, err
 		}
-		size := uint64(binary.LittleEndian.Uint32(chunks[4:8]))
-		paddedSize := size + size%2
-		if paddedSize > uint64(len(chunks)-8) {
-			return nil, errInvalidWAV
+		if _, err := audio.Seek(offset, io.SeekStart); err != nil {
+			return wavLayout{}, err
 		}
-		content := chunks[8 : 8+int(size)]
-		switch string(chunks[:4]) {
+		var chunk [8]byte
+		if _, err := io.ReadFull(audio, chunk[:]); err != nil {
+			return wavLayout{}, errInvalidWAV
+		}
+		chunkSize := int64(binary.LittleEndian.Uint32(chunk[4:8]))
+		start := offset + int64(len(chunk))
+		next := start + chunkSize + chunkSize%2
+		if next > size {
+			return wavLayout{}, errInvalidWAV
+		}
+		switch string(chunk[:4]) {
 		case "fmt ":
-			if hasFormat || len(content) < 16 || binary.LittleEndian.Uint16(content[:2]) != 1 ||
-				binary.LittleEndian.Uint16(content[2:4]) != 1 || binary.LittleEndian.Uint32(content[4:8]) != 16000 ||
-				binary.LittleEndian.Uint32(content[8:12]) != 32000 || binary.LittleEndian.Uint16(content[12:14]) != 2 ||
-				binary.LittleEndian.Uint16(content[14:16]) != 16 {
-				return nil, errInvalidWAV
+			if hasFormat || chunkSize < 16 || !readPCMFormat(audio) {
+				return wavLayout{}, errInvalidWAV
 			}
 			hasFormat = true
 		case "data":
-			if samples != nil || len(content) == 0 || len(content)%2 != 0 {
-				return nil, errInvalidWAV
+			if layout.pcmSize != 0 || chunkSize == 0 || chunkSize%2 != 0 {
+				return wavLayout{}, errInvalidWAV
 			}
-			samples = content
+			layout.pcmOffset, layout.pcmSize = start, chunkSize
 		}
-		chunks = chunks[8+int(paddedSize):]
+		offset = next
 	}
-	if !hasFormat || samples == nil {
-		return nil, errInvalidWAV
+	if !hasFormat || layout.pcmSize == 0 {
+		return wavLayout{}, errInvalidWAV
 	}
-	return samples, nil
+	return layout, nil
+}
+
+func readPCMFormat(audio io.Reader) bool {
+	var format [16]byte
+	_, err := io.ReadFull(audio, format[:])
+	return err == nil && binary.LittleEndian.Uint16(format[0:2]) == 1 &&
+		binary.LittleEndian.Uint16(format[2:4]) == 1 && binary.LittleEndian.Uint32(format[4:8]) == 16000 &&
+		binary.LittleEndian.Uint32(format[8:12]) == 32000 && binary.LittleEndian.Uint16(format[12:14]) == 2 &&
+		binary.LittleEndian.Uint16(format[14:16]) == 16
+}
+
+func writePCMHeader(wav []byte, pcmSize int) {
+	copy(wav[:4], "RIFF")
+	binary.LittleEndian.PutUint32(wav[4:8], uint32(pcmSize+wavHeaderSize-8))
+	copy(wav[8:16], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(wav[16:20], 16)
+	binary.LittleEndian.PutUint16(wav[20:22], 1)
+	binary.LittleEndian.PutUint16(wav[22:24], 1)
+	binary.LittleEndian.PutUint32(wav[24:28], 16000)
+	binary.LittleEndian.PutUint32(wav[28:32], 32000)
+	binary.LittleEndian.PutUint16(wav[32:34], 2)
+	binary.LittleEndian.PutUint16(wav[34:36], 16)
+	copy(wav[36:40], "data")
+	binary.LittleEndian.PutUint32(wav[40:44], uint32(pcmSize))
 }
 
 func isSilentPCM(samples []byte) bool {
