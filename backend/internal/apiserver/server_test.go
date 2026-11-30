@@ -263,6 +263,8 @@ func testDatabase(t *testing.T) *sql.DB {
 	cfg.Net, cfg.Addr = "tcp", "127.0.0.1:"+port
 	cfg.Timeout, cfg.ReadTimeout = 3*time.Second, 15*time.Second
 	cfg.ParseTime, cfg.MultiStatements = true, true
+	// 队列按 UTC 判断到期时间，测试连接也按 UTC 写入列的默认时间。
+	cfg.Params = map[string]string{"time_zone": "'+00:00'"}
 	db, err := sql.Open("mysql", cfg.FormatDSN())
 	if err != nil {
 		t.Fatal(err)

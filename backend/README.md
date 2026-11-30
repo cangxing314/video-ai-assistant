@@ -68,5 +68,43 @@ go run ./cmd/index-preview -owner $ownerId -version $versionId -milvus-url http:
 go run ./cmd/index-preview -owner $ownerId -version $versionId -milvus-url http://127.0.0.1:19530 -build-id $buildId
 ```
 
-命令等待测试集合加载完成，先核对该构建的记录数，再按主键逐条比对向量、片段 ID、归属和版本。全部相符时返回 `verified_count`。
+命令等待测试集合加载完成，先核对该构建的记录数，再按主键逐条比对向量、片段 ID、归属和版本。随后用第一条字幕的测试向量搜索一次，只在指定构建、用户、版本和模态内找最相似的片段。全部相符时返回 `verified_count` 和 `search_hit_segment_id`。同方向的向量相似度并列，命中任一条都能通过。
+
+需要保留核验通过的构建时，加 `-record`。命令在 MySQL 的 `index_builds` 写入 `verified` 记录，包括向量配置、配置摘要和有序片段清单，并返回 `recorded: true`。同一构建 ID 重跑时复用内容一致的记录。手动测试构建使用执行代次 `0`。
+
+```powershell
+go run ./cmd/index-preview -owner $ownerId -version $versionId -milvus-url http://127.0.0.1:19530 -build-id $buildId -record
+```
+
+用 `-publish` 发布已登记的测试构建。首次发布时使用 `-revision 0`，命令返回新发布记录的 `revision`。替换构建时，传入 `index_publications` 中当前的 `revision`。
+
+```powershell
+go run ./cmd/index-preview -owner $ownerId -version $versionId -milvus-url http://127.0.0.1:19530 -build-id $buildId -publish -revision 0
+```
+
+发布前会重跑 Milvus 核验，并在 MySQL 事务中校验构建清单和当前 revision。切换成功时 revision 加一，重复发布当前构建会返回现有记录。核验失败或 revision 过期时，保留当前发布指针。
+
+用 `-query` 查询该版本当前发布的测试索引。`$query` 可以先用一条字幕的原文，方便核对命中和跳转时间。
+
+```powershell
+go run ./cmd/index-preview -owner $ownerId -version $versionId -milvus-url http://127.0.0.1:19530 -query $query -limit 5
+```
+
+结果包含已发布构建及其 `revision`，以及按 Milvus 排名返回的字幕正文和毫秒时间范围。每条命中都通过 MySQL 的版本、归属和构建清单校验。搜索期间素材被删除或发布指针变化时，命令返回错误。测试向量用于验证链路，语义检索效果需用真实模型评估。
+
+## 验证 Embedding 模型
+
+`embedding-smoke` 用固定样例验证 OpenAI 兼容的 Embedding 接口。配置使用 `EMBEDDING_BASE_URL`、`EMBEDDING_MODEL_NAME`、`EMBEDDING_DIMENSION` 和按供应商要求填写的 `EMBEDDING_API_KEY`。Base URL 填到 API 前缀，例如 `/v1`，命令会拼接 `/embeddings`。维度填写模型的实际输出长度。
+
+若本机 Ollama 已有 `nomic-embed-text`，可在 `backend` 目录用当前终端的配置验证。
+
+```powershell
+$env:EMBEDDING_BASE_URL = 'http://127.0.0.1:11434/v1'
+$env:EMBEDDING_MODEL_NAME = 'nomic-embed-text:latest'
+$env:EMBEDDING_DIMENSION = '768'
+$env:EMBEDDING_API_KEY = ''
+go run ./cmd/embedding-smoke
+```
+
+通过时输出供应商返回的模型名和向量维度。命令会检查响应只含一条有效向量，并在维度不符时返回错误。
 

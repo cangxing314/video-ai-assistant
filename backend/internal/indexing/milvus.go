@@ -114,7 +114,7 @@ func testCollectionSchema() map[string]any {
 		"collectionName": testCollection,
 		"schema":         map[string]any{"autoID": false, "enableDynamicField": false, "fields": fields},
 		"indexParams": []map[string]string{{
-			"fieldName": "vector", "indexName": "vector_index", "metricType": testMetric, "indexType": "FLAT",
+			"fieldName": "vector", "indexName": "vector_index", "metricType": testMetric, "indexType": testIndexType,
 		}},
 	}
 }

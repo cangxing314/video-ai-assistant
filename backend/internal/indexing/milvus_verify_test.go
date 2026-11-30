@@ -44,7 +44,7 @@ func TestVerifyTranscriptTestBuild(t *testing.T) {
 					BuildID: buildID, Modality: input.Modality, Vector: segment.Vector[:],
 				}
 			}
-			var loadChecks, gets atomic.Int32
+			var loadChecks, gets, searches atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var request struct {
 					Collection string   `json:"collectionName"`
@@ -95,6 +95,14 @@ func TestVerifyTranscriptTestBuild(t *testing.T) {
 						rows = tc.alterRows(rows)
 					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": rows})
+				case "/v2/vectordb/entities/search":
+					searches.Add(1)
+					first := stored[buildID+":"+input.Segments[0].SegmentID]
+					hit := struct {
+						milvusVector
+						Distance float64 `json:"distance"`
+					}{first, 1}
+					_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": []any{hit}})
 				default:
 					t.Errorf("unexpected endpoint %s", r.URL.Path)
 					http.NotFound(w, r)
@@ -110,11 +118,16 @@ func TestVerifyTranscriptTestBuild(t *testing.T) {
 				if tc.countDelta != 0 && gets.Load() != 0 {
 					t.Fatal("verification continued after the count mismatch")
 				}
+				if searches.Load() != 0 {
+					t.Fatal("search ran after readback failed")
+				}
 				return
 			}
-			want := TestBuildVerification{Collection: testCollection, BuildID: buildID, Verified: len(stored)}
-			if err != nil || result != want || gets.Load() != 2 || loadChecks.Load() != 2 {
-				t.Fatalf("verification = %+v, %v, get calls %d, load checks %d; want %+v", result, err, gets.Load(), loadChecks.Load(), want)
+			want := TestBuildVerification{
+				Collection: testCollection, BuildID: buildID, Verified: len(stored), SearchHitSegmentID: input.Segments[0].SegmentID,
+			}
+			if err != nil || result != want || gets.Load() != 2 || loadChecks.Load() != 2 || searches.Load() != 1 {
+				t.Fatalf("verification = %+v, %v, get calls %d, load checks %d, searches %d; want %+v", result, err, gets.Load(), loadChecks.Load(), searches.Load(), want)
 			}
 		})
 	}

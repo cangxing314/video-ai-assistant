@@ -29,16 +29,24 @@ type Config struct {
 }
 
 func Load(envFile string, migrationOnly bool) (Config, error) {
+	get, err := environmentLookup(envFile)
+	if err != nil {
+		return Config{}, err
+	}
+	return loadConfig(get, migrationOnly)
+}
+
+func environmentLookup(envFile string) (func(string) string, error) {
 	values, err := readValues(envFile)
 	if err != nil {
-		return Config{}, fmt.Errorf("read environment file: %w", err)
+		return nil, fmt.Errorf("read environment file: %w", err)
 	}
-	return loadConfig(func(key string) string {
+	return func(key string) string {
 		if value, ok := os.LookupEnv(key); ok {
 			return value
 		}
 		return values[key]
-	}, migrationOnly)
+	}, nil
 }
 
 func loadConfig(get func(string) string, migrationOnly bool) (Config, error) {

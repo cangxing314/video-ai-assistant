@@ -12,6 +12,7 @@ const (
 	testDimension      = 4
 	testEmbedder       = "synthetic-sha256-v1"
 	testMetric         = "COSINE"
+	testIndexType      = "FLAT"
 )
 
 var ErrNoTranscript = errors.New("no transcript segments for this owner and version")
@@ -32,7 +33,11 @@ type SegmentVector struct {
 	Vector    [testDimension]float32 `json:"vector"`
 }
 
-func PrepareTranscript(ctx context.Context, db *sql.DB, ownerID, versionID string) (TranscriptInput, error) {
+type transcriptReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func PrepareTranscript(ctx context.Context, db transcriptReader, ownerID, versionID string) (TranscriptInput, error) {
 	rows, err := db.QueryContext(ctx, `SELECT s.id, s.ordinal, s.content
 		FROM segments s
 		JOIN video_versions vv ON vv.id = s.version_id

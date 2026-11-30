@@ -12,9 +12,11 @@ import (
 )
 
 type TestBuildVerification struct {
-	Collection string `json:"collection"`
-	BuildID    string `json:"build_id"`
-	Verified   int    `json:"verified_count"`
+	Collection         string `json:"collection"`
+	BuildID            string `json:"build_id"`
+	Verified           int    `json:"verified_count"`
+	SearchHitSegmentID string `json:"search_hit_segment_id"`
+	Recorded           bool   `json:"recorded,omitempty"`
 }
 
 func VerifyTranscriptTestBuild(ctx context.Context, endpoint, buildID string, input TranscriptInput) (TestBuildVerification, error) {
@@ -41,7 +43,13 @@ func VerifyTranscriptTestBuild(ctx context.Context, endpoint, buildID string, in
 			return TestBuildVerification{}, err
 		}
 	}
-	return TestBuildVerification{Collection: testCollection, BuildID: buildID, Verified: len(input.Segments)}, nil
+	hit, err := client.verifyTestBuildSearch(ctx, buildID, input)
+	if err != nil {
+		return TestBuildVerification{}, err
+	}
+	return TestBuildVerification{
+		Collection: testCollection, BuildID: buildID, Verified: len(input.Segments), SearchHitSegmentID: hit,
+	}, nil
 }
 
 func (client *milvusClient) loadTestCollection(ctx context.Context) error {
