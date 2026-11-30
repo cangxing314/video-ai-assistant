@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
+
+	"videoassistant/backend/internal/transcript"
 )
 
 func recordEmbeddingBuild(ctx context.Context, db *sql.DB, build verifiedTranscriptBuild, manifest transcriptBuildManifest) error {
@@ -98,7 +100,7 @@ func lockEmbeddingBuildInput(ctx context.Context, tx *sql.Tx, versionID string, 
 	if err != nil {
 		return err
 	}
-	hash, err := transcriptHash(segments)
+	hash, err := transcript.Digest(segments)
 	if err != nil {
 		return err
 	}

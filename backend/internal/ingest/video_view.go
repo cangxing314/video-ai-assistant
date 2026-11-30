@@ -7,6 +7,9 @@ import (
 	"videoassistant/backend/internal/tasks"
 )
 
+const visibleVersionJoin = `video_versions AS vv ON vv.video_id = v.id
+	AND (vv.id = v.active_version_id OR (v.active_version_id IS NULL AND vv.revision = 1))`
+
 type videoView struct {
 	Video
 	VersionID                     *string
@@ -25,8 +28,7 @@ func (r *Repository) video(ctx context.Context, owner, id string) (Video, error)
 			t.id AS task_id, t.status AS task_status, t.error_code AS task_error, a.metadata AS source_metadata,
 			COALESCE(JSON_LENGTH(m.metadata, '$.audio_tracks') = 0, FALSE) AS no_audio_tracks,
 			(SELECT COUNT(*) FROM segments s WHERE s.version_id = vv.id AND s.modality = 'transcript') AS segment_count`).
-		Joins(`LEFT JOIN video_versions AS vv ON vv.video_id = v.id
-			AND (vv.id = v.active_version_id OR (v.active_version_id IS NULL AND vv.revision = 1))`).
+		Joins(`LEFT JOIN `+visibleVersionJoin).
 		Joins(`LEFT JOIN processing_tasks AS t ON t.version_id = vv.id AND t.owner_id = v.owner_id AND t.stage = ?`, tasks.StagePrepare).
 		Joins(`LEFT JOIN artifacts AS a ON a.version_id = vv.id AND a.kind = 'source_verified' AND a.logical_key = 'original'`).
 		Joins(`LEFT JOIN artifacts AS m ON m.version_id = vv.id AND m.kind = 'source_media' AND m.logical_key = 'original'`).

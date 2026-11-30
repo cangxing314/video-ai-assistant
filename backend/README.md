@@ -76,6 +76,35 @@ go run ./cmd/asr-preview -input $wavPath
 
 命令接收前一步生成的 WAV。25 MB 以内直接发送，超过时按每段最多 10 分钟顺序转写。每段时间戳加上该段在原音频中的起点，输出统一的 `start_ms` 和 `end_ms`。多段识别出不同语言时保留 `languages` 列表。全零 PCM 不发请求，全部无文字时返回 `no_speech`。命令和入库任务都使用 10 分钟的执行超时。
 
+## 预览摘要
+
+字幕入库后，在 `backend` 目录运行。`$ownerId` 取注册响应里的用户 `id`，`$versionId` 取素材详情里的 `transcript.version_id`。以下示例使用已经安装 `qwen2.5vl:3b` 的本机 Ollama，配置只作用于当前 PowerShell。使用其他 OpenAI 兼容服务时，把 Base URL 填到 API 前缀（例如 `/v1`），按服务要求填写 `TEXT_MODEL_API_KEY`。
+
+```powershell
+$env:TEXT_MODEL_BASE_URL = 'http://127.0.0.1:11434/v1'
+$env:TEXT_MODEL_NAME = 'qwen2.5vl:3b'
+go run ./cmd/summary-preview -owner $ownerId -version $versionId
+```
+
+命令从 MySQL 读取该版本已有的文字稿，把有正文的片段和起止时间按顺序送给文本模型。终端输出版本 ID、输入键、模型名、提示词版本、片段数和摘要。编码后的文字稿单次最多 24 KiB，超过时返回错误。
+
+用 `-input-only` 可以先查看本次输入的版本、文字稿指纹、模型和输入键，这个模式只查询 MySQL。把 `input_key` 交给 `-expect-input-key` 后，命令会重新计算并比对输入键，文字稿或模型配置变化时会在调用模型前返回错误。
+
+```powershell
+$input = go run ./cmd/summary-preview -owner $ownerId -version $versionId -input-only | ConvertFrom-Json
+go run ./cmd/summary-preview -owner $ownerId -version $versionId -expect-input-key $input.input_key
+```
+
+用 `-save` 保存摘要。首次使用前运行 `go run ./cmd/api -migrate-only`，应用摘要表迁移。
+
+```powershell
+go run ./cmd/summary-preview -owner $ownerId -version $versionId -expect-input-key $input.input_key -save
+```
+
+第一次保存时返回 `reused: false`。再次用同一版本、文字稿和模型配置运行时，命令直接读取 MySQL 中已保存的摘要并返回 `reused: true`。字幕或配置变化会生成新输入键，旧记录保留。模型返回后，保存事务会重新核对素材归属和文字稿。两个首次请求并发时可能都调用模型，先保存的摘要会被另一请求复用。
+
+登录后，可用素材 ID 请求 `GET /api/v1/videos/{video_id}/summary`。接口返回当前文字稿最近保存的摘要，无匹配记录时返回 `404`。字段见 [读取已保存摘要](../docs/api-contract.md#读取已保存摘要)。
+
 ## 预览字幕索引输入
 
 字幕入库任务成功后，在 `backend` 目录运行。`$ownerId` 取注册响应里的用户 `id`。批量导入从对应导入项读取 `$versionId`。单文件确认可用返回的任务 ID 在 MySQL 的 `processing_tasks` 表查 `version_id`。

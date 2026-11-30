@@ -68,6 +68,21 @@ class ImportContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             validator.validate({**video, 'transcript': {**result, 'status': 'unknown'}})
 
+    def test_video_summary_has_a_version_and_saved_input_key(self):
+        operation = SPEC['paths']['/api/v1/videos/{video_id}/summary']['get']
+        self.assertEqual(operation.get('security', SPEC['security']), [{'BearerAuth': []}])
+        self.assertIn('404', operation['responses'])
+        response = operation['responses']['200']
+        self.assertEqual(response['headers']['Cache-Control']['schema']['const'], 'no-store')
+        validator = validator_for(response['content']['application/json']['schema'])
+        summary = {
+            'version_id': str(uuid4()), 'input_key': 'a' * 64, 'model': 'fixture',
+            'prompt_revision': 1, 'segment_count': 2, 'summary': '会议讨论了下周安排。',
+        }
+        validator.validate(summary)
+        with self.assertRaises(ValidationError):
+            validator.validate({**summary, 'input_key': 'fixture'})
+
     def test_signed_upload_path_and_media_specific_size_limit(self):
         upload = SPEC['paths']['/api/v1/upload-data/{upload_id}']['put']
         self.assertEqual(upload['security'], [])

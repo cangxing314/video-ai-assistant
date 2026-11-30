@@ -87,6 +87,14 @@ schemas = {
         'model': TEXT,
         'reason': TEXT,
     }, ['version_id', 'status', 'segment_count']),
+    'VideoSummary': obj({
+        'version_id': ID,
+        'input_key': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'},
+        'model': TEXT,
+        'prompt_revision': REVISION,
+        'segment_count': {'type': 'integer', 'minimum': 1},
+        'summary': TEXT,
+    }, ['version_id', 'input_key', 'model', 'prompt_revision', 'segment_count', 'summary']),
     'PlannedStage': obj({
         'stage': TEXT,
         'depends_on': {'type': 'array', 'minItems': 1, 'uniqueItems': True, 'items': TEXT},
@@ -202,6 +210,13 @@ def main():
     ]
     for route in routes:
         operation('/api/v1' + route[0], *route[1:])
+    video_summary = operation('/api/v1/videos/{video_id}/summary', 'get', 'getVideoSummary', 'assets',
+                              'VideoSummary', description='Read the latest saved summary for the current transcript.')
+    video_summary['responses']['200']['headers'] = {'Cache-Control': {'schema': {'type': 'string', 'const': 'no-store'}}}
+    video_summary['responses']['404'] = {
+        'description': 'The video is inaccessible or has no saved summary for the current transcript.',
+        'content': {'application/json': {'schema': ref('Error')}},
+    }
     upload_data = operation('/api/v1/upload-data/{upload_id}', 'put', 'putUploadData', 'assets',
                             status=204, public=True, description='Send the original bytes to the signed upload address.')
     upload_data['parameters'].append({

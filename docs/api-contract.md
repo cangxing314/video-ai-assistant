@@ -31,6 +31,12 @@
 
 文字状态为 `pending`、`available`、`unavailable`、`failed` 或 `cancelled`。不可用原因包括 `no_speech`、`no_audio_track`、`asr_not_configured` 和 `no_subtitle`。失败保留任务错误码。字幕片段就绪后，检索能力仍以索引发布为准。
 
+## 读取已保存摘要
+
+`GET /videos/{video_id}/summary` 返回与当前版本、当前文字稿匹配的最近一条已保存摘要。版本选择与素材详情一致。成功响应包括 `version_id`、`input_key`、`model`、`prompt_revision`、`segment_count` 和纯文本 `summary`。`Cache-Control: no-store` 阻止缓存摘要正文。
+
+接口只读 MySQL。未保存匹配摘要、素材已删除或归其他用户所有时，统一返回 `404 NOT_FOUND`。
+
 ## 处理计划
 
 素材详情的 `processing_plan` 与 `transcript` 对应同一版本。`stages` 给出阶段及其前置条件，`depends_on` 指明依赖的阶段，`requires` 指明所需输入 `transcript` 或 `video`。新确认的版本随处理选项保存计划快照。只保存过选项的旧版本会按原选项返回计划预览。

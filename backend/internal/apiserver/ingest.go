@@ -15,6 +15,7 @@ func (s *server) registerIngestRoutes(router *gin.Engine, api, collections *gin.
 	router.PUT(ingest.UploadDataPath+"/:upload_id", s.putUpload)
 	api.POST("/videos", s.requireAuth, s.confirmVideo)
 	api.GET("/videos/:video_id", s.requireAuth, s.getVideo)
+	api.GET("/videos/:video_id/summary", s.requireAuth, s.getVideoSummary)
 	collections.POST("/:collection_id/import-batches", s.createBatch)
 	batches := api.Group("/import-batches/:batch_id", s.requireAuth)
 	batches.GET("", s.getBatch)
@@ -71,6 +72,20 @@ func (s *server) getVideo(c *gin.Context) {
 		return
 	}
 	result, err := s.ingest.GetVideo(c.Request.Context(), c.GetString(ownerIDKey), id)
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func (s *server) getVideoSummary(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	id, ok := pathID(c, "video_id")
+	if !ok {
+		return
+	}
+	result, err := s.ingest.GetVideoSummary(c.Request.Context(), c.GetString(ownerIDKey), id)
 	if err != nil {
 		s.serviceError(c, err)
 		return

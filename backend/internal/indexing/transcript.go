@@ -3,19 +3,19 @@ package indexing
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
-	"errors"
+
+	"videoassistant/backend/internal/transcript"
 )
 
 const (
-	transcriptModality = "transcript"
+	transcriptModality = transcript.Modality
 	testDimension      = 4
 	testEmbedder       = "synthetic-sha256-v1"
 	testMetric         = "COSINE"
 	testIndexType      = "FLAT"
 )
 
-var ErrNoTranscript = errors.New("no transcript segments for this owner and version")
+var ErrNoTranscript = transcript.ErrNoTranscript
 
 type TranscriptInput struct {
 	OwnerID   string          `json:"owner_id"`
@@ -33,25 +33,15 @@ type SegmentVector struct {
 	Vector    [testDimension]float32 `json:"vector"`
 }
 
-type transcriptReader interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}
-
-type transcriptSegment struct {
-	ID, Text       string
-	Ordinal        uint32
-	StartMS, EndMS int64
-}
-
-func PrepareTranscript(ctx context.Context, db transcriptReader, ownerID, versionID string) (TranscriptInput, error) {
-	segments, err := readTranscriptSegments(ctx, db, ownerID, versionID)
+func PrepareTranscript(ctx context.Context, db transcript.Reader, ownerID, versionID string) (TranscriptInput, error) {
+	segments, err := transcript.ReadSegments(ctx, db, ownerID, versionID)
 	if err != nil {
 		return TranscriptInput{}, err
 	}
 	return prepareTestTranscript(ownerID, versionID, segments), nil
 }
 
-func prepareTestTranscript(ownerID, versionID string, segments []transcriptSegment) TranscriptInput {
+func prepareTestTranscript(ownerID, versionID string, segments []transcript.Segment) TranscriptInput {
 	input := TranscriptInput{
 		OwnerID: ownerID, VersionID: versionID, Modality: transcriptModality,
 		Embedder: testEmbedder, Dimension: testDimension, Metric: testMetric,
@@ -63,36 +53,6 @@ func prepareTestTranscript(ownerID, versionID string, segments []transcriptSegme
 		})
 	}
 	return input
-}
-
-func readTranscriptSegments(ctx context.Context, db transcriptReader, ownerID, versionID string) ([]transcriptSegment, error) {
-	rows, err := db.QueryContext(ctx, `SELECT s.id, s.ordinal, s.content, s.start_ms, s.end_ms
-		FROM segments s
-		JOIN video_versions vv ON vv.id = s.version_id
-		JOIN videos v ON v.id = vv.video_id
-		JOIN users u ON u.id = v.owner_id AND u.status = 'active'
-		WHERE s.version_id = ? AND v.owner_id = ? AND v.deleted_at IS NULL AND s.modality = ?
-		ORDER BY s.ordinal`, versionID, ownerID, transcriptModality)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var segments []transcriptSegment
-	for rows.Next() {
-		var segment transcriptSegment
-		if err := rows.Scan(&segment.ID, &segment.Ordinal, &segment.Text, &segment.StartMS, &segment.EndMS); err != nil {
-			return nil, err
-		}
-		segments = append(segments, segment)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(segments) == 0 {
-		return nil, ErrNoTranscript
-	}
-	return segments, nil
 }
 
 func syntheticVector(text string) [testDimension]float32 {

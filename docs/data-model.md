@@ -1,6 +1,6 @@
 # 数据模型与一致性规则
 
-Go 迁移命令在空库依次应用 [000001 初始结构](../backend/migrations/000001_initial.up.sql)、[000002 合集与导入](../backend/migrations/000002_collections_and_imports.up.sql) 和 [000003 任务调度](../backend/migrations/000003_task_dispatch.up.sql)。已有 Compose 准备库登记 000001 后应用后续增量。命令和验证入口见 [Go 后端](../backend/README.md)。
+Go 迁移命令按编号应用增量。当前依次建立 [000001 初始结构](../backend/migrations/000001_initial.up.sql)、[000002 合集与导入](../backend/migrations/000002_collections_and_imports.up.sql)、[000003 任务调度](../backend/migrations/000003_task_dispatch.up.sql) 和 [000004 文字稿摘要](../backend/migrations/000004_transcript_summaries.up.sql)。已有 Compose 准备库登记 000001 后应用后续增量。命令和验证入口见 [Go 后端](../backend/README.md)。
 
 产品范围以 [v0.5](architecture-v0.5.md) 为准，一致性规则沿用 [v0.4](architecture-v0.4.md)。已执行的初始化迁移作为基线，新增实体使用后续迁移。
 
@@ -34,6 +34,8 @@ active_version_id、active_run_id等环状指针避免循环外键，由Go事务
 任务与Outbox同事务写入；Worker产出不可变manifest、Embedding快照与buildID，Milvus写入并核验读取可见性后，MySQL条件发布。MySQL与Milvus之间没有跨库原子事务。
 
 检索先读已发布manifest并带owner/version/build过滤，再回MySQL校验命中片段。如果返回不足，有限补取或返回较少结果。旧构建保留到没有会话/实验引用后清理；用户删除优先，立即阻断访问，再异步清理物理数据。
+
+`transcript_summaries` 保存简短的模型正文及其来源信息。`version_id` 和 `input_key` 组合唯一。同一版本和输入键复用已保存的结果，文字稿或模型配置变更形成新记录。读取或写入前核对当前有效用户、素材归属和文字稿，模型请求在事务外执行。
 
 ## 合集、导入与固定源文件
 

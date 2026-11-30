@@ -16,6 +16,7 @@ import (
 
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/embedding"
+	"videoassistant/backend/internal/transcript"
 )
 
 type TranscriptEmbeddingBuild struct {
@@ -61,7 +62,7 @@ func BuildTranscriptEmbeddingIndex(ctx context.Context, db *sql.DB, endpoint, ow
 	if err != nil {
 		return TranscriptEmbeddingBuild{}, err
 	}
-	segments, err := readTranscriptSegments(ctx, db, ownerID, versionID)
+	segments, err := transcript.ReadSegments(ctx, db, ownerID, versionID)
 	if err != nil {
 		return TranscriptEmbeddingBuild{}, err
 	}
@@ -83,7 +84,7 @@ func BuildTranscriptEmbeddingIndex(ctx context.Context, db *sql.DB, endpoint, ow
 		}
 		rows = append(rows, scope.vectorRow(segment.ID, result.Vector))
 	}
-	current, err := readTranscriptSegments(ctx, db, ownerID, versionID)
+	current, err := transcript.ReadSegments(ctx, db, ownerID, versionID)
 	if err != nil {
 		return TranscriptEmbeddingBuild{}, err
 	}
@@ -128,8 +129,8 @@ func BuildTranscriptEmbeddingIndex(ctx context.Context, db *sql.DB, endpoint, ow
 	}, nil
 }
 
-func describeEmbeddingManifest(ownerID string, segments []transcriptSegment, rows []milvusVector) (transcriptBuildManifest, error) {
-	hash, err := transcriptHash(segments)
+func describeEmbeddingManifest(ownerID string, segments []transcript.Segment, rows []milvusVector) (transcriptBuildManifest, error) {
+	hash, err := transcript.Digest(segments)
 	if err != nil {
 		return transcriptBuildManifest{}, err
 	}
@@ -141,14 +142,6 @@ func describeEmbeddingManifest(ownerID string, segments []transcriptSegment, row
 		manifest.VectorSHA256[i] = vectorHash(row.Vector)
 	}
 	return manifest, nil
-}
-
-func transcriptHash(segments []transcriptSegment) (string, error) {
-	data, err := json.Marshal(segments)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
 func vectorHash(vector []float32) string {

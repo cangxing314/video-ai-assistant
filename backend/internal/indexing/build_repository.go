@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"videoassistant/backend/internal/transcript"
 )
 
 var ErrTestBuildConflict = errors.New("build ID already has a different record")
@@ -112,7 +114,7 @@ func encodeTestBuildConfig() (string, string, error) {
 	return string(config), fmt.Sprintf("%x", sha256.Sum256(config)), nil
 }
 
-func lockTranscript(ctx context.Context, tx *sql.Tx, ownerID, versionID string) ([]transcriptSegment, error) {
+func lockTranscript(ctx context.Context, tx *sql.Tx, ownerID, versionID string) ([]transcript.Segment, error) {
 	// Milvus 请求在事务之外。写库前锁定视频行，再核对这次验证用到的片段。
 	var videoID string
 	err := tx.QueryRowContext(ctx, `SELECT v.id FROM videos v JOIN video_versions vv ON vv.video_id = v.id
@@ -123,7 +125,7 @@ func lockTranscript(ctx context.Context, tx *sql.Tx, ownerID, versionID string) 
 	if err != nil {
 		return nil, err
 	}
-	return readTranscriptSegments(ctx, tx, ownerID, versionID)
+	return transcript.ReadSegments(ctx, tx, ownerID, versionID)
 }
 
 func lockTestBuildInput(ctx context.Context, tx *sql.Tx, input TranscriptInput) error {
