@@ -61,6 +61,14 @@ func (input TranscriptInput) validateTestVectors() error {
 
 func buildVectorID(buildID, segmentID string) string { return buildID + ":" + segmentID }
 
+func (scope transcriptBuildScope) vectorRow(segmentID string, vector []float32) milvusVector {
+	return milvusVector{
+		VectorID: buildVectorID(scope.buildID, segmentID), SegmentID: segmentID,
+		OwnerID: scope.ownerID, VersionID: scope.versionID, BuildID: scope.buildID,
+		Modality: transcriptModality, Vector: vector,
+	}
+}
+
 func WriteTranscriptTestBuild(ctx context.Context, endpoint string, input TranscriptInput) (TestBuild, error) {
 	client, err := newMilvusClient(endpoint)
 	if err != nil {
@@ -69,49 +77,54 @@ func WriteTranscriptTestBuild(ctx context.Context, endpoint string, input Transc
 	if err := input.validateTestVectors(); err != nil {
 		return TestBuild{}, err
 	}
-	if err := client.post(ctx, "collections/create", testCollectionSchema(), nil); err != nil {
+	if err := client.post(ctx, "collections/create", transcriptCollectionSchema(testCollection, testDimension), nil); err != nil {
 		return TestBuild{}, err
 	}
 
 	build := TestBuild{Collection: testCollection, BuildID: uuid.NewString()}
+	scope := transcriptBuildScope{buildID: build.BuildID, ownerID: input.OwnerID, versionID: input.VersionID}
 	for batch := range slices.Chunk(input.Segments, testBatchSize) {
-		rows := make([]milvusVector, len(batch))
-		for i := range batch {
-			segment := &batch[i]
-			// 同一个片段可被多次构建。主键加上本次构建 ID，每次写入都能分开查。
-			rows[i] = milvusVector{
-				VectorID: buildVectorID(build.BuildID, segment.SegmentID), SegmentID: segment.SegmentID,
-				OwnerID: input.OwnerID, VersionID: input.VersionID, BuildID: build.BuildID,
-				Modality: input.Modality, Vector: segment.Vector[:],
-			}
+		if err := client.insertBuildBatch(ctx, build.Collection, build.BuildID, scope.testVectorRows(batch)); err != nil {
+			return TestBuild{}, err
 		}
-		var result struct {
-			InsertCount int `json:"insertCount"`
-		}
-		err := client.post(ctx, "entities/insert", map[string]any{
-			"collectionName": build.Collection, "data": rows,
-		}, &result)
-		if err != nil {
-			return TestBuild{}, fmt.Errorf("build %s in %s: %w", build.BuildID, build.Collection, err)
-		}
-		if result.InsertCount != len(rows) {
-			return TestBuild{}, fmt.Errorf("build %s in %s: Milvus reported %d inserts for a batch of %d", build.BuildID, build.Collection, result.InsertCount, len(rows))
-		}
-		build.Inserted += result.InsertCount
+		build.Inserted += len(batch)
 	}
 	return build, nil
 }
 
-func testCollectionSchema() map[string]any {
+func (scope transcriptBuildScope) testVectorRows(segments []SegmentVector) []milvusVector {
+	rows := make([]milvusVector, len(segments))
+	for i := range segments {
+		segment := &segments[i]
+		rows[i] = scope.vectorRow(segment.SegmentID, segment.Vector[:])
+	}
+	return rows
+}
+
+func (client *milvusClient) insertBuildBatch(ctx context.Context, collection, buildID string, rows []milvusVector) error {
+	var result struct {
+		InsertCount int `json:"insertCount"`
+	}
+	err := client.post(ctx, "entities/insert", map[string]any{"collectionName": collection, "data": rows}, &result)
+	if err != nil {
+		return fmt.Errorf("build %s in %s: %w", buildID, collection, err)
+	}
+	if result.InsertCount != len(rows) {
+		return fmt.Errorf("build %s in %s: Milvus reported %d inserts for a batch of %d", buildID, collection, result.InsertCount, len(rows))
+	}
+	return nil
+}
+
+func transcriptCollectionSchema(collection string, dimension int) map[string]any {
 	fields := []map[string]any{
 		{"fieldName": "vector_id", "dataType": "VarChar", "isPrimary": true, "elementTypeParams": map[string]int{"max_length": 73}},
-		{"fieldName": "vector", "dataType": "FloatVector", "elementTypeParams": map[string]int{"dim": testDimension}},
+		{"fieldName": "vector", "dataType": "FloatVector", "elementTypeParams": map[string]int{"dim": dimension}},
 	}
 	for _, name := range []string{"segment_id", "owner_id", "version_id", "index_build_id", "modality"} {
 		fields = append(fields, map[string]any{"fieldName": name, "dataType": "VarChar", "elementTypeParams": map[string]int{"max_length": 36}})
 	}
 	return map[string]any{
-		"collectionName": testCollection,
+		"collectionName": collection,
 		"schema":         map[string]any{"autoID": false, "enableDynamicField": false, "fields": fields},
 		"indexParams": []map[string]string{{
 			"fieldName": "vector", "indexName": "vector_index", "metricType": testMetric, "indexType": testIndexType,

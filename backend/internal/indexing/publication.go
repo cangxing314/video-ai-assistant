@@ -33,9 +33,13 @@ func PublishTranscriptTestBuild(ctx context.Context, db *sql.DB, endpoint, build
 		return TranscriptPublication{}, err
 	}
 	defer tx.Rollback()
-	if err := lockBuildInput(ctx, tx, input); err != nil {
+	if err := lockTestBuildInput(ctx, tx, input); err != nil {
 		return TranscriptPublication{}, err
 	}
+	return publishVerifiedBuild(ctx, tx, build, expectedRevision)
+}
+
+func publishVerifiedBuild(ctx context.Context, tx *sql.Tx, build verifiedTranscriptBuild, expectedRevision uint64) (TranscriptPublication, error) {
 	match, err := build.lockMatchingRow(ctx, tx)
 	if err != nil {
 		return TranscriptPublication{}, err

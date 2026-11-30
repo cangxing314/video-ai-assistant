@@ -37,38 +37,62 @@ type transcriptReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
+type transcriptSegment struct {
+	ID, Text       string
+	Ordinal        uint32
+	StartMS, EndMS int64
+}
+
 func PrepareTranscript(ctx context.Context, db transcriptReader, ownerID, versionID string) (TranscriptInput, error) {
-	rows, err := db.QueryContext(ctx, `SELECT s.id, s.ordinal, s.content
-		FROM segments s
-		JOIN video_versions vv ON vv.id = s.version_id
-		JOIN videos v ON v.id = vv.video_id
-		WHERE s.version_id = ? AND v.owner_id = ? AND v.deleted_at IS NULL AND s.modality = ?
-		ORDER BY s.ordinal`, versionID, ownerID, transcriptModality)
+	segments, err := readTranscriptSegments(ctx, db, ownerID, versionID)
 	if err != nil {
 		return TranscriptInput{}, err
 	}
-	defer rows.Close()
+	return prepareTestTranscript(ownerID, versionID, segments), nil
+}
 
+func prepareTestTranscript(ownerID, versionID string, segments []transcriptSegment) TranscriptInput {
 	input := TranscriptInput{
 		OwnerID: ownerID, VersionID: versionID, Modality: transcriptModality,
 		Embedder: testEmbedder, Dimension: testDimension, Metric: testMetric,
+		Segments: make([]SegmentVector, 0, len(segments)),
 	}
+	for _, segment := range segments {
+		input.Segments = append(input.Segments, SegmentVector{
+			SegmentID: segment.ID, Ordinal: segment.Ordinal, Vector: syntheticVector(segment.Text),
+		})
+	}
+	return input
+}
+
+func readTranscriptSegments(ctx context.Context, db transcriptReader, ownerID, versionID string) ([]transcriptSegment, error) {
+	rows, err := db.QueryContext(ctx, `SELECT s.id, s.ordinal, s.content, s.start_ms, s.end_ms
+		FROM segments s
+		JOIN video_versions vv ON vv.id = s.version_id
+		JOIN videos v ON v.id = vv.video_id
+		JOIN users u ON u.id = v.owner_id AND u.status = 'active'
+		WHERE s.version_id = ? AND v.owner_id = ? AND v.deleted_at IS NULL AND s.modality = ?
+		ORDER BY s.ordinal`, versionID, ownerID, transcriptModality)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var segments []transcriptSegment
 	for rows.Next() {
-		var segment SegmentVector
-		var text string
-		if err := rows.Scan(&segment.SegmentID, &segment.Ordinal, &text); err != nil {
-			return TranscriptInput{}, err
+		var segment transcriptSegment
+		if err := rows.Scan(&segment.ID, &segment.Ordinal, &segment.Text, &segment.StartMS, &segment.EndMS); err != nil {
+			return nil, err
 		}
-		segment.Vector = syntheticVector(text)
-		input.Segments = append(input.Segments, segment)
+		segments = append(segments, segment)
 	}
 	if err := rows.Err(); err != nil {
-		return TranscriptInput{}, err
+		return nil, err
 	}
-	if len(input.Segments) == 0 {
-		return TranscriptInput{}, ErrNoTranscript
+	if len(segments) == 0 {
+		return nil, ErrNoTranscript
 	}
-	return input, nil
+	return segments, nil
 }
 
 func syntheticVector(text string) [testDimension]float32 {

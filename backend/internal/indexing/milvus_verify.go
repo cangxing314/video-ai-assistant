@@ -31,15 +31,16 @@ func VerifyTranscriptTestBuild(ctx context.Context, endpoint, buildID string, in
 	if err != nil {
 		return TestBuildVerification{}, err
 	}
-	if err := client.loadTestCollection(ctx); err != nil {
+	if err := client.loadCollection(ctx, testCollection); err != nil {
 		return TestBuildVerification{}, err
 	}
 	buildID = id.String()
-	if err := client.verifyTestBuildCount(ctx, buildID, len(input.Segments)); err != nil {
+	if err := client.verifyBuildCount(ctx, testCollection, buildID, len(input.Segments)); err != nil {
 		return TestBuildVerification{}, err
 	}
+	scope := transcriptBuildScope{buildID: buildID, ownerID: input.OwnerID, versionID: input.VersionID}
 	for batch := range slices.Chunk(input.Segments, testBatchSize) {
-		if err := client.verifyTestBuildBatch(ctx, buildID, input, batch); err != nil {
+		if err := client.verifyBuildBatch(ctx, testCollection, buildID, scope.testVectorRows(batch)); err != nil {
 			return TestBuildVerification{}, err
 		}
 	}
@@ -52,8 +53,8 @@ func VerifyTranscriptTestBuild(ctx context.Context, endpoint, buildID string, in
 	}, nil
 }
 
-func (client *milvusClient) loadTestCollection(ctx context.Context) error {
-	request := map[string]string{"collectionName": testCollection}
+func (client *milvusClient) loadCollection(ctx context.Context, collection string) error {
+	request := map[string]string{"collectionName": collection}
 	if err := client.post(ctx, "collections/load", request, nil); err != nil {
 		return err
 	}
@@ -71,23 +72,23 @@ func (client *milvusClient) loadTestCollection(ctx context.Context) error {
 			return nil
 		case "LoadStateLoading", "LoadStateNotLoad":
 		default:
-			return fmt.Errorf("unexpected Milvus load state %q for %s", status.State, testCollection)
+			return fmt.Errorf("unexpected Milvus load state %q for %s", status.State, collection)
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("wait for Milvus collection %s: %w", testCollection, ctx.Err())
+			return fmt.Errorf("wait for Milvus collection %s: %w", collection, ctx.Err())
 		case <-ticker.C:
 		}
 	}
 }
 
-func (client *milvusClient) verifyTestBuildCount(ctx context.Context, buildID string, expected int) error {
+func (client *milvusClient) verifyBuildCount(ctx context.Context, collection, buildID string, expected int) error {
 	var result []struct {
 		Count json.Number `json:"count(*)"`
 	}
 	// 先按构建 ID 数全部记录，以便发现清单之外多写的数据。
 	err := client.post(ctx, "entities/query", map[string]any{
-		"collectionName": testCollection, "filter": fmt.Sprintf("index_build_id == %q", buildID),
+		"collectionName": collection, "filter": fmt.Sprintf("index_build_id == %q", buildID),
 		"outputFields": []string{"count(*)"}, "consistencyLevel": "Strong",
 	}, &result)
 	if err != nil {
@@ -106,31 +107,26 @@ func (client *milvusClient) verifyTestBuildCount(ctx context.Context, buildID st
 	return nil
 }
 
-func (client *milvusClient) verifyTestBuildBatch(ctx context.Context, buildID string, input TranscriptInput, batch []SegmentVector) error {
+func (client *milvusClient) verifyBuildBatch(ctx context.Context, collection, buildID string, batch []milvusVector) error {
 	ids := make([]string, 0, len(batch))
-	remaining := make(map[string]SegmentVector, len(batch))
-	for _, segment := range batch {
-		id := buildVectorID(buildID, segment.SegmentID)
-		ids = append(ids, id)
-		remaining[id] = segment
+	remaining := make(map[string]milvusVector, len(batch))
+	for _, vector := range batch {
+		ids = append(ids, vector.VectorID)
+		remaining[vector.VectorID] = vector
 	}
-	var rows []milvusVector
-	err := client.post(ctx, "entities/get", map[string]any{
-		"collectionName": testCollection, "consistencyLevel": "Strong", "id": ids,
-		"outputFields": []string{"vector_id", "segment_id", "owner_id", "version_id", "index_build_id", "modality", "vector"},
-	}, &rows)
+	rows, err := client.readBuildBatch(ctx, collection, ids)
 	if err != nil {
 		return err
 	}
 	// 返回顺序可能与请求不同。按主键核对，并从待核对清单划掉已验证的条目。
 	for _, row := range rows {
-		segment, ok := remaining[row.VectorID]
+		expected, ok := remaining[row.VectorID]
 		if !ok {
 			return fmt.Errorf("build %s: unexpected or duplicate vector ID %q", buildID, row.VectorID)
 		}
-		if row.SegmentID != segment.SegmentID || row.OwnerID != input.OwnerID || row.VersionID != input.VersionID ||
-			row.BuildID != buildID || row.Modality != input.Modality || !slices.Equal(row.Vector, segment.Vector[:]) {
-			return fmt.Errorf("build %s: stored vector or metadata differs for segment %s", buildID, segment.SegmentID)
+		if row.SegmentID != expected.SegmentID || row.OwnerID != expected.OwnerID || row.VersionID != expected.VersionID ||
+			row.BuildID != expected.BuildID || row.Modality != expected.Modality || !slices.Equal(row.Vector, expected.Vector) {
+			return fmt.Errorf("build %s: stored vector or metadata differs for segment %s", buildID, expected.SegmentID)
 		}
 		delete(remaining, row.VectorID)
 	}
@@ -138,4 +134,13 @@ func (client *milvusClient) verifyTestBuildBatch(ctx context.Context, buildID st
 		return fmt.Errorf("build %s: missing %d expected vectors in a batch", buildID, len(remaining))
 	}
 	return nil
+}
+
+func (client *milvusClient) readBuildBatch(ctx context.Context, collection string, ids []string) ([]milvusVector, error) {
+	var rows []milvusVector
+	err := client.post(ctx, "entities/get", map[string]any{
+		"collectionName": collection, "consistencyLevel": "Strong", "id": ids,
+		"outputFields": []string{"vector_id", "segment_id", "owner_id", "version_id", "index_build_id", "modality", "vector"},
+	}, &rows)
+	return rows, err
 }

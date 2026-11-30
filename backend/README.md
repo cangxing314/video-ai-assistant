@@ -108,3 +108,28 @@ go run ./cmd/embedding-smoke
 
 通过时输出供应商返回的模型名和向量维度。命令会检查响应只含一条有效向量，并在维度不符时返回错误。
 
+### 构建、发布和查询模型索引
+
+字幕入库完成后，用已验证的 Embedding 配置运行以下命令。
+
+```powershell
+$milvusUrl = 'http://127.0.0.1:19530'
+go run ./cmd/index-preview -owner $ownerId -version $versionId -milvus-url $milvusUrl -embedding
+```
+
+命令按字幕顺序生成向量，用模型和维度等配置确定 Milvus 集合。分批写入后，逐条核对向量和归属，并用一条已核对的向量试搜。通过后把字幕与向量摘要登记到 MySQL，回执含 `build_id` 和 `recorded: true`。
+
+将回执里的 `build_id` 赋给 `$buildId`。首次发布时用 `-revision 0`，替换已有索引时用当前发布记录的 revision。
+
+```powershell
+go run ./cmd/index-preview -owner $ownerId -version $versionId -milvus-url $milvusUrl -embedding -build-id $buildId -publish -revision 0
+```
+
+发布前按构建清单再次核验 Milvus 和字幕，随后在 MySQL 事务内更新发布指针。替换失败时，上一版仍可查询。以旧版启动的查询若在返回前检测到发布切换或素材删除，会返回错误。
+
+```powershell
+go run ./cmd/index-preview -owner $ownerId -version $versionId -milvus-url $milvusUrl -embedding -query $query -limit 5
+```
+
+查询使用当前已发布构建的集合，与构建时保持相同的模型和维度配置。结果包含字幕正文、`start_ms`、`end_ms` 和相似度，每条命中都通过 MySQL 的归属、版本和构建清单校验。
+

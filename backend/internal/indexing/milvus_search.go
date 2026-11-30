@@ -8,7 +8,7 @@ import (
 
 const cosineTolerance = 1e-6
 
-type transcriptSearchScope struct {
+type transcriptBuildScope struct {
 	buildID, ownerID, versionID string
 }
 
@@ -17,15 +17,15 @@ type milvusSearchHit struct {
 	Distance *float64 `json:"distance"`
 }
 
-func (hit milvusSearchHit) inScope(scope transcriptSearchScope) bool {
+func (hit milvusSearchHit) inScope(scope transcriptBuildScope) bool {
 	return hit.BuildID == scope.buildID && hit.OwnerID == scope.ownerID &&
 		hit.VersionID == scope.versionID && hit.Modality == transcriptModality
 }
 
-func (client *milvusClient) searchTranscriptVectors(ctx context.Context, scope transcriptSearchScope, query [testDimension]float32, limit int) ([]milvusSearchHit, error) {
+func (client *milvusClient) searchTranscriptVectors(ctx context.Context, collection string, scope transcriptBuildScope, query []float32, limit int) ([]milvusSearchHit, error) {
 	var hits []milvusSearchHit
 	err := client.post(ctx, "entities/search", map[string]any{
-		"collectionName": testCollection, "data": [][testDimension]float32{query}, "annsField": "vector",
+		"collectionName": collection, "data": [][]float32{query}, "annsField": "vector",
 		"limit": limit, "consistencyLevel": "Strong", "searchParams": map[string]string{"metric_type": testMetric},
 		"filter": fmt.Sprintf("index_build_id == %q and owner_id == %q and version_id == %q and modality == %q",
 			scope.buildID, scope.ownerID, scope.versionID, transcriptModality),
@@ -35,9 +35,9 @@ func (client *milvusClient) searchTranscriptVectors(ctx context.Context, scope t
 }
 
 func (client *milvusClient) verifyTestBuildSearch(ctx context.Context, buildID string, input TranscriptInput) (string, error) {
-	scope := transcriptSearchScope{buildID: buildID, ownerID: input.OwnerID, versionID: input.VersionID}
+	scope := transcriptBuildScope{buildID: buildID, ownerID: input.OwnerID, versionID: input.VersionID}
 	query := input.Segments[0].Vector
-	hits, err := client.searchTranscriptVectors(ctx, scope, query, 1)
+	hits, err := client.searchTranscriptVectors(ctx, testCollection, scope, query[:], 1)
 	if err != nil {
 		return "", fmt.Errorf("build %s: check Milvus search: %w", buildID, err)
 	}
