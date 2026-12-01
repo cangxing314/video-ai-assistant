@@ -638,6 +638,98 @@
         }
       }
     },
+    "/api/v1/collections/{collection_id}/conversations": {
+      "post": {
+        "operationId": "createCollectionConversation",
+        "tags": [
+          "chat"
+        ],
+        "summary": "createCollectionConversation",
+        "description": "Capture current collection membership, ordering, and video versions at the requested revision.",
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionConversation"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The collection revision has changed or the idempotency key belongs to a different scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested scope is inaccessible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "collection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 191,
+              "pattern": "^[!-~]+$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionConversationCreate"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/conversations/{conversation_id}": {
       "get": {
         "operationId": "getConversation",
@@ -645,14 +737,14 @@
           "chat"
         ],
         "summary": "getConversation",
-        "description": "Read the saved single-video version scope after rechecking current ownership and visibility.",
+        "description": "Read the saved conversation scope after rechecking current ownership and membership.",
         "responses": {
           "200": {
             "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Conversation"
+                  "$ref": "#/components/schemas/ConversationScope"
                 }
               }
             },
@@ -1525,6 +1617,258 @@
         ]
       }
     },
+    "/api/v1/conversations/{conversation_id}/videos/{video_id}/evidence/{kind}/{evidence_id}": {
+      "get": {
+        "operationId": "getCollectionConversationEvidence",
+        "tags": [
+          "chat"
+        ],
+        "summary": "getCollectionConversationEvidence",
+        "description": "Read original evidence from the pinned version of a collection member that is still accessible.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceEvidence"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The evidence does not belong to the requested authorized video version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "transcript",
+                "frame"
+              ]
+            }
+          },
+          {
+            "name": "evidence_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/videos/{video_id}/evidence/{kind}/{evidence_id}": {
+      "get": {
+        "operationId": "getRunEvidence",
+        "tags": [
+          "chat"
+        ],
+        "summary": "getRunEvidence",
+        "description": "Read original evidence from a still-accessible video and version in the saved run scope.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceEvidence"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The evidence does not belong to the requested authorized video version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "transcript",
+                "frame"
+              ]
+            }
+          },
+          {
+            "name": "evidence_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/web-sources/{source_id}": {
+      "get": {
+        "operationId": "getWebSource",
+        "tags": [
+          "chat"
+        ],
+        "summary": "getWebSource",
+        "description": "Read a saved web excerpt from an accessible conversation run without fetching the page.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebSource"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The source does not exist in the requested run or its conversation scope is inaccessible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/videos/{video_id}/frames": {
       "post": {
         "operationId": "captureFrame",
@@ -1768,6 +2112,166 @@
         "parameters": [
           {
             "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "frame_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/conversations/{conversation_id}/videos/{video_id}/frames/{frame_id}/image": {
+      "get": {
+        "operationId": "getCollectionConversationFrameImage",
+        "tags": [
+          "chat"
+        ],
+        "summary": "getCollectionConversationFrameImage",
+        "description": "Read a JPEG from the pinned version of a collection member that is still accessible.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The frame does not belong to an accessible member’s pinned version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "frame_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/videos/{video_id}/frames/{frame_id}/image": {
+      "get": {
+        "operationId": "getRunFrameImage",
+        "tags": [
+          "chat"
+        ],
+        "summary": "getRunFrameImage",
+        "description": "Read a JPEG from a still-accessible video and version in the saved run scope.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The frame does not belong to an accessible member’s pinned version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "video_id",
             "in": "path",
             "required": true,
             "schema": {
@@ -5310,6 +5814,126 @@
         ],
         "additionalProperties": false
       },
+      "CollectionConversationCreate": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "CollectionConversationMember": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "qa_index_status": {
+            "enum": [
+              "ready",
+              "no_version",
+              "no_published_index"
+            ]
+          }
+        },
+        "required": [
+          "video_id",
+          "version_id",
+          "position",
+          "qa_index_status"
+        ],
+        "additionalProperties": false
+      },
+      "CollectionConversation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scope_type": {
+            "const": "collection"
+          },
+          "collection_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "collection_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "current_collection_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "scope_changed": {
+            "type": "boolean"
+          },
+          "snapshot_member_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inaccessible_member_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ready_member_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unready_member_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollectionConversationMember"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "scope_type",
+          "collection_id",
+          "collection_revision",
+          "current_collection_revision",
+          "scope_changed",
+          "snapshot_member_count",
+          "inaccessible_member_count",
+          "ready_member_count",
+          "unready_member_count",
+          "members"
+        ],
+        "additionalProperties": false
+      },
+      "ConversationScope": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Conversation"
+          },
+          {
+            "$ref": "#/components/schemas/CollectionConversation"
+          }
+        ]
+      },
       "MessageCreate": {
         "type": "object",
         "properties": {
@@ -5579,6 +6203,60 @@
           }
         ]
       },
+      "WebSource": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "web"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "url": {
+            "type": "string",
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://",
+            "maxLength": 2048
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "excerpt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "kind",
+          "run_id",
+          "source_id",
+          "url",
+          "title",
+          "excerpt",
+          "fetched_at"
+        ],
+        "additionalProperties": false
+      },
+      "ChatRunEvidence": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SourceEvidence"
+          },
+          {
+            "$ref": "#/components/schemas/WebSource"
+          }
+        ]
+      },
       "Run": {
         "type": "object",
         "properties": {
@@ -5613,10 +6291,7 @@
             "type": "object"
           },
           "evidence": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Evidence"
-            }
+            "type": "array"
           }
         },
         "required": [
@@ -5625,7 +6300,36 @@
           "status",
           "evidence"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "chat"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "evidence": {
+                  "items": {
+                    "$ref": "#/components/schemas/ChatRunEvidence"
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "evidence": {
+                  "items": {
+                    "$ref": "#/components/schemas/Evidence"
+                  }
+                }
+              }
+            }
+          }
+        ]
       },
       "SearchRequest": {
         "type": "object",

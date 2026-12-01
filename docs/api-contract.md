@@ -103,13 +103,27 @@
 
 `POST /videos/{video_id}/conversations` 接收 `version_id` 和 `Idempotency-Key`，校验当前素材版本后保存单视频范围。成功返回 `201` 和会话、素材及绑定版本的 ID。新请求指定旧版本时返回 `409 VERSION_CHANGED`。同一账号用相同键和相同内容重放时返回原会话，复用键提交不同范围返回 `409 IDEMPOTENCY_CONFLICT`。
 
-`GET /conversations/{conversation_id}` 返回已绑定的版本。素材切换活动版本后，原会话仍指向已保存的版本。读取和重放均检查当前账号及素材归属，素材被删除、访问权变化或会话不可访问时返回 `404 NOT_FOUND`。两种响应均使用 `Cache-Control: no-store`。
+`GET /conversations/{conversation_id}` 读取会话范围。单视频会话返回已绑定的版本。素材切换活动版本后，原会话仍指向已保存的版本。读取和重放均检查当前账号及素材归属，素材被删除、访问权变化或会话不可访问时返回 `404 NOT_FOUND`。两种响应均使用 `Cache-Control: no-store`。
 
 `GET /conversations/{conversation_id}/evidence/{kind}/{evidence_id}` 读取会话绑定版本的原始字幕或原帧，沿用原始证据的响应格式。截图的 `image_url` 指向 `GET /conversations/{conversation_id}/frames/{frame_id}/image`。两条接口均从会话取得素材和版本，分别复查当前账号、素材归属及删除状态。活动版本切换后，授权的原会话仍可回看旧版证据。其他素材、其他版本或已撤权的引用统一返回 `404 NOT_FOUND`。
 
-后续的提问接口为每轮创建独立 run，同会话只允许一个活动 run。重复或冲突请求通过幂等和 CONVERSATION_BUSY 处理。
+`POST /collections/{collection_id}/conversations` 接收合集 `revision` 与 `Idempotency-Key`。Go 在同一事务中保存会话、当前成员的顺序和版本。新请求使用旧修订号时返回 `409 REVISION_CONFLICT` 及当前修订号。相同请求可重放，复用键提交不同合集或修订号返回 `409 IDEMPOTENCY_CONFLICT`。
 
-v0.5 增加合集会话。每轮问答冻结已发布索引及可用成员清单，响应明确已覆盖与未就绪成员。旧快照仍需按当前归属和成员资格校验。联网按轮保存开关，默认关闭。字幕引用关联素材版本和时间段，单帧引用关联素材版本与帧时间，网页引用关联已保存片段。模型补充解释有独立标识。
+合集会话在创建、重放与读取时返回 `scope_type: collection`、保存的 `collection_revision`、`current_collection_revision` 和 `scope_changed`。`members` 只包含当前仍可访问的原成员，按保存位置排序，创建时无素材版本的成员返回 `version_id: null`。新增、重排、修订号变化、素材版本变化或成员失去访问权限会使 `scope_changed` 为真。移出后重新加入的素材需要创建新的快照。响应通过 `snapshot_member_count` 和 `inaccessible_member_count` 显示原成员数和已失去访问权限的数量。两条合集会话接口的响应使用 `Cache-Control: no-store`。
+
+合集会话同时返回 `ready_member_count` 和 `unready_member_count`，并为仍可访问的成员返回 `qa_index_status`。状态 `ready` 表示快照固定的版本已有通过核验并发布的字幕索引，`no_version` 表示创建快照时没有版本，`no_published_index` 表示固定版本缺少符合条件的发布索引。失去访问权限的成员只计入 `inaccessible_member_count`，三项数量之和等于 `snapshot_member_count`。索引状态随发布变化，实际检索覆盖由每轮问答记录。
+
+`GET /conversations/{conversation_id}/videos/{video_id}/evidence/{kind}/{evidence_id}` 回查合集会话中指定素材的原始字幕或原帧。版本由快照确定，字幕返回毫秒区间，原帧返回微秒时间点。原帧的 `image_url` 指向 `GET /conversations/{conversation_id}/videos/{video_id}/frames/{frame_id}/image`，返回 `image/jpeg`。证据响应使用 `Cache-Control: no-store`，JPEG 响应使用 `Cache-Control: private, no-store`。
+
+两条接口均需要登录，并在读取时核对会话归属、快照版本、素材归属和快照中对应的成员资格。合集重排或素材切换活动版本后，仍有权限的成员可以回看保存的版本。快照外的素材、创建快照时没有版本的成员、已删除或失去访问权限的成员、移出后重新加入的成员，以及与指定素材或版本不匹配的证据均返回 `404 NOT_FOUND`。
+
+`GET /runs/{run_id}/web-sources/{source_id}` 读取指定问答轮次保存的网页片段，返回 `kind: web`、轮次和来源 ID、HTTP(S) URL、标题、片段和 UTC 抓取时间，响应使用 `Cache-Control: no-store`。回查从 MySQL 读取保存的内容。网页搜索、抓取与保存流程在第 12 步接入。
+
+回查需要登录并核对问答轮次和会话的归属。单视频会话的素材删除或失去权限，以及合集会话的任一快照成员失去权限时，该轮网页引用返回 `404 NOT_FOUND`。合集重排或仍获授权的素材切换活动版本后可继续回查。指定来源属于其他轮次时也返回 `404 NOT_FOUND`。
+
+`GET /runs/{run_id}/videos/{video_id}/evidence/{kind}/{evidence_id}` 从问答轮次保存的清单回查指定素材的原字幕或原帧。原帧的 `image_url` 指向 `GET /runs/{run_id}/videos/{video_id}/frames/{frame_id}/image`，返回原始 JPEG。两条接口需要登录并复查轮次归属、成员资格和固定版本。轮次或素材不可访问，以及证据不属于对应素材版本时返回 `404 NOT_FOUND`。证据和 JPEG 响应分别使用 `Cache-Control: no-store` 与 `Cache-Control: private, no-store`。
+
+Go 已支持幂等准备问答轮次，同会话只允许一个活动轮次。每轮冻结已发布索引和素材清单，检索结果记录已覆盖与未就绪成员。问答轮次契约以 `kind` 区分带毫秒区间的字幕、带微秒时间点的原帧和带来源 ID 的网页片段。提问入口与答案生成由第 11 步接入，逐轮联网开关由第 12 步接入。
 
 SSE：`GET /runs/{run_id}/events`，持久化事件格式见 [事件Schema](../contracts/events.schema.json)。事件ID为`run_id:seq`。Last-Event-ID必须属于同一run，按seq补发；事件过保留期返回明确的重同步提示，客户端重新GET运行快照。
 

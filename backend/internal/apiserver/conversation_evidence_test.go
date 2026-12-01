@@ -3,9 +3,9 @@ package apiserver
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"image"
-	"image/color"
 	"image/jpeg"
 	"net/http"
 	"testing"
@@ -14,7 +14,38 @@ import (
 
 	"videoassistant/backend/internal/conversations"
 	"videoassistant/backend/internal/ingest"
+	"videoassistant/backend/internal/storage"
 )
+
+type conversationSource struct {
+	version, cue, frame, text, digest string
+	jpeg                              []byte
+}
+
+func seedConversationSource(t *testing.T, db *sql.DB, files *storage.Local, video string, revision int, text string, brightness uint8) conversationSource {
+	t.Helper()
+	source := conversationSource{version: uuid.NewString(), cue: uuid.NewString(), frame: uuid.NewString(), text: text}
+	img := image.NewGray(image.Rect(0, 0, 4, 2))
+	for i := range img.Pix {
+		img.Pix[i] = brightness
+	}
+	var picture bytes.Buffer
+	if err := jpeg.Encode(&picture, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	source.jpeg = picture.Bytes()
+	source.digest = fmt.Sprintf("%x", sha256.Sum256(source.jpeg))
+	if err := files.StoreFrame(t.Context(), source.digest, source.jpeg); err != nil {
+		t.Fatal(err)
+	}
+	dbExec(t, db, `INSERT INTO video_versions (id, video_id, revision, duration_ms, content_sha256, processing_config)
+		VALUES (?, ?, ?, 2000, REPEAT('a', 64), '{}')`, source.version, video, revision)
+	dbExec(t, db, `INSERT INTO segments (id, version_id, modality, ordinal, start_ms, end_ms, content)
+		VALUES (?, ?, 'transcript', 0, 750, 1250, ?)`, source.cue, source.version, source.text)
+	dbExec(t, db, `INSERT INTO video_frames (id, version_id, timestamp_us, sha256, width, height)
+		VALUES (?, ?, 875321, ?, 4, 2)`, source.frame, source.version, source.digest)
+	return source
+}
 
 func TestConversationEvidenceReadsPinnedVersionAndRechecksFrameAccess(t *testing.T) {
 	db, files, handler := ingestFixture(t)
@@ -22,53 +53,23 @@ func TestConversationEvidenceReadsPinnedVersionAndRechecksFrameAccess(t *testing
 	other, outsider := registerAndLogin(t, handler, map[string]string{"account": "chat-evidence-other", "password": "fixture password"})
 	video := addVideo(t, db, owner.ID)
 
-	type source struct {
-		version, cue, frame, text, digest string
-		jpeg                              []byte
-	}
-	createVersion := func(video string, revision int, text string, brightness uint8) source {
-		t.Helper()
-		s := source{version: uuid.NewString(), cue: uuid.NewString(), frame: uuid.NewString(), text: text}
-		img := image.NewGray(image.Rect(0, 0, 4, 2))
-		for y := 0; y < 2; y++ {
-			for x := 0; x < 4; x++ {
-				img.SetGray(x, y, color.Gray{Y: brightness})
-			}
-		}
-		var picture bytes.Buffer
-		if err := jpeg.Encode(&picture, img, nil); err != nil {
-			t.Fatal(err)
-		}
-		s.jpeg = picture.Bytes()
-		s.digest = fmt.Sprintf("%x", sha256.Sum256(s.jpeg))
-		if err := files.StoreFrame(t.Context(), s.digest, s.jpeg); err != nil {
-			t.Fatal(err)
-		}
-		dbExec(t, db, `INSERT INTO video_versions (id, video_id, revision, duration_ms, content_sha256, processing_config)
-			VALUES (?, ?, ?, 2000, REPEAT('a', 64), '{}')`, s.version, video, revision)
-		dbExec(t, db, `INSERT INTO segments (id, version_id, modality, ordinal, start_ms, end_ms, content)
-			VALUES (?, ?, 'transcript', 0, 750, 1250, ?)`, s.cue, s.version, s.text)
-		dbExec(t, db, `INSERT INTO video_frames (id, version_id, timestamp_us, sha256, width, height)
-			VALUES (?, ?, 875321, ?, 4, 2)`, s.frame, s.version, s.digest)
-		return s
-	}
 	openConversation := func(video, version, key string) string {
 		t.Helper()
 		reply := request(handler, "POST", "/api/v1/videos/"+video+"/conversations", token, key, map[string]string{"version_id": version})
 		wantStatus(t, reply, http.StatusCreated)
 		return "/api/v1/conversations/" + readResponse[conversations.Conversation](t, reply).ID
 	}
-	original := createVersion(video, 1, "会话最初的原文", 40)
+	original := seedConversationSource(t, db, files, video, 1, "会话最初的原文", 40)
 	first := openConversation(video, original.version, "first-evidence")
-	replacement := createVersion(video, 2, "新版本相同时间的原文", 200)
+	replacement := seedConversationSource(t, db, files, video, 2, "新版本相同时间的原文", 200)
 	dbExec(t, db, "UPDATE videos SET active_version_id = ? WHERE id = ?", replacement.version, video)
 	second := openConversation(video, replacement.version, "revised-evidence")
 	differentVideo := addVideo(t, db, owner.ID)
-	differentSource := createVersion(differentVideo, 1, "另一素材同一时间的原文", 120)
+	differentSource := seedConversationSource(t, db, files, differentVideo, 1, "另一素材同一时间的原文", 120)
 
 	for _, item := range []struct {
 		path string
-		src  source
+		src  conversationSource
 	}{{first, original}, {second, replacement}} {
 		cuePath := item.path + "/evidence/transcript/" + item.src.cue
 		cue := request(handler, "GET", cuePath, token, "", nil)

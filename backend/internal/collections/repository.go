@@ -138,6 +138,7 @@ func (r *Repository) addMember(ctx context.Context, owner, id, videoID string) (
 		}
 		err = tx.Table("collection_items").Create(map[string]any{
 			"owner_id": owner, "collection_id": id, "video_id": videoID, "position": row.NextPosition,
+			"membership_id": uuid.NewString(),
 		}).Error
 		row.NextPosition++
 		return true, err

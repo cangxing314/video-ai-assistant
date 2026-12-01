@@ -235,6 +235,118 @@ class ImportContractTests(unittest.TestCase):
         for operation in (evidence, image):
             self.assertEqual(operation.get('security', SPEC['security']), [{'BearerAuth': []}])
 
+    def test_collection_conversation_exposes_fixed_order_and_live_scope_state(self):
+        route = '/collections/{collection_id}/conversations'
+        create = SPEC['paths']['/api/v1' + route]['post']
+        self.assertTrue(any(p['name'] == 'Idempotency-Key' and p['required'] for p in create['parameters']))
+        self.assertIn('409', create['responses'])
+        input_validator = validator_for(request_schema(route, 'post'))
+        input_validator.validate({'revision': 3})
+        with self.assertRaises(ValidationError):
+            input_validator.validate({'revision': 3, 'members': []})
+        member = {'video_id': str(uuid4()), 'version_id': None, 'position': 2, 'qa_index_status': 'no_version'}
+        scope = {
+            'id': str(uuid4()), 'scope_type': 'collection', 'collection_id': str(uuid4()), 'collection_revision': 3,
+            'current_collection_revision': 4, 'scope_changed': True, 'snapshot_member_count': 2,
+            'inaccessible_member_count': 1, 'ready_member_count': 0, 'unready_member_count': 1, 'members': [member],
+        }
+        read = SPEC['paths']['/api/v1/conversations/{conversation_id}']['get']
+        for operation, status in ((create, '201'), (read, '200')):
+            self.assertEqual(operation.get('security', SPEC['security']), [{'BearerAuth': []}])
+            result = operation['responses'][status]
+            self.assertEqual(result['headers']['Cache-Control']['schema']['const'], 'no-store')
+            validator = validator_for(result['content']['application/json']['schema'])
+            validator.validate(scope)
+            with self.assertRaises(ValidationError):
+                validator.validate({**scope, 'members': [{key: value for key, value in member.items() if key != 'version_id'}]})
+            with self.assertRaises(ValidationError):
+                validator.validate({**scope, 'members': [{key: value for key, value in member.items() if key != 'qa_index_status'}]})
+            with self.assertRaises(ValidationError):
+                validator.validate({**scope, 'members': [{**member, 'qa_index_status': 'inaccessible'}]})
+            with self.assertRaises(ValidationError):
+                validator.validate({**scope, 'ready_member_count': -1})
+
+    def test_collection_conversation_evidence_requires_the_member_video(self):
+        root = '/api/v1/conversations/{conversation_id}/videos/{video_id}'
+        evidence = SPEC['paths'][root + '/evidence/{kind}/{evidence_id}']['get']
+        self.assertEqual({p['name'] for p in evidence['parameters']}, {'conversation_id', 'video_id', 'kind', 'evidence_id'})
+        kind = next(p for p in evidence['parameters'] if p['name'] == 'kind')
+        self.assertEqual(kind['schema']['enum'], ['transcript', 'frame'])
+        result = evidence['responses']['200']
+        self.assertEqual(result['content']['application/json']['schema'], {'$ref': '#/components/schemas/SourceEvidence'})
+        self.assertEqual(result['headers']['Cache-Control']['schema']['const'], 'no-store')
+
+        image = SPEC['paths'][root + '/frames/{frame_id}/image']['get']
+        self.assertEqual({p['name'] for p in image['parameters']}, {'conversation_id', 'video_id', 'frame_id'})
+        result = image['responses']['200']
+        self.assertEqual(result['content']['image/jpeg']['schema'], {'type': 'string', 'format': 'binary'})
+        self.assertEqual(result['headers']['Cache-Control']['schema']['const'], 'private, no-store')
+
+        for operation in (evidence, image):
+            self.assertEqual(operation.get('security', SPEC['security']), [{'BearerAuth': []}])
+            self.assertTrue(all(p['in'] == 'path' and p['required'] for p in operation['parameters']))
+            missing = operation['responses']['404']['content']['application/json']['schema']
+            self.assertEqual(missing, {'$ref': '#/components/schemas/Error'})
+
+    def test_web_source_is_a_saved_run_reference_with_its_own_type(self):
+        path = '/api/v1/runs/{run_id}/web-sources/{source_id}'
+        self.assertEqual(set(SPEC['paths'][path]), {'get'})
+        operation = SPEC['paths'][path]['get']
+        self.assertEqual(operation.get('security', SPEC['security']), [{'BearerAuth': []}])
+        self.assertEqual({p['name'] for p in operation['parameters']}, {'run_id', 'source_id'})
+        self.assertTrue(all(p['in'] == 'path' and p['required'] for p in operation['parameters']))
+        response = operation['responses']['200']
+        self.assertEqual(response['headers']['Cache-Control']['schema']['const'], 'no-store')
+        self.assertIn('404', operation['responses'])
+        validate = validator_for(response['content']['application/json']['schema'])
+        source = {
+            'kind': 'web', 'run_id': str(uuid4()), 'source_id': str(uuid4()), 'url': 'https://example.invalid/page',
+            'title': '', 'excerpt': '已保存的网页片段', 'fetched_at': '2026-01-02T03:04:05Z',
+        }
+        validate.validate(source)
+        for invalid in ({**source, 'kind': 'frame'}, {**source, 'timestamp_us': 0},
+                        {**source, 'url': 'file:///private'}, {**source, 'excerpt': ''}, {**source, 'fetched_at': 'yesterday'}):
+            with self.assertRaises(ValidationError):
+                validate.validate(invalid)
+        with self.assertRaises(ValidationError):
+            validator_for({'$ref': '#/components/schemas/SourceEvidence'}).validate(source)
+
+    def test_chat_run_distinguishes_transcripts_frames_and_saved_web_evidence(self):
+        validator = validator_for({'$ref': '#/components/schemas/Run'})
+        run = {'id': str(uuid4()), 'kind': 'chat', 'status': 'succeeded'}
+        identity = {'video_id': str(uuid4()), 'version_id': str(uuid4()), 'evidence_id': str(uuid4()),
+                    'video_title': '素材', 'sha256': 'c' * 64}
+        cue = {**identity, 'kind': 'transcript', 'start_ms': 750, 'end_ms': 1250, 'text': '原字幕'}
+        frame = {**identity, 'kind': 'frame', 'timestamp_us': 875321, 'width': 4, 'height': 2, 'image_url': '/image'}
+        web = {'kind': 'web', 'run_id': run['id'], 'source_id': str(uuid4()), 'url': 'https://example.invalid/source',
+               'title': '网页来源', 'excerpt': '保留的片段', 'fetched_at': '2026-01-02T03:04:05Z'}
+        validator.validate({**run, 'evidence': [cue, frame, web]})
+        legacy = {k: identity[k] for k in ('video_id', 'version_id', 'evidence_id')}
+        legacy.update({'modality': 'visual', 'start_ms': 0, 'end_ms': 1000})
+        validator.validate({**run, 'kind': 'visual_analysis', 'evidence': [legacy]})
+        for invalid in (legacy, {**cue, 'timestamp_us': 875321}, {**frame, 'start_ms': 750}, {**web, 'video_id': identity['video_id']}):
+            with self.assertRaises(ValidationError):
+                validator.validate({**run, 'evidence': [invalid]})
+
+    def test_run_evidence_and_image_are_scoped_by_run_and_video(self):
+        root = '/api/v1/runs/{run_id}/videos/{video_id}'
+        evidence = SPEC['paths'][root + '/evidence/{kind}/{evidence_id}']['get']
+        image = SPEC['paths'][root + '/frames/{frame_id}/image']['get']
+        for operation, names, cache in (
+            (evidence, {'run_id', 'video_id', 'kind', 'evidence_id'}, 'no-store'),
+            (image, {'run_id', 'video_id', 'frame_id'}, 'private, no-store'),
+        ):
+            self.assertEqual(operation.get('security', SPEC['security']), [{'BearerAuth': []}])
+            self.assertEqual({p['name'] for p in operation['parameters']}, names)
+            self.assertTrue(all(p['in'] == 'path' and p['required'] for p in operation['parameters']))
+            self.assertIn('404', operation['responses'])
+            self.assertEqual(operation['responses']['200']['headers']['Cache-Control']['schema']['const'], cache)
+        self.assertEqual(evidence['responses']['200']['content']['application/json']['schema'],
+                         {'$ref': '#/components/schemas/SourceEvidence'})
+        self.assertEqual(next(p for p in evidence['parameters'] if p['name'] == 'kind')['schema']['enum'],
+                         ['transcript', 'frame'])
+        self.assertEqual(image['responses']['200']['content']['image/jpeg']['schema'], {'type': 'string', 'format': 'binary'})
+
     def test_signed_upload_path_and_media_specific_size_limit(self):
         upload = SPEC['paths']['/api/v1/upload-data/{upload_id}']['put']
         self.assertEqual(upload['security'], [])

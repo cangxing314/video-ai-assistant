@@ -19,6 +19,27 @@ type TranscriptPublication struct {
 	Revision  uint64 `json:"revision"`
 }
 
+const publishedTranscriptBuilds = `index_publications AS p
+	JOIN index_builds AS b ON b.id = p.build_id AND b.version_id = p.version_id AND b.modality = p.modality`
+
+const eligibleTranscriptBuild = `b.status = 'verified' AND b.execution_epoch = 0
+	AND JSON_UNQUOTE(JSON_EXTRACT(b.manifest, '$.owner_id')) = v.owner_id`
+
+const eligiblePublishedTranscript = `p.modality = '` + transcriptModality + `' AND ` + eligibleTranscriptBuild
+
+// PublishedTranscriptExistsSQL checks a trusted version column and the authorized video alias v.
+func PublishedTranscriptExistsSQL(versionColumn string) string {
+	return "EXISTS (SELECT 1 FROM " + publishedTranscriptBuilds +
+		" WHERE p.version_id = " + versionColumn + " AND " + eligiblePublishedTranscript + ")"
+}
+
+// PublishedTranscriptLeftJoinSQL attaches the eligible publication as p to an authorized video v.
+// The version column is supplied by the caller's SQL.
+func PublishedTranscriptLeftJoinSQL(versionColumn string) string {
+	return "LEFT JOIN (" + publishedTranscriptBuilds + ") ON p.version_id = " + versionColumn +
+		" AND " + eligiblePublishedTranscript
+}
+
 func PublishTranscriptTestBuild(ctx context.Context, db *sql.DB, endpoint, buildID string, input TranscriptInput, expectedRevision uint64) (TranscriptPublication, error) {
 	verification, err := VerifyTranscriptTestBuild(ctx, endpoint, buildID, input)
 	if err != nil {

@@ -215,6 +215,22 @@ schemas = {
     'Task': obj({'id': ID, 'stage': TEXT, 'status': {'enum': ['queued', 'running', 'retry_wait', 'succeeded', 'failed', 'cancel_requested', 'cancelled']}, 'attempt_count': {'type': 'integer', 'minimum': 0}, 'error_code': {'type': ['string', 'null']}, 'cancel_requested': {'type': 'boolean'}}, ['id', 'stage', 'status', 'attempt_count', 'cancel_requested']),
     'ConversationCreate': obj({'version_id': ID}, ['version_id']),
     'Conversation': obj({'id': ID, 'video_id': ID, 'version_id': ID}, ['id', 'video_id', 'version_id']),
+    'CollectionConversationCreate': obj({'revision': REVISION}, ['revision']),
+    'CollectionConversationMember': obj({
+        'video_id': ID, 'version_id': {'type': ['string', 'null'], 'format': 'uuid'}, 'position': REVISION,
+        'qa_index_status': {'enum': ['ready', 'no_version', 'no_published_index']},
+    }, ['video_id', 'version_id', 'position', 'qa_index_status']),
+    'CollectionConversation': obj({
+        'id': ID, 'scope_type': {'const': 'collection'}, 'collection_id': ID, 'collection_revision': REVISION,
+        'current_collection_revision': REVISION, 'scope_changed': {'type': 'boolean'},
+        'snapshot_member_count': {'type': 'integer', 'minimum': 0},
+        'inaccessible_member_count': {'type': 'integer', 'minimum': 0},
+        'ready_member_count': {'type': 'integer', 'minimum': 0},
+        'unready_member_count': {'type': 'integer', 'minimum': 0},
+        'members': {'type': 'array', 'items': ref('CollectionConversationMember')},
+    }, ['id', 'scope_type', 'collection_id', 'collection_revision', 'current_collection_revision',
+        'scope_changed', 'snapshot_member_count', 'inaccessible_member_count', 'ready_member_count', 'unready_member_count', 'members']),
+    'ConversationScope': {'oneOf': [ref('Conversation'), ref('CollectionConversation')]},
     'MessageCreate': obj({'content': {'type': 'string', 'minLength': 1, 'maxLength': 8000}, 'playback_ms': {'type': 'integer', 'minimum': 0}}, ['content']),
     'Message': obj({'id': ID, 'seq': {'type': 'integer', 'minimum': 1}, 'role': {'enum': ['user', 'assistant']}, 'content': {'type': 'string'}, 'status': TEXT, 'run_id': ID}, ['id', 'seq', 'role', 'content', 'status', 'run_id']),
     'AnalysisCreate': obj({'version_id': ID, 'kind': {'enum': ['visual_analysis', 'note']}, 'instruction': {'type': 'string', 'maxLength': 8000}}, ['version_id', 'kind']),
@@ -230,7 +246,15 @@ schemas = {
         'image_url': {'type': 'string', 'format': 'uri-reference'},
     }, [*EVIDENCE_IDENTITY, 'kind', 'timestamp_us', 'width', 'height', 'image_url']),
     'SourceEvidence': {'oneOf': [ref('OriginalTranscriptEvidence'), ref('OriginalFrameEvidence')]},
-    'Run': obj({'id': ID, 'kind': TEXT, 'status': {'enum': ['queued', 'running', 'retry_wait', 'cancel_requested', 'succeeded', 'partially_succeeded', 'failed', 'cancelled', 'timed_out']}, 'result': {'type': ['object', 'null']}, 'usage': {'type': 'object'}, 'evidence': {'type': 'array', 'items': ref('Evidence')}}, ['id', 'kind', 'status', 'evidence']),
+    'WebSource': obj({
+        'kind': {'const': 'web'}, 'run_id': ID, 'source_id': ID,
+        'url': {'type': 'string', 'pattern': '^[Hh][Tt][Tt][Pp][Ss]?://', 'maxLength': 2048},
+        'title': {'type': 'string', 'maxLength': 512},
+        'excerpt': {'type': 'string', 'minLength': 1, 'maxLength': 4096},
+        'fetched_at': {'type': 'string', 'format': 'date-time'},
+    }, ['kind', 'run_id', 'source_id', 'url', 'title', 'excerpt', 'fetched_at']),
+    'ChatRunEvidence': {'oneOf': [ref('SourceEvidence'), ref('WebSource')]},
+    'Run': obj({'id': ID, 'kind': TEXT, 'status': {'enum': ['queued', 'running', 'retry_wait', 'cancel_requested', 'succeeded', 'partially_succeeded', 'failed', 'cancelled', 'timed_out']}, 'result': {'type': ['object', 'null']}, 'usage': {'type': 'object'}, 'evidence': {'type': 'array'}}, ['id', 'kind', 'status', 'evidence']),
     'SearchRequest': obj({'query': {'type': 'string', 'minLength': 1, 'maxLength': 2000}, 'video_ids': {'type': 'array', 'items': ID, 'maxItems': 50}, 'modality': {'enum': ['transcript', 'visual'], 'default': 'transcript'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50, 'default': 10}}, ['query']),
     'SearchResponse': obj({'items': {'type': 'array', 'items': ref('Evidence')}, 'incomplete': {'type': 'boolean'}}, ['items', 'incomplete']),
     'Note': obj({'id': ID, 'title': TEXT, 'body_markdown': {'type': 'string'}, 'revision': {'type': 'integer', 'minimum': 1}, 'evidence': {'type': 'array', 'items': ref('Evidence')}}, ['id', 'title', 'body_markdown', 'revision', 'evidence']),
@@ -252,6 +276,11 @@ schemas['ImportItem']['oneOf'] = [
 schemas['UploadRequest']['allOf'] = [{
     'if': {'properties': {'content_type': {'enum': ['application/x-subrip', 'text/vtt']}}},
     'then': {'properties': {'size_bytes': {'maximum': 10485760}}},
+}]
+schemas['Run']['allOf'] = [{
+    'if': {'properties': {'kind': {'const': 'chat'}}},
+    'then': {'properties': {'evidence': {'items': ref('ChatRunEvidence')}}},
+    'else': {'properties': {'evidence': {'items': ref('Evidence')}}},
 }]
 paths = {}
 
@@ -303,7 +332,9 @@ def main():
         ('/tasks/{task_id}/retry', 'post', 'retryTask', 'tasks', 'Task', None, 202, True),
         ('/tasks/{task_id}/cancel', 'post', 'cancelTask', 'tasks', 'Task', None, 202),
         ('/videos/{video_id}/conversations', 'post', 'createConversation', 'chat', 'Conversation', 'ConversationCreate', 201, True),
-        ('/conversations/{conversation_id}', 'get', 'getConversation', 'chat', 'Conversation'),
+        ('/collections/{collection_id}/conversations', 'post', 'createCollectionConversation', 'chat',
+         'CollectionConversation', 'CollectionConversationCreate', 201, True),
+        ('/conversations/{conversation_id}', 'get', 'getConversation', 'chat', 'ConversationScope'),
         ('/conversations/{conversation_id}/messages', 'get', 'listMessages', 'chat', 'MessagePage'),
         ('/conversations/{conversation_id}/messages', 'post', 'askVideo', 'chat', 'RunAccepted', 'MessageCreate', 202, True),
         ('/videos/{video_id}/analyses', 'post', 'createAnalysis', 'analysis', 'RunAccepted', 'AnalysisCreate', 202, True),
@@ -330,11 +361,20 @@ def main():
         'description': 'The requested version is no longer current or the idempotency key belongs to a different scope.',
         'content': {'application/json': {'schema': ref('Error')}},
     }
+    collection_conversation = paths['/api/v1/collections/{collection_id}/conversations']['post']
+    collection_conversation['description'] = 'Capture current collection membership, ordering, and video versions at the requested revision.'
+    collection_conversation['responses']['201']['headers'] = no_store
+    collection_conversation['responses']['409'] = {
+        'description': 'The collection revision has changed or the idempotency key belongs to a different scope.',
+        'content': {'application/json': {'schema': ref('Error')}},
+    }
     conversation = '/api/v1/conversations/{conversation_id}'
+    conversation_member = conversation + '/videos/{video_id}'
+    run_member = '/api/v1/runs/{run_id}/videos/{video_id}'
     conversation_read = paths[conversation]['get']
-    conversation_read['description'] = 'Read the saved single-video version scope after rechecking current ownership and visibility.'
+    conversation_read['description'] = 'Read the saved conversation scope after rechecking current ownership and membership.'
     conversation_read['responses']['200']['headers'] = no_store
-    for entry in (conversation_create, conversation_read):
+    for entry in (conversation_create, collection_conversation, conversation_read):
         entry['responses']['404'] = {'description': 'The requested scope is inaccessible.',
                                      'content': {'application/json': {'schema': ref('Error')}}}
     for base, name, tag, description in (
@@ -342,6 +382,10 @@ def main():
          'Read one original subtitle segment or source frame from an owned current version.'),
         (conversation, 'getConversationEvidence', 'chat',
          'Read one original subtitle segment or source frame from the authorized conversation’s pinned version.'),
+        (conversation_member, 'getCollectionConversationEvidence', 'chat',
+         'Read original evidence from the pinned version of a collection member that is still accessible.'),
+        (run_member, 'getRunEvidence', 'chat',
+         'Read original evidence from a still-accessible video and version in the saved run scope.'),
     ):
         evidence = operation(base + '/evidence/{kind}/{evidence_id}', 'get', name, tag, 'SourceEvidence', description=description)
         next(parameter for parameter in evidence['parameters'] if parameter['name'] == 'kind')['schema'] = {
@@ -352,6 +396,13 @@ def main():
             'description': 'The evidence does not belong to the requested authorized video version.',
             'content': {'application/json': {'schema': ref('Error')}},
         }
+    web_source = operation('/api/v1/runs/{run_id}/web-sources/{source_id}', 'get', 'getWebSource', 'chat', 'WebSource',
+                           description='Read a saved web excerpt from an accessible conversation run without fetching the page.')
+    web_source['responses']['200']['headers'] = no_store
+    web_source['responses']['404'] = {
+        'description': 'The source does not exist in the requested run or its conversation scope is inaccessible.',
+        'content': {'application/json': {'schema': ref('Error')}},
+    }
     capture_frame = operation(workspace + '/frames', 'post', 'captureFrame', 'assets', 'VideoFrame', 'FrameRequest',
                               description='Capture the decoded source frame at or before the requested millisecond.')
     capture_frame['responses']['200']['headers'] = no_store
@@ -367,12 +418,20 @@ def main():
     for base, name, tag, description in (
         (workspace, 'getFrameImage', 'assets', 'Read the JPEG for an authorized current-version frame.'),
         (conversation, 'getConversationFrameImage', 'chat', 'Read a JPEG from the authorized conversation’s pinned version.'),
+        (conversation_member, 'getCollectionConversationFrameImage', 'chat',
+         'Read a JPEG from the pinned version of a collection member that is still accessible.'),
+        (run_member, 'getRunFrameImage', 'chat', 'Read a JPEG from a still-accessible video and version in the saved run scope.'),
     ):
         frame_image = operation(base + '/frames/{frame_id}/image', 'get', name, tag, description=description)
         frame_image['responses']['200'].update({
             'content': {'image/jpeg': {'schema': {'type': 'string', 'format': 'binary'}}},
             'headers': {'Cache-Control': {'schema': {'type': 'string', 'const': 'private, no-store'}}},
         })
+        if base in (conversation_member, run_member):
+            frame_image['responses']['404'] = {
+                'description': 'The frame does not belong to an accessible member’s pinned version.',
+                'content': {'application/json': {'schema': ref('Error')}},
+            }
     chapter_frames = operation(workspace + '/chapter-frames', 'get', 'getChapterFrames', 'assets', 'ChapterFrames',
                                description='Read auto-selected source frames or per-chapter omission reasons.')
     chapter_frames['responses']['200']['headers'] = no_store

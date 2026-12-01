@@ -50,6 +50,24 @@ func (s *Service) GetConversationEvidence(ctx context.Context, owner, conversati
 
 func (s *Service) OpenConversationFrame(ctx context.Context, owner, conversation, frame string) (*os.File, string, error) {
 	query := conversations.OwnedVideoVersion(s.repo.db.WithContext(ctx), owner, conversation)
+	return s.openFrameInVersion(query, frame)
+}
+
+func (s *Service) GetCollectionConversationEvidence(ctx context.Context, owner, conversation, video, kind, evidenceID string) (SourceEvidence, error) {
+	query := conversations.OwnedCollectionVideoVersion(s.repo.db.WithContext(ctx), owner, conversation, video)
+	result, err := readSourceEvidence(query, kind, evidenceID)
+	if err == nil && kind == EvidenceFrame {
+		result.ImageURL = "/api/v1/conversations/" + conversation + "/videos/" + video + "/frames/" + evidenceID + "/image"
+	}
+	return result, err
+}
+
+func (s *Service) OpenCollectionConversationFrame(ctx context.Context, owner, conversation, video, frame string) (*os.File, string, error) {
+	query := conversations.OwnedCollectionVideoVersion(s.repo.db.WithContext(ctx), owner, conversation, video)
+	return s.openFrameInVersion(query, frame)
+}
+
+func (s *Service) openFrameInVersion(query *gorm.DB, frame string) (*os.File, string, error) {
 	record, err := readFrameInVersion(query, frame)
 	if err != nil {
 		return nil, "", err

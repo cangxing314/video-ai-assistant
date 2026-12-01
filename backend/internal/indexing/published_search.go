@@ -10,12 +10,15 @@ import (
 
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/embedding"
+	"videoassistant/backend/internal/transcript"
 )
 
 var (
 	ErrNoPublishedTranscript   = errors.New("no published transcript build for this owner and version")
 	ErrEmbeddingConfigMismatch = errors.New("embedding settings do not match the published build")
 )
+
+const MaxTranscriptSearchHits = 50
 
 type TranscriptSearchHit struct {
 	SegmentID string  `json:"segment_id"`
@@ -48,32 +51,72 @@ func SearchPublishedEmbeddingTranscript(ctx context.Context, db *sql.DB, endpoin
 }
 
 func searchPublishedTranscript(ctx context.Context, db *sql.DB, endpoint, ownerID, versionID, query string, limit int, cfg *config.EmbeddingConfig) (TranscriptSearchResult, error) {
-	if strings.TrimSpace(query) == "" || utf8.RuneCountInString(query) > 2000 {
-		return TranscriptSearchResult{}, errors.New("query must contain 1 to 2000 characters")
-	}
-	if limit < 1 || limit > 50 {
-		return TranscriptSearchResult{}, errors.New("search limit must be between 1 and 50")
+	if err := validateTranscriptSearch(query, limit); err != nil {
+		return TranscriptSearchResult{}, err
 	}
 	build, err := readPublishedBuild(ctx, db, ownerID, versionID)
 	if err != nil {
 		return TranscriptSearchResult{}, err
 	}
-	publication := build.TranscriptPublication
-	client, err := newMilvusClient(endpoint)
+	candidates, err := searchTranscriptCandidates(ctx, endpoint, ownerID, query, limit, cfg, build)
 	if err != nil {
 		return TranscriptSearchResult{}, err
+	}
+
+	// Milvus 查询结束后，在同一个 MySQL 快照里复查发布指针和命中的字幕。
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return TranscriptSearchResult{}, err
+	}
+	defer tx.Rollback()
+	current, err := readPublishedBuild(ctx, tx, ownerID, versionID)
+	if err != nil {
+		return TranscriptSearchResult{}, err
+	}
+	if current != build {
+		return TranscriptSearchResult{}, ErrPublicationRevision
+	}
+	result, err := candidates.resolve(ctx, tx, build.TranscriptPublication)
+	if err != nil {
+		return TranscriptSearchResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return TranscriptSearchResult{}, err
+	}
+	return result, nil
+}
+
+func validateTranscriptSearch(query string, limit int) error {
+	if strings.TrimSpace(query) == "" || utf8.RuneCountInString(query) > 2000 {
+		return errors.New("query must contain 1 to 2000 characters")
+	}
+	if limit < 1 || limit > MaxTranscriptSearchHits {
+		return errors.New("search limit must be between 1 and 50")
+	}
+	return nil
+}
+
+type transcriptCandidates struct {
+	ids    []string
+	scores map[string]float64
+}
+
+func searchTranscriptCandidates(ctx context.Context, endpoint, ownerID, query string, limit int, cfg *config.EmbeddingConfig, build publishedTranscriptBuild) (transcriptCandidates, error) {
+	client, err := newMilvusClient(endpoint)
+	if err != nil {
+		return transcriptCandidates{}, err
 	}
 	vector, err := build.queryVector(ctx, query, cfg)
 	if err != nil {
-		return TranscriptSearchResult{}, err
+		return transcriptCandidates{}, err
 	}
 	if err := client.loadCollection(ctx, build.collection); err != nil {
-		return TranscriptSearchResult{}, err
+		return transcriptCandidates{}, err
 	}
-	scope := transcriptBuildScope{buildID: publication.BuildID, ownerID: ownerID, versionID: publication.VersionID}
+	scope := transcriptBuildScope{buildID: build.BuildID, ownerID: ownerID, versionID: build.VersionID}
 	candidates, err := client.searchTranscriptVectors(ctx, build.collection, scope, vector, limit)
 	if err != nil {
-		return TranscriptSearchResult{}, err
+		return transcriptCandidates{}, err
 	}
 	ids := make([]string, 0, limit)
 	scores := make(map[string]float64, limit)
@@ -91,31 +134,18 @@ func searchPublishedTranscript(ctx context.Context, db *sql.DB, endpoint, ownerI
 			break
 		}
 	}
+	return transcriptCandidates{ids: ids, scores: scores}, nil
+}
 
-	// Milvus 查询结束后，在同一个 MySQL 快照里复查发布指针和命中的字幕。
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+func (c transcriptCandidates) resolve(ctx context.Context, db transcript.Reader, publication TranscriptPublication) (TranscriptSearchResult, error) {
+	rowsByID, err := readPublishedSegments(ctx, db, publication, c.ids)
 	if err != nil {
-		return TranscriptSearchResult{}, err
-	}
-	defer tx.Rollback()
-	current, err := readPublishedBuild(ctx, tx, ownerID, versionID)
-	if err != nil {
-		return TranscriptSearchResult{}, err
-	}
-	if current != build {
-		return TranscriptSearchResult{}, ErrPublicationRevision
-	}
-	rowsByID, err := readPublishedSegments(ctx, tx, publication, ids)
-	if err != nil {
-		return TranscriptSearchResult{}, err
-	}
-	if err := tx.Commit(); err != nil {
 		return TranscriptSearchResult{}, err
 	}
 	result := TranscriptSearchResult{TranscriptPublication: publication, Hits: make([]TranscriptSearchHit, 0, len(rowsByID))}
-	for _, id := range ids {
+	for _, id := range c.ids {
 		if row, found := rowsByID[id]; found {
-			row.Score = scores[id]
+			row.Score = c.scores[id]
 			result.Hits = append(result.Hits, row)
 		}
 	}
@@ -162,15 +192,12 @@ func (build publishedTranscriptBuild) queryVector(ctx context.Context, query str
 func readPublishedBuild(ctx context.Context, db publicationReader, ownerID, versionID string) (publishedTranscriptBuild, error) {
 	var build publishedTranscriptBuild
 	err := db.QueryRowContext(ctx, `SELECT p.version_id, p.modality, p.build_id, p.revision, b.collection_name, b.config, b.config_sha256
-		FROM index_publications p
-		JOIN index_builds b ON b.id = p.build_id AND b.version_id = p.version_id AND b.modality = p.modality
+		FROM `+publishedTranscriptBuilds+`
 		JOIN video_versions vv ON vv.id = p.version_id
 		JOIN videos v ON v.id = vv.video_id
 		JOIN users u ON u.id = v.owner_id AND u.status = 'active'
-		WHERE p.version_id = ? AND p.modality = ? AND v.owner_id = ? AND v.deleted_at IS NULL
-		AND b.status = 'verified' AND b.execution_epoch = 0
-		AND JSON_UNQUOTE(JSON_EXTRACT(b.manifest, '$.owner_id')) = v.owner_id`,
-		versionID, transcriptModality, ownerID).
+		WHERE p.version_id = ? AND v.owner_id = ? AND v.deleted_at IS NULL AND `+eligiblePublishedTranscript,
+		versionID, ownerID).
 		Scan(&build.VersionID, &build.Modality, &build.BuildID, &build.Revision, &build.collection, &build.config, &build.configHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return publishedTranscriptBuild{}, ErrNoPublishedTranscript
@@ -178,7 +205,7 @@ func readPublishedBuild(ctx context.Context, db publicationReader, ownerID, vers
 	return build, err
 }
 
-func readPublishedSegments(ctx context.Context, tx *sql.Tx, publication TranscriptPublication, ids []string) (map[string]TranscriptSearchHit, error) {
+func readPublishedSegments(ctx context.Context, db transcript.Reader, publication TranscriptPublication, ids []string) (map[string]TranscriptSearchHit, error) {
 	byID := make(map[string]TranscriptSearchHit, len(ids))
 	if len(ids) == 0 {
 		return byID, nil
@@ -188,7 +215,7 @@ func readPublishedSegments(ctx context.Context, tx *sql.Tx, publication Transcri
 		args = append(args, id)
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
-	rows, err := tx.QueryContext(ctx, `SELECT s.id, s.start_ms, s.end_ms, s.content FROM segments s
+	rows, err := db.QueryContext(ctx, `SELECT s.id, s.start_ms, s.end_ms, s.content FROM segments s
 		JOIN index_builds b ON b.id = ? AND b.version_id = s.version_id AND b.modality = s.modality
 		WHERE s.version_id = ? AND s.modality = ? AND s.id IN (`+placeholders+`)
 		AND JSON_CONTAINS(b.manifest, JSON_QUOTE(s.id), '$.segment_ids')`, args...)

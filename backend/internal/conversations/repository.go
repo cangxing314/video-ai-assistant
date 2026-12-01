@@ -82,8 +82,30 @@ func (r *Repository) CreateVideo(ctx context.Context, owner, video, version, key
 	return result, nil
 }
 
-func (r *Repository) Get(ctx context.Context, owner, id string) (Conversation, error) {
-	return readConversation(r.db.WithContext(ctx), owner, id)
+func (r *Repository) Get(ctx context.Context, owner, id string) (any, error) {
+	var result any
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		scope, err := ownedScopeType(tx, owner, id)
+		if err != nil {
+			return err
+		}
+		switch scope {
+		case "video":
+			result, err = readConversation(tx, owner, id)
+		case "collection":
+			result, err = readCollectionConversation(tx, owner, id)
+		default:
+			return ErrNotFound
+		}
+		return err
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return result, err
+}
+
+func ownedScopeType(db *gorm.DB, owner, id string) (string, error) {
+	var scope struct{ ScopeType string }
+	err := db.Table("conversations").Select("scope_type").Where("id = ? AND owner_id = ?", id, owner).Take(&scope).Error
+	return scope.ScopeType, notFound(err)
 }
 
 func readConversation(db *gorm.DB, owner, id string) (Conversation, error) {
@@ -98,7 +120,7 @@ func OwnedVideoVersion(db *gorm.DB, owner, id string) *gorm.DB {
 		Joins("JOIN videos AS v ON v.id = c.video_id AND v.owner_id = c.owner_id AND v.deleted_at IS NULL").
 		Joins("JOIN video_versions AS vv ON vv.id = c.version_id AND vv.video_id = v.id").
 		Joins("JOIN users AS u ON u.id = c.owner_id AND u.status = 'active'").
-		Where("c.id = ? AND c.owner_id = ?", id, owner)
+		Where("c.id = ? AND c.owner_id = ? AND c.scope_type = 'video'", id, owner)
 }
 
 func notFound(err error) error {

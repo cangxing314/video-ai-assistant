@@ -214,7 +214,7 @@ func (r *Repository) confirmItem(ctx context.Context, owner, batch, id string, r
 		}
 		if err := tx.Table("collection_items").Create(map[string]any{
 			"owner_id": owner, "collection_id": group.CollectionID, "video_id": video,
-			"position": group.FirstPosition + uint64(item.Ordinal) - 1,
+			"position": group.FirstPosition + uint64(item.Ordinal) - 1, "membership_id": uuid.NewString(),
 		}).Error; err != nil {
 			return "", err
 		}

@@ -1,6 +1,7 @@
 package apiserver
 
 import (
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,6 +10,14 @@ import (
 
 	"videoassistant/backend/internal/conversations"
 )
+
+func insertConversationTestVersion(t *testing.T, db *sql.DB, video string, revision int) string {
+	t.Helper()
+	version := uuid.NewString()
+	dbExec(t, db, `INSERT INTO video_versions (id, video_id, revision, content_sha256, processing_config)
+		VALUES (?, ?, ?, REPEAT('a', 64), '{}')`, version, video, revision)
+	return version
+}
 
 func TestVideoConversationPinsOwnedVersionAndRechecksAccess(t *testing.T) {
 	db, _, handler := ingestFixture(t)

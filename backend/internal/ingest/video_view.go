@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"videoassistant/backend/internal/indexing"
 	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/tasks"
 	"videoassistant/backend/internal/transcript"
@@ -59,10 +60,7 @@ func (r *Repository) readVideoView(ctx context.Context, tx *gorm.DB, owner, id s
 			EXISTS (SELECT 1 FROM video_chapter_selections c WHERE c.version_id = vv.id) AS has_visual_evidence,
 			EXISTS (SELECT 1 FROM video_illustrated_notes n WHERE n.version_id = vv.id) AS has_note,
 			EXISTS (SELECT 1 FROM transcript_summaries ts WHERE ts.version_id = vv.id) AS has_summary,
-			EXISTS (SELECT 1 FROM index_publications ip JOIN index_builds ib ON ib.id = ip.build_id
-				AND ib.version_id = ip.version_id AND ib.modality = ip.modality
-				WHERE ip.version_id = vv.id AND ip.modality = 'transcript' AND ib.status = 'verified' AND ib.execution_epoch = 0
-				AND JSON_UNQUOTE(JSON_EXTRACT(ib.manifest, '$.owner_id')) = v.owner_id) AS has_published_index,
+			`+indexing.PublishedTranscriptExistsSQL("vv.id")+` AS has_published_index,
 			(SELECT COUNT(*) FROM segments s WHERE s.version_id = vv.id AND s.modality = 'transcript') AS segment_count`, tasks.StagePrepare, tasks.StageFrameAnalysis).
 		Joins(`LEFT JOIN `+visibleVersionJoin).
 		Joins(`LEFT JOIN processing_tasks AS t ON t.version_id = vv.id AND t.owner_id = v.owner_id AND t.stage = ?`, tasks.StagePrepare).
