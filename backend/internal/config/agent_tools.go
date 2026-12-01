@@ -1,0 +1,59 @@
+package config
+
+import (
+	"errors"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"videoassistant/backend/internal/agentservice"
+)
+
+type AgentToolsConfig struct {
+	Token          string
+	MilvusEndpoint string
+	Embedding      *EmbeddingConfig
+	AgentBaseURL   string
+}
+
+func LoadAgentTools(envFile string) (AgentToolsConfig, error) {
+	get, err := environmentLookup(envFile)
+	if err != nil {
+		return AgentToolsConfig{}, err
+	}
+	return loadAgentTools(get)
+}
+
+func loadAgentTools(get func(string) string) (AgentToolsConfig, error) {
+	token := get("INTERNAL_SERVICE_TOKEN")
+	if token == "" || token == "CHANGE_ME" {
+		return AgentToolsConfig{}, nil
+	}
+	if !agentservice.ValidServiceToken(token) {
+		return AgentToolsConfig{}, errors.New("invalid INTERNAL_SERVICE_TOKEN")
+	}
+	port := withDefault(get("MILVUS_PORT"), "19530")
+	if value, err := strconv.ParseUint(port, 10, 16); err != nil || value == 0 {
+		return AgentToolsConfig{}, errors.New("MILVUS_PORT must be a TCP port")
+	}
+	host := withDefault(get("MILVUS_HOST"), "127.0.0.1")
+	endpoint := url.URL{Scheme: "http", Host: net.JoinHostPort(host, port)}
+	if parsed, err := url.Parse(endpoint.String()); err != nil || parsed.Hostname() != host || parsed.Port() != port || parsed.User != nil {
+		return AgentToolsConfig{}, errors.New("MILVUS_HOST must be a host name or IP address")
+	}
+	agentPort := withDefault(get("AGENT_PORT"), "8000")
+	if value, err := strconv.ParseUint(agentPort, 10, 16); err != nil || value == 0 {
+		return AgentToolsConfig{}, errors.New("AGENT_PORT must be a TCP port")
+	}
+	cfg := AgentToolsConfig{Token: token, MilvusEndpoint: endpoint.String(),
+		AgentBaseURL: withDefault(get("AGENT_BASE_URL"), "http://127.0.0.1:"+agentPort)}
+	if strings.TrimSpace(get("EMBEDDING_BASE_URL")) != "" && strings.TrimSpace(get("EMBEDDING_MODEL_NAME")) != "" {
+		settings, err := loadEmbedding(get)
+		if err != nil {
+			return AgentToolsConfig{}, err
+		}
+		cfg.Embedding = &settings
+	}
+	return cfg, nil
+}

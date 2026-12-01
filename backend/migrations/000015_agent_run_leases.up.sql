@@ -1,0 +1,3 @@
+ALTER TABLE runs ADD COLUMN lease_expires_at DATETIME(6) NULL;
+
+ALTER TABLE run_events ADD COLUMN execution_epoch BIGINT UNSIGNED NOT NULL DEFAULT 1;

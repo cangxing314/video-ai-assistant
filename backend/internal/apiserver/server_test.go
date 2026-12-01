@@ -25,6 +25,7 @@ import (
 
 	"videoassistant/backend/internal/auth"
 	"videoassistant/backend/internal/collections"
+	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/conversations"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/storage"
@@ -39,7 +40,7 @@ const collectionsURL = "/api/v1/collections"
 func TestHealthAndErrorEnvelope(t *testing.T) {
 	var logs bytes.Buffer
 	handler := New(nil, nil, nil, nil, nil, func(context.Context) error { return errors.New("private database error") },
-		slog.New(slog.NewJSONHandler(&logs, nil)))
+		slog.New(slog.NewJSONHandler(&logs, nil)), config.AgentToolsConfig{})
 	wantStatus(t, request(handler, "GET", "/health/live", "", "", nil), 200)
 	reply := request(handler, "GET", "/health/ready", "", "", nil)
 	wantStatus(t, reply, 503)
@@ -296,6 +297,13 @@ func testHandlerWithPlanner(t *testing.T, sqlDB *sql.DB, output io.Writer, files
 
 func testHandlerWithModels(t *testing.T, sqlDB *sql.DB, output io.Writer, files *storage.Local, client *summary.Client, visual *vision.Client) http.Handler {
 	t.Helper()
+	return testHandlerWithServices(t, sqlDB, output, files, client, visual, config.AgentToolsConfig{})
+}
+
+func testHandlerWithServices(t *testing.T, sqlDB *sql.DB, output io.Writer, files *storage.Local, client *summary.Client, visual *vision.Client,
+	agentTools config.AgentToolsConfig,
+) http.Handler {
+	t.Helper()
 	db := testGORM(t, sqlDB)
 	key := []byte("fixture-signing-key-for-collection-tests")
 	authService, err := auth.NewService(auth.NewRepository(db), key)
@@ -311,7 +319,7 @@ func testHandlerWithModels(t *testing.T, sqlDB *sql.DB, output io.Writer, files 
 	}
 	return New(authService, collections.NewService(collections.NewRepository(db), key), importService, conversations.NewRepository(db),
 		tasks.NewRepository(db), sqlDB.PingContext,
-		slog.New(slog.NewJSONHandler(output, nil)))
+		slog.New(slog.NewJSONHandler(output, nil)), agentTools)
 }
 
 func testGORM(t *testing.T, sqlDB *sql.DB) *gorm.DB {

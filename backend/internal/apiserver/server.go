@@ -17,6 +17,7 @@ import (
 
 	"videoassistant/backend/internal/auth"
 	"videoassistant/backend/internal/collections"
+	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/conversations"
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/ingest"
@@ -29,6 +30,7 @@ type server struct {
 	ingest        *ingest.Service
 	conversations *conversations.Repository
 	tasks         *tasks.Repository
+	agentTools    config.AgentToolsConfig
 	log           *slog.Logger
 }
 
@@ -38,9 +40,11 @@ const (
 )
 
 func New(authService *auth.Service, collectionService *collections.Service, uploadService *ingest.Service,
-	conversationRepo *conversations.Repository, taskRepo *tasks.Repository, ready func(context.Context) error, logger *slog.Logger) http.Handler {
+	conversationRepo *conversations.Repository, taskRepo *tasks.Repository, ready func(context.Context) error, logger *slog.Logger,
+	agentTools config.AgentToolsConfig,
+) http.Handler {
 	s := &server{auth: authService, collections: collectionService, ingest: uploadService,
-		conversations: conversationRepo, tasks: taskRepo, log: logger}
+		conversations: conversationRepo, tasks: taskRepo, log: logger, agentTools: agentTools}
 	router := gin.New()
 	router.RedirectTrailingSlash = false
 	router.HandleMethodNotAllowed = true
@@ -80,17 +84,22 @@ func New(authService *auth.Service, collectionService *collections.Service, uplo
 	s.registerIngestRoutes(router, api, protected)
 	api.POST("/videos/:video_id/conversations", s.requireAuth, s.createVideoConversation)
 	api.GET("/conversations/:conversation_id", s.requireAuth, s.getConversation)
+	api.POST("/conversations/:conversation_id/messages", s.requireAuth, s.askConversation)
+	api.GET("/conversations/:conversation_id/messages", s.requireAuth, s.listChatMessages)
 	api.GET("/conversations/:conversation_id/evidence/:kind/:evidence_id", s.requireAuth, s.getConversationEvidence)
 	api.GET("/conversations/:conversation_id/frames/:frame_id/image", s.requireAuth, s.conversationFrameImage)
 	api.GET("/conversations/:conversation_id/videos/:video_id/evidence/:kind/:evidence_id", s.requireAuth, s.getCollectionConversationEvidence)
 	api.GET("/conversations/:conversation_id/videos/:video_id/frames/:frame_id/image", s.requireAuth, s.collectionConversationFrameImage)
 	api.GET("/runs/:run_id/web-sources/:source_id", s.requireAuth, s.getWebSource)
+	api.GET("/runs/:run_id", s.requireAuth, s.getAgentRun)
+	api.GET("/runs/:run_id/events", s.requireAuth, s.agentRunEvents)
 	api.GET("/runs/:run_id/videos/:video_id/evidence/:kind/:evidence_id", s.requireAuth, s.getRunEvidence)
 	api.GET("/runs/:run_id/videos/:video_id/frames/:frame_id/image", s.requireAuth, s.runFrameImage)
 	taskRoutes := api.Group("/tasks/:task_id", s.requireAuth)
 	taskRoutes.GET("", s.getTask)
 	taskRoutes.POST("/retry", s.retryTask)
 	taskRoutes.POST("/cancel", s.cancelTask)
+	s.registerAgentTools(router)
 	return router
 }
 
@@ -184,6 +193,7 @@ func (s *server) serviceError(c *gin.Context, err error) {
 	var badInput ingest.InvalidInput
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials), errors.Is(err, idempotency.ErrInvalidKey),
+		errors.Is(err, conversations.ErrInvalidRunInput),
 		errors.Is(err, collections.ErrInvalidTitle), errors.Is(err, collections.ErrInvalidCursor), errors.As(err, &badInput):
 		invalid(c, err.Error())
 	case errors.Is(err, auth.ErrUnauthenticated):
@@ -196,6 +206,12 @@ func (s *server) serviceError(c *gin.Context, err error) {
 		problem(c, http.StatusNotFound, "NOT_FOUND", "resource not found", nil)
 	case errors.Is(err, idempotency.ErrConflict):
 		problem(c, http.StatusConflict, "IDEMPOTENCY_CONFLICT", err.Error(), nil)
+	case errors.Is(err, conversations.ErrRunExecutionChanged):
+		problem(c, http.StatusConflict, "RUN_EXECUTION_CHANGED", err.Error(), nil)
+	case errors.Is(err, conversations.ErrConversationBusy):
+		problem(c, http.StatusConflict, "CONVERSATION_BUSY", err.Error(), nil)
+	case errors.Is(err, conversations.ErrScopeChanged):
+		problem(c, http.StatusConflict, "SCOPE_CHANGED", err.Error(), nil)
 	case errors.Is(err, tasks.ErrNotRetryable):
 		problem(c, http.StatusConflict, "TASK_NOT_RETRYABLE", err.Error(), nil)
 	case errors.As(err, &revision):

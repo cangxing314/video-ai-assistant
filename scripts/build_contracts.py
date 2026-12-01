@@ -231,10 +231,13 @@ schemas = {
     }, ['id', 'scope_type', 'collection_id', 'collection_revision', 'current_collection_revision',
         'scope_changed', 'snapshot_member_count', 'inaccessible_member_count', 'ready_member_count', 'unready_member_count', 'members']),
     'ConversationScope': {'oneOf': [ref('Conversation'), ref('CollectionConversation')]},
-    'MessageCreate': obj({'content': {'type': 'string', 'minLength': 1, 'maxLength': 8000}, 'playback_ms': {'type': 'integer', 'minimum': 0}}, ['content']),
+    'MessageCreate': obj({'content': {'type': 'string', 'minLength': 1, 'maxLength': 8000},
+                          'playback_ms': {'type': 'integer', 'minimum': 0}, 'video_id': ID}, ['content']),
     'Message': obj({'id': ID, 'seq': {'type': 'integer', 'minimum': 1}, 'role': {'enum': ['user', 'assistant']}, 'content': {'type': 'string'}, 'status': TEXT, 'run_id': ID}, ['id', 'seq', 'role', 'content', 'status', 'run_id']),
     'AnalysisCreate': obj({'version_id': ID, 'kind': {'enum': ['visual_analysis', 'note']}, 'instruction': {'type': 'string', 'maxLength': 8000}}, ['version_id', 'kind']),
-    'RunAccepted': obj({'run_id': ID, 'status': {'enum': ['queued', 'running']}, 'events_url': TEXT}, ['run_id', 'status', 'events_url']),
+    'RunAccepted': obj({'run_id': ID, 'status': {'enum': ['queued', 'running', 'succeeded', 'partially_succeeded', 'failed',
+                                                       'cancel_requested', 'cancelled', 'retry_wait', 'timed_out']},
+                        'events_url': TEXT}, ['run_id', 'status', 'events_url']),
     'Evidence': obj({'video_id': ID, 'version_id': ID, 'evidence_id': ID, 'start_ms': {'type': 'integer', 'minimum': 0}, 'end_ms': {'type': 'integer', 'minimum': 1}, 'modality': {'enum': ['transcript', 'visual']}, 'excerpt': {'type': 'string'}}, ['video_id', 'version_id', 'evidence_id', 'start_ms', 'end_ms', 'modality']),
     'OriginalTranscriptEvidence': obj({
         **EVIDENCE_IDENTITY, 'kind': {'const': 'transcript'}, 'text': {'type': 'string'},
@@ -282,6 +285,7 @@ schemas['Run']['allOf'] = [{
     'then': {'properties': {'evidence': {'items': ref('ChatRunEvidence')}}},
     'else': {'properties': {'evidence': {'items': ref('Evidence')}}},
 }]
+schemas['MessageCreate']['dependentRequired'] = {'video_id': ['playback_ms']}
 paths = {}
 
 
@@ -369,6 +373,21 @@ def main():
         'content': {'application/json': {'schema': ref('Error')}},
     }
     conversation = '/api/v1/conversations/{conversation_id}'
+    chat_messages = paths[conversation + '/messages']
+    chat_messages['get']['responses']['200']['headers'] = no_store
+    ask = chat_messages['post']
+    ask['description'] = 'Queue a question with its frozen scope. A matching replay returns the same run and its current status.'
+    ask['responses']['202']['headers'] = no_store
+    for code, description in (
+        ('404', 'The conversation is inaccessible.'),
+        ('409', 'The saved scope changed, another run is active, or the idempotency key was reused with different input.'),
+        ('503', 'The Agent service is not configured.'),
+    ):
+        ask['responses'][code] = {'description': description, 'content': {'application/json': {'schema': ref('Error')}}}
+    run_read = paths['/api/v1/runs/{run_id}']['get']
+    run_read['responses']['200']['headers'] = no_store
+    run_read['responses']['404'] = {'description': 'The run or its saved evidence is inaccessible.',
+                                   'content': {'application/json': {'schema': ref('Error')}}}
     conversation_member = conversation + '/videos/{video_id}'
     run_member = '/api/v1/runs/{run_id}/videos/{video_id}'
     conversation_read = paths[conversation]['get']
@@ -556,9 +575,11 @@ def main():
               description='Request cancellation of incomplete items in this batch.')
     operation(item + '/cancel', 'post', 'cancelImportItem', 'imports', 'ImportItem', status=202,
               description='Request cancellation of this item without affecting other items.')
-    event = operation('/api/v1/runs/{run_id}/events', 'get', 'watchRun', 'runs', description='Durable events: <run_id>:<seq>; token deltas are best effort. See contracts/events.schema.json.')
+    event = operation('/api/v1/runs/{run_id}/events', 'get', 'watchRun', 'runs',
+                      description='Replay durable run events after <run_id>:<seq>. Reconnect to request the next page.')
     event['parameters'].append({'name': 'Last-Event-ID', 'in': 'header', 'schema': {'type': 'string'}})
     event['responses']['200']['content'] = {'text/event-stream': {'schema': {'type': 'string'}}}
+    event['responses']['200']['headers'] = no_store
     for path, name, content_type in [('/notes/{note_id}/export', 'exportNote', 'application/zip'), ('/eval/experiments/{experiment_id}/export', 'exportExperiment', 'text/csv')]:
         export = operation('/api/v1' + path, 'get', name, 'exports')
         export['responses']['200']['content'] = {content_type: {'schema': {'type': 'string', 'format': 'binary'}}}

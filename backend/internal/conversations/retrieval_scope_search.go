@@ -36,6 +36,12 @@ type manifestTranscriptAttempt struct {
 func (r *Repository) SearchManifestScopeTranscript(ctx context.Context, owner string, manifest RetrievalManifest, memberLimit int,
 	options indexing.TranscriptSearchOptions,
 ) (ManifestTranscriptScopeResult, error) {
+	return r.searchManifestScopeTranscript(ctx, owner, manifest, memberLimit, options, nil)
+}
+
+func (r *Repository) searchManifestScopeTranscript(ctx context.Context, owner string, manifest RetrievalManifest, memberLimit int,
+	options indexing.TranscriptSearchOptions, checkExecution func(*gorm.DB) error,
+) (ManifestTranscriptScopeResult, error) {
 	if memberLimit < 1 {
 		return ManifestTranscriptScopeResult{}, errors.New("search member limit must be positive")
 	}
@@ -70,6 +76,11 @@ func (r *Repository) SearchManifestScopeTranscript(ctx context.Context, owner st
 			attempt.status = "budget_exhausted"
 		default:
 			remaining--
+			if checkExecution != nil {
+				if err := checkExecution(db); err != nil {
+					return ManifestTranscriptScopeResult{}, err
+				}
+			}
 			query, err := indexing.QueryFrozenTranscript(ctx, db, owner, *member.TranscriptIndex, options, manifestVersionScope(owner, manifest, member))
 			if err != nil {
 				if !frozenIndexUnavailable(err) {
@@ -89,6 +100,11 @@ func (r *Repository) SearchManifestScopeTranscript(ctx context.Context, owner st
 	}
 	err := db.Transaction(func(tx *gorm.DB) error {
 		// Resolve all candidates against one final authorization snapshot.
+		if checkExecution != nil {
+			if err := checkExecution(tx); err != nil {
+				return err
+			}
+		}
 		access, err := readManifestMemberAccess(tx, owner, manifest)
 		if err != nil {
 			return err

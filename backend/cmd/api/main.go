@@ -20,6 +20,7 @@ import (
 	"gorm.io/gorm"
 	gormlog "gorm.io/gorm/logger"
 
+	"videoassistant/backend/internal/agentservice"
 	"videoassistant/backend/internal/apiserver"
 	"videoassistant/backend/internal/auth"
 	"videoassistant/backend/internal/collections"
@@ -102,6 +103,17 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 	if err != nil {
 		return err
 	}
+	agentTools, err := config.LoadAgentTools(envFile)
+	if err != nil {
+		return err
+	}
+	var agentClient *agentservice.Client
+	if agentTools.Token != "" {
+		agentClient, err = agentservice.NewClient(agentTools.AgentBaseURL, agentTools.Token)
+		if err != nil {
+			return err
+		}
+	}
 	uploadService := ingest.NewService(ingest.NewRepository(db).WithSummaryPlanner(planner), fileStore, ingest.Config{
 		PublicURL: cfg.PublicURL, ProbeBinary: cfg.ProbeBinary, SigningKey: cfg.SigningKey,
 		FFmpegBinary: cfg.FFmpegBinary,
@@ -109,8 +121,9 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 		MaxBytes:     cfg.MaxVideoBytes, MaxDurationMS: cfg.MaxVideoDurationMS,
 	})
 	gin.SetMode(gin.ReleaseMode)
-	handler := apiserver.New(authService, collectionService, uploadService, conversations.NewRepository(db),
-		tasks.NewRepository(db), sqlDB.PingContext, logger)
+	conversationRepo := conversations.NewRepository(db)
+	handler := apiserver.New(authService, collectionService, uploadService, conversationRepo,
+		tasks.NewRepository(db), sqlDB.PingContext, logger, agentTools)
 	api := &http.Server{
 		Addr: cfg.Address, Handler: apiserver.WithWorkspace(handler, os.DirFS(webDir)),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Minute,
@@ -122,6 +135,20 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 	}
 	stopped := make(chan error, 1)
 	logger.Info("api listening", "address", listener.Addr().String())
+	if agentClient != nil {
+		workerContext, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			conversationRepo.RunAgentWorker(workerContext, agentClient, func(err error) {
+				logger.Error("Agent worker operation failed", "error_type", fmt.Sprintf("%T", err))
+			})
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+	}
 	go func() {
 		stopped <- api.Serve(listener)
 	}()

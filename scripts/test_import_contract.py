@@ -328,6 +328,21 @@ class ImportContractTests(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 validator.validate({**run, 'evidence': [invalid]})
 
+    def test_chat_submission_accepts_a_playback_member_and_replays_the_run_status(self):
+        route = '/conversations/{conversation_id}/messages'
+        ask = SPEC['paths']['/api/v1' + route]['post']
+        input_validator = validator_for(request_schema(route, 'post'))
+        video = str(uuid4())
+        input_validator.validate({'content': '画面展示了什么？', 'playback_ms': 42, 'video_id': video})
+        with self.assertRaises(ValidationError):
+            input_validator.validate({'content': '画面展示了什么？', 'video_id': video})
+        result = ask['responses']['202']
+        self.assertEqual(result['headers']['Cache-Control']['schema']['const'], 'no-store')
+        self.assertTrue({'404', '409', '503'}.issubset(ask['responses']))
+        validator_for(result['content']['application/json']['schema']).validate({
+            'run_id': str(uuid4()), 'status': 'partially_succeeded', 'events_url': '/api/v1/runs/fixture/events',
+        })
+
     def test_run_evidence_and_image_are_scoped_by_run_and_video(self):
         root = '/api/v1/runs/{run_id}/videos/{video_id}'
         evidence = SPEC['paths'][root + '/evidence/{kind}/{evidence_id}']['get']

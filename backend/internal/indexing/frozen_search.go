@@ -98,3 +98,12 @@ func readFrozenTranscriptBuild(scope *gorm.DB, publication TranscriptPublication
 		TranscriptPublication: publication, collection: row.CollectionName, config: row.Config, configHash: row.ConfigSHA256,
 	}, nil
 }
+
+// ReadFrozenTranscriptEvidence resolves segment IDs from an authorized retained build.
+// The caller supplies a version scope bound to the transaction that checks live access.
+func ReadFrozenTranscriptEvidence(ctx context.Context, scope *gorm.DB, publication TranscriptPublication, ids []string) (map[string]TranscriptSearchHit, error) {
+	if _, err := readFrozenTranscriptBuild(scope, publication); err != nil {
+		return nil, err
+	}
+	return readPublishedSegments(ctx, scope.Statement.ConnPool, publication, ids)
+}

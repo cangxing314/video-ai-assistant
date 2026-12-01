@@ -18,6 +18,10 @@ func LoadEmbedding(envFile string) (EmbeddingConfig, error) {
 	if err != nil {
 		return EmbeddingConfig{}, err
 	}
+	return loadEmbedding(get)
+}
+
+func loadEmbedding(get func(string) string) (EmbeddingConfig, error) {
 	baseURL := strings.TrimSpace(get("EMBEDDING_BASE_URL"))
 	model := strings.TrimSpace(get("EMBEDDING_MODEL_NAME"))
 	if baseURL == "" || model == "" {

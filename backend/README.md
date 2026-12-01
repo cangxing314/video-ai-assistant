@@ -11,7 +11,9 @@ go run ./cmd/api -migrate-only
 go run ./cmd/api
 ```
 
-完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索、截图和图文笔记。已有数据库需先运行迁移，应用到 `000014`。页面入口与操作见 [素材工作区](../web/README.md)。
+完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索、截图和图文笔记。已有数据库需先运行迁移，应用到 `000015`。页面入口与操作见 [素材工作区](../web/README.md)。
+
+配置 `INTERNAL_SERVICE_TOKEN` 后，Go API 会处理持久化的问答轮次。Agent 地址默认根据 `AGENT_PORT` 指向本机，也可通过 `AGENT_BASE_URL` 指定。Python 侧使用同一凭证并通过 `GO_TOOLS_BASE_URL` 指回 Go。启动方式见 [Agent 服务](../agent-service/README.md)。
 
 单帧 OCR 和画面解释共享可选的 `VISION_MODEL_BASE_URL`、`VISION_MODEL_API_KEY` 和 `VISION_MODEL_NAME` 配置。API 与 Worker 使用同一组值。Base URL 指向兼容 API 前缀（如 `/v1`），模型需要支持 JPEG 图片输入和 JSON 对象响应。用量通过现有账本预占和结算。 [图像输入协议](https://developers.openai.com/api/docs/guides/images-vision?api-mode=chat)
 

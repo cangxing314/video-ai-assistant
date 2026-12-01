@@ -123,17 +123,29 @@
 
 `GET /runs/{run_id}/videos/{video_id}/evidence/{kind}/{evidence_id}` 从问答轮次保存的清单回查指定素材的原字幕或原帧。原帧的 `image_url` 指向 `GET /runs/{run_id}/videos/{video_id}/frames/{frame_id}/image`，返回原始 JPEG。两条接口需要登录并复查轮次归属、成员资格和固定版本。轮次或素材不可访问，以及证据不属于对应素材版本时返回 `404 NOT_FOUND`。证据和 JPEG 响应分别使用 `Cache-Control: no-store` 与 `Cache-Control: private, no-store`。
 
-Go 已支持幂等准备问答轮次，同会话只允许一个活动轮次。每轮冻结已发布索引和素材清单，检索结果记录已覆盖与未就绪成员。问答轮次契约以 `kind` 区分带毫秒区间的字幕、带微秒时间点的原帧和带来源 ID 的网页片段。提问入口与答案生成由第 11 步接入，逐轮联网开关由第 12 步接入。
+`POST /conversations/{conversation_id}/messages` 接收问题 `content` 和 `Idempotency-Key`，返回 `202`、`run_id`、当前状态及 `events_url`。每轮冻结已发布索引、素材清单和检索预算。可附上毫秒播放位置 `playback_ms`，合集需同时指定快照中的 `video_id`，单视频可从会话确定素材。相同请求重放返回同一轮次及当前状态。同一会话已有活动轮次返回 `409 CONVERSATION_BUSY`，合集范围变化返回 `409 SCOPE_CHANGED`。配置了服务间凭证后可以提交新问题。
 
-SSE：`GET /runs/{run_id}/events`，持久化事件格式见 [事件Schema](../contracts/events.schema.json)。事件ID为`run_id:seq`。Last-Event-ID必须属于同一run，按seq补发；事件过保留期返回明确的重同步提示，客户端重新GET运行快照。
+`GET /runs/{run_id}` 返回轮次状态、已发布的结构化回答和证据。字幕用毫秒区间，原帧用微秒时间，网页片段按来源 ID 回查。证据读取重新核对当前权限，已发布结果失去来源授权时返回 `404`。`GET /conversations/{conversation_id}/messages` 按序号分页读取消息，答复也会复查证据授权。
 
-持久化：阶段、发现证据、错误、终态。token增量仅临时展示，重连从最终结果/状态恢复。关闭SSE连接不取消任务，取消使用独立接口。
+`GET /runs/{run_id}/events` 按序重放已持久化的事件，每次最多 100 条。事件 ID 为 `run_id:seq`，重连可携带同轮次的 `Last-Event-ID` 继续读取。开始和终态事件格式参见 [事件 Schema](../contracts/events.schema.json)。关闭事件连接后，后台仍会处理轮次。逐轮联网开关和取消接入在第 12 步。
 
 ## 内部执行与工具契约
 
+`POST /internal/v1/runs/validate` 是 Python Agent 服务的交接校验入口，使用共享 `INTERNAL_SERVICE_TOKEN` 作为 Bearer 凭证。Go 从已保存轮次组装 `run_id`、`execution_epoch`、`graph_revision`、`question`、`scope_manifest_ref` 和 `search_limits`。范围引用取自轮次 ID，实际素材权限和范围保存在 Go。预算包含 `member_limit` 和 `hits_per_member`。校验通过时返回 `status: validated` 和轮次、执行代次及图版本，供 Go 核对。凭证无效返回 `401`，请求结构无效返回 `422`。交接校验回执用于后续图执行入口的接入。
+
 Go → Python：execute/resume，包含run_id、execution_epoch、graph_revision、输入快照、视频范围、已发布索引快照、限额和trace上下文。Python输出结构化事件/结果，Go验证epoch与引用后写业务表。请求断开不直接假设远端已经停止，恢复需先确认执行权。
 
+`POST /internal/v1/runs/execute` 使用与交接校验相同的凭证和请求字段，执行代次必须为正。图使用整理首尾空白后的前 2000 个问题字符检索一次字幕。回执包含轮次、执行代次、图版本、按成员统计的覆盖及原字幕引用。引用带有素材和版本 ID、字幕 ID、毫秒区间、原文及授权回查路径。状态为 `evidence_found` 或 `insufficient_evidence`。执行权变化返回 `409`，范围不可访问返回 `404`，字幕工具故障返回 `502`。
+
+`text-fact-v1` 返回检索到的原字幕证据。`text-fact-v2` 的 `answer` 包含 `kind: extractive`、提示语和 `excerpts`。摘录来自每个有命中素材的首条原字幕，保留原文和换行，以 `source_type: source_grounded` 标识并通过 `evidence_id` 关联对应引用。覆盖中的 `hit_count` 保留实际命中数，未覆盖成员仍各自报告状态。零命中与无素材完成检索使用不同提示语，摘录列表为空。
+
+`collaborative-qa-v1` 同时返回 `collaboration`，包含角色、依赖、完成状态、已核验的画面观察、证据差异和补查轮数。明确的播放时间线索允许两个独立角色并行。需要定位时视觉角色使用字幕时间区间。同一素材版本且时间重叠的同名数值不一致时，图最多补查一轮，保留不同来源及各自引用。视觉工具故障后的有效字幕仍可用于回答。
+
 Python → Go：search_transcript、get_context、get_frames、inspect_frame、get_evidence、reserve_model_call、report_usage。每次调用携带内部凭证、run_id、epoch和稳定step_key，工具再次查业务权限与取消状态。
+
+`POST /internal/v1/runs/{run_id}/tools/search-transcript` 是 Go 的内部字幕工具。请求使用共享 `INTERNAL_SERVICE_TOKEN`，正文包含正整数 `execution_epoch`、1 至 191 个可打印 ASCII 字符的 `step_key` 和 1 至 2000 个字符的 `query`。Go 从问答轮次读取账号、已发布索引快照和检索预算。成功时返回素材覆盖和带毫秒时间区间的原字幕命中，响应禁止缓存。已取消、已结束或代次不匹配返回 `409 RUN_EXECUTION_CHANGED`，轮次不存在或失去访问权限返回 `404 NOT_FOUND`。
+
+`POST /internal/v1/runs/{run_id}/tools/frame-observations` 使用相同凭证、轮次与执行代次。可按素材 ID 和毫秒区间读取已完成的画面分析，补查时可排除已观察的原帧。结果带有分析记录 ID、原帧 ID、微秒时间、OCR 或画面描述及不确定性。Go 在接受或发布 Python 结果时复查原字幕和原帧分析的归属、版本、时间与内容。
 
 检查点是Python的执行状态，业务会话和运行终态属于Go。在线协调者对证据的检查不代替离线评测。
 

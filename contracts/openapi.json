@@ -808,6 +808,14 @@
                   "$ref": "#/components/schemas/MessagePage"
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
             }
           },
           "default": {
@@ -856,7 +864,7 @@
           "chat"
         ],
         "summary": "askVideo",
-        "description": "",
+        "description": "Queue a question with its frozen scope. A matching replay returns the same run and its current status.",
         "responses": {
           "202": {
             "description": "Success",
@@ -866,10 +874,48 @@
                   "$ref": "#/components/schemas/RunAccepted"
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
             }
           },
           "default": {
             "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The conversation is inaccessible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The saved scope changed, another run is active, or the idempotency key was reused with different input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The Agent service is not configured.",
             "content": {
               "application/json": {
                 "schema": {
@@ -994,10 +1040,28 @@
                   "$ref": "#/components/schemas/Run"
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
             }
           },
           "default": {
             "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The run or its saved evidence is inaccessible.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4006,7 +4070,7 @@
           "runs"
         ],
         "summary": "watchRun",
-        "description": "Durable events: <run_id>:<seq>; token deltas are best effort. See contracts/events.schema.json.",
+        "description": "Replay durable run events after <run_id>:<seq>. Reconnect to request the next page.",
         "responses": {
           "200": {
             "description": "Success",
@@ -4014,6 +4078,14 @@
               "text/event-stream": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
                 }
               }
             }
@@ -5945,12 +6017,21 @@
           "playback_ms": {
             "type": "integer",
             "minimum": 0
+          },
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "required": [
           "content"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "dependentRequired": {
+          "video_id": [
+            "playback_ms"
+          ]
+        }
       },
       "Message": {
         "type": "object",
@@ -6025,7 +6106,14 @@
           "status": {
             "enum": [
               "queued",
-              "running"
+              "running",
+              "succeeded",
+              "partially_succeeded",
+              "failed",
+              "cancel_requested",
+              "cancelled",
+              "retry_wait",
+              "timed_out"
             ]
           },
           "events_url": {

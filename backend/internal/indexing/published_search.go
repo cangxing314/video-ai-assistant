@@ -87,11 +87,18 @@ func searchPublishedTranscript(ctx context.Context, db *sql.DB, endpoint, ownerI
 }
 
 func validateTranscriptSearch(query string, limit int) error {
-	if strings.TrimSpace(query) == "" || utf8.RuneCountInString(query) > 2000 {
-		return errors.New("query must contain 1 to 2000 characters")
+	if err := ValidateTranscriptQuery(query); err != nil {
+		return err
 	}
 	if limit < 1 || limit > MaxTranscriptSearchHits {
 		return errors.New("search limit must be between 1 and 50")
+	}
+	return nil
+}
+
+func ValidateTranscriptQuery(query string) error {
+	if !utf8.ValidString(query) || strings.TrimSpace(query) == "" || utf8.RuneCountInString(query) > 2000 {
+		return errors.New("query must contain 1 to 2000 characters")
 	}
 	return nil
 }

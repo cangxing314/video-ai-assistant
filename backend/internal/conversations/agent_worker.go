@@ -1,0 +1,186 @@
+package conversations
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"videoassistant/backend/internal/agentservice"
+)
+
+type agentClaim struct {
+	ID, OwnerID, ConversationID  string
+	ExecutionEpoch, NextEventSeq uint64
+}
+
+// RunNextAgent claims one durable queued or expired chat run and processes one attempt.
+func (r *Repository) RunNextAgent(ctx context.Context, client *agentservice.Client) (bool, error) {
+	var claim agentClaim
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		err := tx.Table("runs AS r").Select("r.id, r.owner_id, r.conversation_id, r.execution_epoch, r.next_event_seq").
+			Joins("JOIN conversations AS c ON c.id = r.conversation_id AND c.active_run_id = r.id AND c.owner_id = r.owner_id").
+			Where("r.kind = 'chat' AND r.cancel_requested = FALSE AND (r.status = 'queued' OR (r.status = 'running' AND r.lease_expires_at <= UTC_TIMESTAMP(6)))").
+			Order("r.created_at, r.id").Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Take(&claim).Error
+		if err != nil {
+			return err
+		}
+		claim.ExecutionEpoch++
+		if err := tx.Table("runs").Where("id = ?", claim.ID).UpdateColumns(map[string]any{
+			"execution_epoch": claim.ExecutionEpoch, "status": "running",
+			"lease_expires_at": gorm.Expr("TIMESTAMPADD(SECOND, 60, UTC_TIMESTAMP(6))"),
+			"next_event_seq":   claim.NextEventSeq + 1,
+		}).Error; err != nil {
+			return err
+		}
+		return appendAgentEvent(tx, claim.ID, claim.ExecutionEpoch, claim.NextEventSeq, "run.started", "{}")
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	result, executionErr := r.ExecuteAgentTextFact(ctx, claim.OwnerID, claim.ID, claim.ExecutionEpoch, client)
+	if ctx.Err() != nil || errors.Is(executionErr, ErrRunExecutionChanged) {
+		return true, ctx.Err()
+	}
+	if executionErr != nil {
+		err = r.finishAgentRun(ctx, claim, nil)
+	} else {
+		err = r.finishAgentRun(ctx, claim, &result)
+		if errors.Is(err, agentservice.ErrInvalidRunResult) || errors.Is(err, ErrNotFound) {
+			err = r.finishAgentRun(ctx, claim, nil)
+		}
+	}
+	if errors.Is(err, ErrRunExecutionChanged) {
+		return true, nil
+	}
+	return true, err
+}
+
+func (r *Repository) finishAgentRun(ctx context.Context, claim agentClaim, result *agentservice.TextFactResult) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var run struct{ NextEventSeq uint64 }
+		err := tx.Table("runs").Select("next_event_seq").
+			Where(`id = ? AND owner_id = ? AND execution_epoch = ? AND status = 'running' AND cancel_requested = FALSE
+				AND (lease_expires_at IS NULL OR lease_expires_at > UTC_TIMESTAMP(6))`,
+				claim.ID, claim.OwnerID, claim.ExecutionEpoch).
+			Clauses(clause.Locking{Strength: "UPDATE"}).Take(&run).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrRunExecutionChanged
+		}
+		if err != nil {
+			return err
+		}
+		var conversation struct{ NextMessageSeq uint64 }
+		err = tx.Table("conversations").Select("next_message_seq").
+			Where("id = ? AND owner_id = ? AND active_run_id = ?", claim.ConversationID, claim.OwnerID, claim.ID).
+			Clauses(clause.Locking{Strength: "UPDATE"}).Take(&conversation).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrRunExecutionChanged
+		}
+		if err != nil {
+			return err
+		}
+		status, event, payload := "failed", "run.failed", `{"code":"AGENT_EXECUTION_FAILED"}`
+		if result != nil {
+			current, snapshot, limits, err := readRunSnapshot(tx, claim.OwnerID, claim.ID)
+			if err != nil {
+				return err
+			}
+			if current.GraphRevision != result.GraphRevision || result.RunID != claim.ID || result.ExecutionEpoch != claim.ExecutionEpoch {
+				return ErrRunExecutionChanged
+			}
+			if err := verifyTextFactResult(ctx, tx, claim.OwnerID, snapshot.Manifest, limits, *result); err != nil {
+				return err
+			}
+			body, err := json.Marshal(result)
+			if err != nil {
+				return err
+			}
+			if err := tx.Table("generated_outputs").Create(map[string]any{
+				"id": uuid.NewString(), "run_id": claim.ID, "kind": "chat_answer", "body": string(body),
+			}).Error; err != nil {
+				return err
+			}
+			status, event, payload = "succeeded", "run.completed", "{}"
+			if result.Collaboration != nil {
+				for _, report := range result.Collaboration.Roles {
+					if report.Role == "visual" && report.Status != "completed" {
+						status, event = "partially_succeeded", "run.partially_completed"
+						break
+					}
+				}
+			}
+			if err := tx.Table("messages").Create(map[string]any{
+				"id": uuid.NewString(), "conversation_id": claim.ConversationID, "run_id": claim.ID,
+				"seq": conversation.NextMessageSeq, "role": "assistant", "body": renderAgentMessage(*result), "status": status,
+			}).Error; err != nil {
+				return err
+			}
+			conversation.NextMessageSeq++
+		}
+		if err := tx.Table("runs").Where("id = ?", claim.ID).UpdateColumns(map[string]any{
+			"status": status, "finished_at": gorm.Expr("UTC_TIMESTAMP(6)"), "lease_expires_at": nil, "next_event_seq": run.NextEventSeq + 1,
+		}).Error; err != nil {
+			return err
+		}
+		if err := tx.Table("conversations").Where("id = ?", claim.ConversationID).
+			UpdateColumns(map[string]any{"active_run_id": nil, "next_message_seq": conversation.NextMessageSeq}).Error; err != nil {
+			return err
+		}
+		return appendAgentEvent(tx, claim.ID, claim.ExecutionEpoch, run.NextEventSeq, event, payload)
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+}
+
+func renderAgentMessage(result agentservice.TextFactResult) string {
+	var parts []string
+	if result.Answer != nil {
+		parts = append(parts, result.Answer.Message)
+		for _, item := range result.Answer.Excerpts {
+			parts = append(parts, item.Text)
+		}
+	}
+	if result.Collaboration != nil {
+		for _, frame := range result.Collaboration.Frames {
+			parts = append(parts, frame.Text)
+		}
+	}
+	if len(parts) == 0 {
+		parts = append(parts, "本轮证据不足。")
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func appendAgentEvent(tx *gorm.DB, id string, epoch, seq uint64, event, payload string) error {
+	return tx.Table("run_events").Create(map[string]any{
+		"run_id": id, "execution_epoch": epoch, "seq": seq, "event_type": event, "payload": payload,
+	}).Error
+}
+
+// RunAgentWorker polls persisted work. An expired lease can be reclaimed after shutdown.
+func (r *Repository) RunAgentWorker(ctx context.Context, client *agentservice.Client, onError func(error)) {
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		worked, err := r.RunNextAgent(ctx, client)
+		if err != nil && ctx.Err() == nil {
+			onError(err)
+		}
+		if !worked || err != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}
+}

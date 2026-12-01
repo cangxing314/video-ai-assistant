@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,7 +21,7 @@ import (
 
 var (
 	ErrConversationBusy = errors.New("the conversation already has an active run")
-	ErrInvalidRunInput  = errors.New("invalid question, graph revision or retrieval limits")
+	ErrInvalidRunInput  = errors.New("invalid question, graph revision, retrieval limits or playback position")
 )
 
 type RunSearchLimits struct {
@@ -33,21 +34,26 @@ func (l RunSearchLimits) valid() bool {
 }
 
 type PrepareRunInput struct {
-	Question      string
-	GraphRevision string
-	SearchLimits  RunSearchLimits
+	Question        string
+	GraphRevision   string
+	SearchLimits    RunSearchLimits
+	PlaybackMS      *int64
+	PlaybackVideoID string
 }
 
 type PreparedRun struct {
 	ID             string `json:"run_id"`
 	ConversationID string `json:"conversation_id"`
+	ExecutionEpoch uint64 `json:"execution_epoch"`
 	GraphRevision  string `json:"graph_revision"`
 	Status         string `json:"status"`
 }
 
 type runSnapshot struct {
-	Question string            `json:"question"`
-	Manifest RetrievalManifest `json:"retrieval_manifest"`
+	Question        string            `json:"question"`
+	Manifest        RetrievalManifest `json:"retrieval_manifest"`
+	PlaybackMS      *int64            `json:"playback_ms,omitempty"`
+	PlaybackVideoID string            `json:"playback_video_id,omitempty"`
 }
 
 type runLimits struct {
@@ -61,7 +67,8 @@ func (r *Repository) PrepareRun(ctx context.Context, owner, conversation, key st
 	}
 	if !utf8.ValidString(input.Question) || strings.TrimSpace(input.Question) == "" || utf8.RuneCountInString(input.Question) > 8000 ||
 		!utf8.ValidString(input.GraphRevision) || strings.TrimSpace(input.GraphRevision) == "" || utf8.RuneCountInString(input.GraphRevision) > 64 ||
-		!input.SearchLimits.valid() {
+		!input.SearchLimits.valid() || (input.PlaybackMS == nil && input.PlaybackVideoID != "") ||
+		(input.PlaybackMS != nil && (*input.PlaybackMS < 0 || *input.PlaybackMS > math.MaxInt64/1000-1000)) {
 		return PreparedRun{}, ErrInvalidRunInput
 	}
 	request, err := json.Marshal(input)
@@ -75,8 +82,11 @@ func (r *Repository) PrepareRun(ctx context.Context, owner, conversation, key st
 		if err := idempotency.LockOwner(tx, owner); err != nil {
 			return notFound(err)
 		}
-		var current struct{ ActiveRunID *string }
-		err := tx.Table("conversations").Select("active_run_id").Where("id = ? AND owner_id = ?", conversation, owner).
+		var current struct {
+			ActiveRunID    *string
+			NextMessageSeq uint64
+		}
+		err := tx.Table("conversations").Select("active_run_id, next_message_seq").Where("id = ? AND owner_id = ?", conversation, owner).
 			Clauses(clause.Locking{Strength: "UPDATE"}).Take(&current).Error
 		if err != nil {
 			return notFound(err)
@@ -107,7 +117,20 @@ func (r *Repository) PrepareRun(ctx context.Context, owner, conversation, key st
 		if current.ActiveRunID != nil {
 			return ErrConversationBusy
 		}
-		snapshot, err := json.Marshal(runSnapshot{Question: input.Question, Manifest: manifest})
+		saved := runSnapshot{Question: input.Question, Manifest: manifest, PlaybackMS: input.PlaybackMS, PlaybackVideoID: input.PlaybackVideoID}
+		if saved.PlaybackMS != nil {
+			if manifest.ScopeType == "video" && saved.PlaybackVideoID == "" {
+				saved.PlaybackVideoID = manifest.Members[0].VideoID
+			}
+			allowed := false
+			for _, member := range manifest.Members {
+				allowed = allowed || member.VideoID == saved.PlaybackVideoID && member.VersionID != nil
+			}
+			if !allowed {
+				return ErrInvalidRunInput
+			}
+		}
+		snapshot, err := json.Marshal(saved)
 		if err != nil {
 			return err
 		}
@@ -127,7 +150,14 @@ func (r *Repository) PrepareRun(ctx context.Context, owner, conversation, key st
 		}).Error; err != nil {
 			return err
 		}
-		if err := tx.Table("conversations").Where("id = ?", conversation).UpdateColumn("active_run_id", result.ID).Error; err != nil {
+		if err := tx.Table("messages").Create(map[string]any{
+			"id": uuid.NewString(), "conversation_id": conversation, "run_id": result.ID,
+			"seq": current.NextMessageSeq, "role": "user", "body": input.Question, "status": "succeeded",
+		}).Error; err != nil {
+			return err
+		}
+		if err := tx.Table("conversations").Where("id = ?", conversation).
+			UpdateColumns(map[string]any{"active_run_id": result.ID, "next_message_seq": current.NextMessageSeq + 1}).Error; err != nil {
 			return err
 		}
 		return idempotency.Remember(tx, owner, scope, key, digest, result.ID, now)
@@ -149,7 +179,8 @@ func readRunSnapshot(db *gorm.DB, owner, id string) (PreparedRun, runSnapshot, R
 		Limits             []byte
 	}
 	err := db.Table("runs AS r").
-		Select("r.id, r.conversation_id, r.graph_revision, r.status, r.version_id, r.input_snapshot, r.limits, c.scope_type, c.collection_id, c.collection_revision").
+		Select(`r.id, r.conversation_id, r.execution_epoch, r.graph_revision, r.status, r.version_id,
+			r.input_snapshot, r.limits, c.scope_type, c.collection_id, c.collection_revision`).
 		Joins("JOIN conversations AS c ON c.id = r.conversation_id AND c.owner_id = r.owner_id").
 		Joins("JOIN users AS u ON u.id = r.owner_id AND u.status = 'active'").
 		Where("r.id = ? AND r.owner_id = ? AND r.kind = 'chat'", id, owner).Take(&row).Error
