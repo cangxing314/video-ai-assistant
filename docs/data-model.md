@@ -17,6 +17,8 @@ Go 迁移命令按编号应用增量。当前已包含初始结构、合集与�
 
 用户 → 当前视频会话 → 消息 → run → steps/events/outputs → 可编辑note。评测集 → 不可变用例版本 → experiment → 逐例run/result → 多种score。
 
+单视频会话以 `conversations` 的 `owner_id`、`video_id` 和 `version_id` 保存范围。创建事务核对当前素材版本，并同时保存会话和幂等记录。素材活动版本变化时，已有会话继续引用保存的版本。读取时回查素材归属、删除状态及版本与素材的关联。
+
 active_version_id、active_run_id等环状指针避免循环外键，由Go事务检查目标归属/版本并条件更新。外键无法证明video/version/owner跨行对应关系，Go仍必须在同一事务校验，不能只依赖“ID存在”。
 
 ## 必须实现的约束

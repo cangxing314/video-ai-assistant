@@ -203,6 +203,24 @@ class ImportContractTests(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 validate.validate(invalid)
 
+    def test_video_conversation_requires_idempotency_and_returns_pinned_version(self):
+        route = '/videos/{video_id}/conversations'
+        create = SPEC['paths']['/api/v1' + route]['post']
+        read = SPEC['paths']['/api/v1/conversations/{conversation_id}']['get']
+        self.assertTrue(any(p['name'] == 'Idempotency-Key' and p['required'] for p in create['parameters']))
+        self.assertIn('409', create['responses'])
+        self.assertIn('404', read['responses'])
+        scope = {'id': str(uuid4()), 'video_id': str(uuid4()), 'version_id': str(uuid4())}
+        validator_for(request_schema(route, 'post')).validate({'version_id': scope['version_id']})
+        for operation, status in ((create, '201'), (read, '200')):
+            self.assertEqual(operation.get('security', SPEC['security']), [{'BearerAuth': []}])
+            result = operation['responses'][status]
+            self.assertEqual(result['headers']['Cache-Control']['schema']['const'], 'no-store')
+            validator = validator_for(result['content']['application/json']['schema'])
+            validator.validate(scope)
+            with self.assertRaises(ValidationError):
+                validator.validate({'id': scope['id'], 'video_id': scope['video_id']})
+
     def test_signed_upload_path_and_media_specific_size_limit(self):
         upload = SPEC['paths']['/api/v1/upload-data/{upload_id}']['put']
         self.assertEqual(upload['security'], [])

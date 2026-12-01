@@ -303,6 +303,7 @@ def main():
         ('/tasks/{task_id}/retry', 'post', 'retryTask', 'tasks', 'Task', None, 202, True),
         ('/tasks/{task_id}/cancel', 'post', 'cancelTask', 'tasks', 'Task', None, 202),
         ('/videos/{video_id}/conversations', 'post', 'createConversation', 'chat', 'Conversation', 'ConversationCreate', 201, True),
+        ('/conversations/{conversation_id}', 'get', 'getConversation', 'chat', 'Conversation'),
         ('/conversations/{conversation_id}/messages', 'get', 'listMessages', 'chat', 'MessagePage'),
         ('/conversations/{conversation_id}/messages', 'post', 'askVideo', 'chat', 'RunAccepted', 'MessageCreate', 202, True),
         ('/videos/{video_id}/analyses', 'post', 'createAnalysis', 'analysis', 'RunAccepted', 'AnalysisCreate', 202, True),
@@ -322,6 +323,19 @@ def main():
     workspace = '/api/v1/videos/{video_id}'
     no_store = {'Cache-Control': {'schema': {'type': 'string', 'const': 'no-store'}}}
     paths[workspace]['get']['responses']['200']['headers'] = no_store
+    conversation_create = paths[workspace + '/conversations']['post']
+    conversation_create['description'] = 'Create a single-video conversation pinned to the requested current version. An identical replay returns its saved scope.'
+    conversation_create['responses']['201']['headers'] = no_store
+    conversation_create['responses']['409'] = {
+        'description': 'The requested version is no longer current or the idempotency key belongs to a different scope.',
+        'content': {'application/json': {'schema': ref('Error')}},
+    }
+    conversation_read = paths['/api/v1/conversations/{conversation_id}']['get']
+    conversation_read['description'] = 'Read the saved single-video version scope after rechecking current ownership and visibility.'
+    conversation_read['responses']['200']['headers'] = no_store
+    for entry in (conversation_create, conversation_read):
+        entry['responses']['404'] = {'description': 'The requested scope is inaccessible.',
+                                     'content': {'application/json': {'schema': ref('Error')}}}
     source_evidence = operation(workspace + '/versions/{version_id}/evidence/{kind}/{evidence_id}',
                                 'get', 'getSourceEvidence', 'assets', 'SourceEvidence',
                                 description='Read one original subtitle segment or source frame from an owned current version.')

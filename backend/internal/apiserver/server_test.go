@@ -25,6 +25,7 @@ import (
 
 	"videoassistant/backend/internal/auth"
 	"videoassistant/backend/internal/collections"
+	"videoassistant/backend/internal/conversations"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/summary"
@@ -37,7 +38,7 @@ const collectionsURL = "/api/v1/collections"
 
 func TestHealthAndErrorEnvelope(t *testing.T) {
 	var logs bytes.Buffer
-	handler := New(nil, nil, nil, nil, func(context.Context) error { return errors.New("private database error") },
+	handler := New(nil, nil, nil, nil, nil, func(context.Context) error { return errors.New("private database error") },
 		slog.New(slog.NewJSONHandler(&logs, nil)))
 	wantStatus(t, request(handler, "GET", "/health/live", "", "", nil), 200)
 	reply := request(handler, "GET", "/health/ready", "", "", nil)
@@ -308,7 +309,8 @@ func testHandlerWithModels(t *testing.T, sqlDB *sql.DB, output io.Writer, files 
 			MaxBytes: 524288000, MaxDurationMS: 1800000,
 		})
 	}
-	return New(authService, collections.NewService(collections.NewRepository(db), key), importService, tasks.NewRepository(db), sqlDB.PingContext,
+	return New(authService, collections.NewService(collections.NewRepository(db), key), importService, conversations.NewRepository(db),
+		tasks.NewRepository(db), sqlDB.PingContext,
 		slog.New(slog.NewJSONHandler(output, nil)))
 }
 

@@ -12,10 +12,10 @@ import (
 	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/tasks"
 	"videoassistant/backend/internal/transcript"
+	"videoassistant/backend/internal/videos"
 )
 
-const visibleVersionJoin = `video_versions AS vv ON vv.video_id = v.id
-	AND (vv.id = v.active_version_id OR (v.active_version_id IS NULL AND vv.revision = 1))`
+const visibleVersionJoin = videos.CurrentVersionJoin
 
 type videoView struct {
 	Video
