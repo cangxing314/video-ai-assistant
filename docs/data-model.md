@@ -41,6 +41,8 @@ active_version_id、active_run_id等环状指针避免循环外键，由Go事务
 
 `video_chapter_outlines` 按素材版本保存章节、生成器版本和原字幕引用。章节与任务终态一起提交，文字稿片段的 ID 仍由字幕入库决定。`video_progress_heads` 串行分配同一素材版本的序号，`video_progress_events` 按该序号保存任务状态和补选变化。状态与进度事件同事务提交，重连从 MySQL 按序读取。
 
+`video_frames` 保存素材版本、实际帧时间、尺寸和 JPEG 内容摘要，同版本同帧时间唯一。JPEG 在本地存储的 `frames/` 下按内容摘要原子发布，图片接口通过帧记录检查当前授权。
+
 ## 合集、导入与固定源文件
 
 - 创建批次时锁定合集行，从 next_position 按请求顺序预留一段位置。确认项使用 first_position + ordinal − 1，将后完成的项放回原顺序。重排只使用已出现成员的位置，保留未完成项的位置。取消或失败留下的空位可略过。批次计数从逐项明细计算。

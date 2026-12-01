@@ -79,6 +79,14 @@
               </div>
               <p id="seek-status" class="sr-only" role="status"></p>
             </section>
+            <section id="frame-panel" class="card panel" aria-labelledby="frames-heading" hidden>
+              <div class="panel-heading">
+                <h2 id="frames-heading">截图</h2>
+                <button id="capture-frame" class="secondary" type="button" disabled>截取当前画面</button>
+              </div>
+              <p id="frames-message" class="notice" role="status"></p>
+              <ul id="frames" class="frame-grid"></ul>
+            </section>
             <section class="card panel" aria-labelledby="chapters-heading">
               <div class="panel-heading"><h2 id="chapters-heading">章节</h2>
                 <button id="select-chapters" class="secondary" type="button" hidden>生成章节</button>

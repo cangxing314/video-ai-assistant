@@ -122,6 +122,16 @@ schemas = {
         'expires_at': {'type': 'string', 'format': 'date-time'},
     }, ['version_id', 'url', 'expires_at']),
     'ProgressReady': obj({'version_id': ID}, ['version_id']),
+    'FrameRequest': obj({'version_id': ID, 'at_ms': {'type': 'integer', 'minimum': 0}}, ['version_id', 'at_ms']),
+    'VideoFrame': obj({
+        'id': ID, 'version_id': ID, 'timestamp_us': {'type': 'integer', 'minimum': 0},
+        'sha256': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'},
+        'width': {'type': 'integer', 'minimum': 1, 'maximum': 1280},
+        'height': {'type': 'integer', 'minimum': 1, 'maximum': 720},
+    }, ['id', 'version_id', 'timestamp_us', 'sha256', 'width', 'height']),
+    'FramePage': obj({
+        'version_id': ID, 'items': {'type': 'array', 'maxItems': 20, 'items': ref('VideoFrame')},
+    }, ['version_id', 'items']),
     'ProductState': obj({
         'status': {'enum': ['available', 'pending', 'waiting', 'queued', 'running', 'retry_wait',
                             'cancel_requested', 'failed', 'cancelled', 'unavailable', 'not_selected', 'planned', 'stale']},
@@ -249,6 +259,24 @@ def main():
     workspace = '/api/v1/videos/{video_id}'
     no_store = {'Cache-Control': {'schema': {'type': 'string', 'const': 'no-store'}}}
     paths[workspace]['get']['responses']['200']['headers'] = no_store
+    capture_frame = operation(workspace + '/frames', 'post', 'captureFrame', 'assets', 'VideoFrame', 'FrameRequest',
+                              description='Capture the decoded source frame at or before the requested millisecond.')
+    capture_frame['responses']['200']['headers'] = no_store
+    for status, description in (
+        ('404', 'The video is inaccessible or has no bound MP4 source.'),
+        ('409', 'The requested version is no longer current.'),
+        ('422', 'There is no decodable source frame at the requested time.'),
+    ):
+        capture_frame['responses'][status] = {'description': description, 'content': {'application/json': {'schema': ref('Error')}}}
+    frame_page = operation(workspace + '/frames', 'get', 'getVideoFrames', 'assets', 'FramePage',
+                           description='Read the most recent 20 screenshots for the current video version.')
+    frame_page['responses']['200']['headers'] = no_store
+    frame_image = operation(workspace + '/frames/{frame_id}/image', 'get', 'getFrameImage', 'assets',
+                            description='Read the JPEG for an authorized current-version frame.')
+    frame_image['responses']['200'].update({
+        'content': {'image/jpeg': {'schema': {'type': 'string', 'format': 'binary'}}},
+        'headers': {'Cache-Control': {'schema': {'type': 'string', 'const': 'private, no-store'}}},
+    })
     for suffix, name, schema, description in (
         ('chapters', 'getVideoChapters', 'ChapterOutline', 'Read the saved chapter outline for the current video version.'),
         ('playback', 'getPlaybackGrant', 'PlaybackGrant', 'Authorize a native player to read the current MP4 for 15 minutes.'),

@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"videoassistant/backend/internal/frames"
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/storage"
 )
@@ -34,11 +35,14 @@ type Service struct {
 	transcriptCursorKey [sha256.Size]byte
 	playbackKey         [sha256.Size]byte
 	ioSlots             chan struct{}
+	frameExtractor      frames.Extractor
+	frameSlots          chan struct{}
 }
 
 type Config struct {
 	PublicURL     string
 	ProbeBinary   string
+	FFmpegBinary  string
 	MaxBytes      int64
 	MaxDurationMS int64
 	SigningKey    []byte
@@ -52,6 +56,7 @@ func NewService(repo *Repository, files *storage.Local, config Config) *Service 
 		repo: repo, files: files, publicURL: strings.TrimSuffix(config.PublicURL, "/"),
 		probeBinary: config.ProbeBinary, maxBytes: config.MaxBytes, maxDurationMS: config.MaxDurationMS,
 		signingKey: key, transcriptCursorKey: cursorKey, playbackKey: playbackKey, ioSlots: make(chan struct{}, 4),
+		frameExtractor: frames.NewExtractor(config.FFmpegBinary), frameSlots: make(chan struct{}, 2),
 	}
 }
 

@@ -93,6 +93,10 @@ func (s *server) requestContext(c *gin.Context) {
 		timeout = 5 * time.Minute
 	case "/api/v1/videos/:video_id/progress":
 		timeout = 45 * time.Second
+	case "/api/v1/videos/:video_id/frames":
+		if c.Request.Method == http.MethodPost {
+			timeout = 30 * time.Second
+		}
 	case "/api/v1/videos", "/api/v1/import-batches/:batch_id/confirm", "/api/v1/import-batches/:batch_id/items/:item_id/confirm":
 		timeout = 3 * time.Minute
 	}

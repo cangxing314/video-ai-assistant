@@ -77,6 +77,9 @@ video { object-fit: contain; }
 .transcript { max-height: 29rem; overflow: auto; scrollbar-width: thin; }
 #next-page { margin-top: .6rem; }
 .summary-text:not(:empty) { margin-top: .65rem; }
+.frame-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: .85rem; padding: 0; margin: 0; list-style: none; }
+.frame-grid li { min-width: 0; padding: .6rem; border: 1px solid var(--line); border-radius: .55rem; }
+.frame-grid img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #080b10; border-radius: .3rem; margin: .5rem 0 0; }
 .product { display: flex; align-items: baseline; gap: .6rem; justify-content: space-between; }
 .product-name { display: grid; font-weight: 600; }
 .product-reason { color: var(--muted); font-weight: 400; font-size: .83rem; overflow-wrap: anywhere; }

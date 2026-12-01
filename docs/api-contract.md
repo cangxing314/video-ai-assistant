@@ -55,6 +55,14 @@
 
 素材版本更换时，已建立的连接收到 `progress.reset`。已过期版本的游标在重连时返回 `409 VERSION_CHANGED`。这两种情况都清除游标并重新读取当前快照。已确认任务由 Worker 独立执行，浏览器关闭或断线不影响任务。
 
+### 截图
+
+`POST /videos/{video_id}/frames` 接收当前 `version_id` 和原视频时间轴上的整数 `at_ms`。时间从 0 起且小于视频时长。服务在原文件定位该时刻正在显示的帧并生成 JPEG。响应返回帧 ID、版本、实际帧的 `timestamp_us`、宽高和 JPEG 的 `sha256`。实际帧时间使用微秒，适用于可变帧率素材。重复定位到同一版本的同一帧时复用原 ID。
+
+只传字幕或素材不可访问时返回 `404`，版本已切换时返回 `409`，指定时刻还无可解码画面时返回 `422 FRAME_UNAVAILABLE`。截图以已密封的 MP4 为输入，可在字幕或模型处理开始前使用。
+
+`GET /videos/{video_id}/frames` 返回当前版本最近保存的最多 20 张截图。`GET /videos/{video_id}/frames/{frame_id}/image` 使用 Bearer 授权读取 JPEG 并禁止缓存，读取时重新检查账号、素材归属及当前版本。
+
 ## 处理计划
 
 素材详情的 `processing_plan` 与 `transcript` 对应同一版本。`stages` 给出阶段及其前置条件，`depends_on` 指明依赖的阶段，`requires` 指明所需输入 `transcript` 或 `video`。新确认的版本随处理选项保存计划快照。只保存过选项的旧版本会按原选项返回计划预览。

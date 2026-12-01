@@ -124,6 +124,22 @@ class ImportContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             validator.validate({**outline, 'items': [{**chapter, 'key_points': [{'text': '缺少原文引用'}]}]})
 
+    def test_manual_screenshot_uses_video_version_and_precise_frame_timestamp(self):
+        path = '/videos/{video_id}/frames'
+        version = str(uuid4())
+        capture = validator_for(request_schema(path, 'post'))
+        capture.validate({'version_id': version, 'at_ms': 0})
+        with self.assertRaises(ValidationError):
+            capture.validate({'version_id': version, 'at_ms': -1})
+        operation = SPEC['paths']['/api/v1' + path]['post']
+        self.assertIn('409', operation['responses'])
+        frame = validator_for(operation['responses']['200']['content']['application/json']['schema'])
+        frame.validate({'id': str(uuid4()), 'version_id': version, 'timestamp_us': 1_250_000,
+                        'sha256': 'a' * 64, 'width': 160, 'height': 90})
+        image = SPEC['paths']['/api/v1' + path + '/{frame_id}/image']['get']
+        self.assertEqual(image.get('security', SPEC['security']), [{'BearerAuth': []}])
+        self.assertIn('image/jpeg', image['responses']['200']['content'])
+
     def test_signed_upload_path_and_media_specific_size_limit(self):
         upload = SPEC['paths']['/api/v1/upload-data/{upload_id}']['put']
         self.assertEqual(upload['security'], [])

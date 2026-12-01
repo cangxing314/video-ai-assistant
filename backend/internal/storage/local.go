@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -24,7 +25,7 @@ type Local struct {
 }
 
 func NewLocal(root string) (*Local, error) {
-	for _, folder := range []string{"staging", "sources"} {
+	for _, folder := range []string{"staging", "sources", "frames"} {
 		if err := os.MkdirAll(filepath.Join(root, folder), 0700); err != nil {
 			return nil, err
 		}
@@ -97,6 +98,43 @@ func (s *Local) OpenSource(key string) (*os.File, error) {
 		return nil, err
 	}
 	return os.Open(path)
+}
+
+func (s *Local) StoreFrame(ctx context.Context, digest string, jpeg []byte) error {
+	path, expected, err := s.framePath(digest)
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".frame-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	err = copyVerified(ctx, file, bytes.NewReader(jpeg), int64(len(jpeg)), expected)
+	if err == nil {
+		err = file.Sync()
+	}
+	closeErr := file.Close()
+	if err = errors.Join(err, closeErr); err != nil {
+		return err
+	}
+	return publish(file.Name(), path)
+}
+
+func (s *Local) OpenFrame(digest string) (*os.File, error) {
+	path, _, err := s.framePath(digest)
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(path)
+}
+
+func (s *Local) framePath(digest string) (string, []byte, error) {
+	decoded, err := hex.DecodeString(digest)
+	if err != nil || len(decoded) != sha256.Size || hex.EncodeToString(decoded) != digest {
+		return "", nil, errors.New("invalid frame digest")
+	}
+	return filepath.Join(s.root, "frames", digest), decoded, nil
 }
 
 func (s *Local) VerifySource(ctx context.Context, key string, size int64, digest []byte) error {

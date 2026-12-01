@@ -17,7 +17,7 @@ func WithWorkspace(api http.Handler, files fs.FS) http.Handler {
 			w.Header().Set("Cache-Control", "no-cache")
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
-			w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 			http.ServeFileFS(w, r, files, name)
 		})
 	}

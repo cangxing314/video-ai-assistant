@@ -12,11 +12,14 @@ type Chapter = {id: string; title: string; start_ms: number; end_ms: number; key
 type Outline = {version_id: string; items: Chapter[]};
 type Summary = {version_id: string; summary: string};
 type Playback = {version_id: string; url: string};
+type CapturedFrame = {id: string; timestamp_us: number};
+type FramePage = {version_id: string; items: CapturedFrame[]};
 type View = {
   id: string; token: string; controller: AbortController; version: string;
   video?: Video; cursor: string | null; query: string; transcriptRequest: number;
   refreshQueued: boolean; refreshing: boolean; playbackLoading: boolean; playbackRetry: boolean;
   seekMS?: number; resumePlayback: boolean; summaryLoaded: boolean; chaptersLoaded: boolean;
+  framesRequested: boolean; frameBusy: boolean; frameRequest: number;
 };
 
 function element<T extends HTMLElement>(id: string): T {
@@ -42,6 +45,9 @@ const transcriptList = element("transcript");
 const chaptersList = element("chapters");
 const selectChapters = element<HTMLButtonElement>("select-chapters");
 const summaryText = element("summary");
+const framePanel = element("frame-panel");
+const frameList = element("frames");
+const captureButton = element<HTMLButtonElement>("capture-frame");
 
 const tokenKey = "video-assistant.token";
 const videoIDPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -130,6 +136,7 @@ function openVideo(id: string) {
   workspace.hidden = true;
   transcriptList.replaceChildren();
   chaptersList.replaceChildren();
+  clearFrames();
   summaryText.textContent = "";
   keyword.value = "";
   nextPage.hidden = true;
@@ -144,6 +151,7 @@ function openVideo(id: string) {
     id, token, controller: new AbortController(), version: "", cursor: null, query: "", transcriptRequest: 0,
     refreshQueued: false, refreshing: false, playbackLoading: false, playbackRetry: false,
     resumePlayback: false, summaryLoaded: false, chaptersLoaded: false,
+    framesRequested: false, frameBusy: false, frameRequest: 0,
   };
   current = view;
   notice("workspace-message", "正在读取素材…");
@@ -269,6 +277,10 @@ function renderVideo(view: View, video: Video) {
     player.load();
     summaryText.textContent = "";
     chaptersList.replaceChildren();
+    view.framesRequested = false;
+    view.frameBusy = false;
+    ++view.frameRequest;
+    clearFrames();
   }
   element("video-title").textContent = video.title;
   element("video-meta").textContent = video.duration_ms ? "时长 " + timeLabel(video.duration_ms) : "";
@@ -284,6 +296,9 @@ function renderVideo(view: View, video: Video) {
     player.removeAttribute("src");
     notice("player-message", describe(product(view, "playback")));
   }
+  framePanel.hidden = !playable;
+  updateCaptureButton();
+  if (playable && !view.framesRequested) void loadFrames(view);
   const transcript = product(view, "transcript");
   const canSearch = transcript.status === "available";
   keyword.disabled = !canSearch;
@@ -369,6 +384,53 @@ function timeMarker(view: View, startMS: number, endMS: number): HTMLElement {
     marker.addEventListener("click", () => jump(view, startMS));
   }
   return marker;
+}
+
+function clearFrames() {
+  for (const image of frameList.querySelectorAll("img")) if (image.src.startsWith("blob:")) URL.revokeObjectURL(image.src);
+  frameList.replaceChildren();
+}
+
+function updateCaptureButton() {
+  captureButton.disabled = !current || framePanel.hidden || current.frameBusy ||
+    player.seeking || player.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
+}
+
+async function loadFrames(view: View, capture?: CapturedFrame) {
+  view.framesRequested = true;
+  const request = ++view.frameRequest;
+  const version = view.version;
+  const active = () => view === current && request === view.frameRequest && version === view.version;
+  try {
+    const page = await videoJSON<FramePage>(view, "/frames");
+    if (!active()) return;
+    if (page.version_id !== version) {
+      queueRefresh(view);
+      return;
+    }
+    clearFrames();
+    const items = capture ? [capture, ...page.items.filter(frame => frame.id !== capture.id)].slice(0, 20) : page.items;
+    for (const frame of items) {
+      const position = frame.timestamp_us / 1000;
+      const item = document.createElement("li");
+      const image = document.createElement("img");
+      image.alt = "原视频截图 " + timeLabel(position);
+      image.hidden = true;
+      item.append(timeMarker(view, position, position), image);
+      frameList.append(item);
+      const path = "/videos/" + view.id + "/frames/" + frame.id + "/image";
+      void apiResponse(path, view.token, {signal: view.controller.signal}).then(response => response.blob()).then(blob => {
+        if (!active()) return;
+        image.src = URL.createObjectURL(blob);
+        image.hidden = false;
+      }).catch(error => { if (active()) notice("frames-message", errorMessage(error), true); });
+    }
+    notice("frames-message", "");
+  } catch (error) {
+    if (!active()) return;
+    view.framesRequested = false;
+    notice("frames-message", errorMessage(error), true);
+  }
 }
 
 async function loadTranscript(view: View, append: boolean) {
@@ -558,6 +620,31 @@ searchForm.addEventListener("submit", event => {
   void loadTranscript(current, false);
 });
 nextPage.addEventListener("click", () => { if (current?.cursor) void loadTranscript(current, true); });
+captureButton.addEventListener("click", async () => {
+  const view = current;
+  const duration = view?.video?.duration_ms;
+  if (!view || !duration || captureButton.disabled) return;
+  const version = view.version;
+  const atMS = Math.min(duration - 1, Math.floor(player.currentTime * 1000));
+  view.frameBusy = true;
+  updateCaptureButton();
+  notice("frames-message", "正在截取原视频画面…");
+  try {
+    const capture = await json<CapturedFrame>("/videos/" + view.id + "/frames", view.token, {
+      method: "POST", body: JSON.stringify({version_id: version, at_ms: atMS}), signal: view.controller.signal,
+    });
+    if (view === current && view.version === version) await loadFrames(view, capture);
+  } catch (error) {
+    if (view !== current || view.version !== version) return;
+    if (error instanceof ApiError && error.status === 409) queueRefresh(view);
+    else notice("frames-message", errorMessage(error), true);
+  } finally {
+    if (view === current && view.version === version) {
+      view.frameBusy = false;
+      updateCaptureButton();
+    }
+  }
+});
 selectChapters.addEventListener("click", async () => {
   const view = current;
   if (!view?.version) return;
@@ -577,6 +664,7 @@ element("sync").addEventListener("click", () => {
   if (!current) return;
   current.chaptersLoaded = false;
   current.summaryLoaded = false;
+  if (product(current, "playback").status === "available") void loadFrames(current);
   queueRefresh(current);
   if (product(current, "transcript").status === "available") void loadTranscript(current, false);
 });
@@ -593,8 +681,15 @@ player.addEventListener("loadedmetadata", () => {
     void player.play().catch(() => {});
   }
 });
-player.addEventListener("seeked", () => { if (current && !player.error) current.seekMS = undefined; });
+player.addEventListener("loadeddata", updateCaptureButton);
+player.addEventListener("seeking", updateCaptureButton);
+player.addEventListener("emptied", updateCaptureButton);
+player.addEventListener("seeked", () => {
+  if (current && !player.error) current.seekMS = undefined;
+  updateCaptureButton();
+});
 player.addEventListener("error", () => {
+  updateCaptureButton();
   if (!current || !player.hasAttribute("src")) return;
   if (!current.playbackRetry) {
     current.playbackRetry = true;
