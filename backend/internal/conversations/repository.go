@@ -88,12 +88,17 @@ func (r *Repository) Get(ctx context.Context, owner, id string) (Conversation, e
 
 func readConversation(db *gorm.DB, owner, id string) (Conversation, error) {
 	var result Conversation
-	err := db.Table("conversations AS c").Select("c.id, c.video_id, c.version_id").
+	err := OwnedVideoVersion(db, owner, id).Select("c.id, c.video_id, c.version_id").Take(&result).Error
+	return result, notFound(err)
+}
+
+// OwnedVideoVersion scopes reads to the saved version and checks live authorization.
+func OwnedVideoVersion(db *gorm.DB, owner, id string) *gorm.DB {
+	return db.Table("conversations AS c").
 		Joins("JOIN videos AS v ON v.id = c.video_id AND v.owner_id = c.owner_id AND v.deleted_at IS NULL").
 		Joins("JOIN video_versions AS vv ON vv.id = c.version_id AND vv.video_id = v.id").
 		Joins("JOIN users AS u ON u.id = c.owner_id AND u.status = 'active'").
-		Where("c.id = ? AND c.owner_id = ?", id, owner).Take(&result).Error
-	return result, notFound(err)
+		Where("c.id = ? AND c.owner_id = ?", id, owner)
 }
 
 func notFound(err error) error {

@@ -221,6 +221,20 @@ class ImportContractTests(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 validator.validate({'id': scope['id'], 'video_id': scope['video_id']})
 
+    def test_conversation_evidence_scope_is_taken_from_the_path(self):
+        root = '/api/v1/conversations/{conversation_id}'
+        evidence = SPEC['paths'][root + '/evidence/{kind}/{evidence_id}']['get']
+        self.assertEqual({p['name'] for p in evidence['parameters']}, {'conversation_id', 'kind', 'evidence_id'})
+        self.assertEqual(evidence['responses']['200']['content']['application/json']['schema'],
+                         {'$ref': '#/components/schemas/SourceEvidence'})
+        self.assertIn('404', evidence['responses'])
+        image = SPEC['paths'][root + '/frames/{frame_id}/image']['get']
+        self.assertEqual({p['name'] for p in image['parameters']}, {'conversation_id', 'frame_id'})
+        self.assertIn('image/jpeg', image['responses']['200']['content'])
+        self.assertEqual(image['responses']['200']['headers']['Cache-Control']['schema']['const'], 'private, no-store')
+        for operation in (evidence, image):
+            self.assertEqual(operation.get('security', SPEC['security']), [{'BearerAuth': []}])
+
     def test_signed_upload_path_and_media_specific_size_limit(self):
         upload = SPEC['paths']['/api/v1/upload-data/{upload_id}']['put']
         self.assertEqual(upload['security'], [])

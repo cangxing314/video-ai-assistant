@@ -79,6 +79,8 @@ func New(authService *auth.Service, collectionService *collections.Service, uplo
 	s.registerIngestRoutes(router, api, protected)
 	api.POST("/videos/:video_id/conversations", s.requireAuth, s.createVideoConversation)
 	api.GET("/conversations/:conversation_id", s.requireAuth, s.getConversation)
+	api.GET("/conversations/:conversation_id/evidence/:kind/:evidence_id", s.requireAuth, s.getConversationEvidence)
+	api.GET("/conversations/:conversation_id/frames/:frame_id/image", s.requireAuth, s.conversationFrameImage)
 	taskRoutes := api.Group("/tasks/:task_id", s.requireAuth)
 	taskRoutes.GET("", s.getTask)
 	taskRoutes.POST("/retry", s.retryTask)

@@ -105,6 +105,8 @@
 
 `GET /conversations/{conversation_id}` 返回已绑定的版本。素材切换活动版本后，原会话仍指向已保存的版本。读取和重放均检查当前账号及素材归属，素材被删除、访问权变化或会话不可访问时返回 `404 NOT_FOUND`。两种响应均使用 `Cache-Control: no-store`。
 
+`GET /conversations/{conversation_id}/evidence/{kind}/{evidence_id}` 读取会话绑定版本的原始字幕或原帧，沿用原始证据的响应格式。截图的 `image_url` 指向 `GET /conversations/{conversation_id}/frames/{frame_id}/image`。两条接口均从会话取得素材和版本，分别复查当前账号、素材归属及删除状态。活动版本切换后，授权的原会话仍可回看旧版证据。其他素材、其他版本或已撤权的引用统一返回 `404 NOT_FOUND`。
+
 后续的提问接口为每轮创建独立 run，同会话只允许一个活动 run。重复或冲突请求通过幂等和 CONVERSATION_BUSY 处理。
 
 v0.5 增加合集会话。每轮问答冻结已发布索引及可用成员清单，响应明确已覆盖与未就绪成员。旧快照仍需按当前归属和成员资格校验。联网按轮保存开关，默认关闭。字幕引用关联素材版本和时间段，单帧引用关联素材版本与帧时间，网页引用关联已保存片段。模型补充解释有独立标识。

@@ -93,11 +93,15 @@ func (s *Service) OpenFrame(ctx context.Context, owner, video, frame string) (*o
 	if err != nil {
 		return nil, "", err
 	}
-	file, err := s.files.OpenFrame(record.SHA256)
+	return s.openFrameObject(record.SHA256)
+}
+
+func (s *Service) openFrameObject(digest string) (*os.File, string, error) {
+	file, err := s.files.OpenFrame(digest)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, "", ErrNotFound
 	}
-	return file, record.SHA256, err
+	return file, digest, err
 }
 
 func (s *Service) GetChapterFrames(ctx context.Context, owner, video string) (frames.ChapterSelections, error) {
@@ -123,8 +127,12 @@ func (r *Repository) authorizedFrame(ctx context.Context, owner, video, frame st
 }
 
 func readAuthorizedFrame(db *gorm.DB, owner, video, frame string) (frames.Frame, error) {
+	return readFrameInVersion(ownedCurrentVersion(db, owner, video), frame)
+}
+
+func readFrameInVersion(query *gorm.DB, frame string) (frames.Frame, error) {
 	var record frames.Frame
-	err := ownedCurrentVersion(db, owner, video).Select("f.*").
+	err := query.Select("f.*").
 		Joins("JOIN video_frames AS f ON f.version_id = vv.id").
 		Where("f.id = ?", frame).
 		Take(&record).Error

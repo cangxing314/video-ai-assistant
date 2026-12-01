@@ -43,3 +43,35 @@ func (s *server) getConversation(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, result)
 }
+
+func (s *server) getConversationEvidence(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	conversation, ok := pathID(c, "conversation_id")
+	if !ok {
+		return
+	}
+	id, ok := pathID(c, "evidence_id")
+	if !ok {
+		return
+	}
+	result, err := s.ingest.GetConversationEvidence(c.Request.Context(), c.GetString(ownerIDKey), conversation, c.Param("kind"), id)
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func (s *server) conversationFrameImage(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	conversation, ok := pathID(c, "conversation_id")
+	if !ok {
+		return
+	}
+	frame, ok := pathID(c, "frame_id")
+	if !ok {
+		return
+	}
+	file, digest, err := s.ingest.OpenConversationFrame(c.Request.Context(), c.GetString(ownerIDKey), conversation, frame)
+	s.serveFrameImage(c, file, digest, err)
+}

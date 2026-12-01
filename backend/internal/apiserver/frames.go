@@ -3,6 +3,7 @@ package apiserver
 import (
 	"errors"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -84,6 +85,10 @@ func (s *server) frameImage(c *gin.Context) {
 		return
 	}
 	file, digest, err := s.ingest.OpenFrame(c.Request.Context(), c.GetString(ownerIDKey), video, frame)
+	s.serveFrameImage(c, file, digest, err)
+}
+
+func (s *server) serveFrameImage(c *gin.Context, file *os.File, digest string, err error) {
 	if err != nil {
 		s.serviceError(c, err)
 		return

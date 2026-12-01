@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"os"
 
 	"gorm.io/gorm"
 
+	"videoassistant/backend/internal/conversations"
 	"videoassistant/backend/internal/transcript"
 )
 
@@ -29,42 +31,56 @@ type SourceEvidence struct {
 }
 
 func (s *Service) GetSourceEvidence(ctx context.Context, owner, video, version, kind, evidenceID string) (SourceEvidence, error) {
-	result := SourceEvidence{VideoID: video, VersionID: version, EvidenceID: evidenceID, Kind: kind}
-	// 所有归属和当前版本条件与证据读取放在同一个查询中。
 	query := ownedCurrentVersion(s.repo.db.WithContext(ctx), owner, video).Where("vv.id = ?", version)
+	result, err := readSourceEvidence(query, kind, evidenceID)
+	if err == nil && kind == EvidenceFrame {
+		result.ImageURL = "/api/v1/videos/" + video + "/frames/" + evidenceID + "/image"
+	}
+	return result, err
+}
+
+func (s *Service) GetConversationEvidence(ctx context.Context, owner, conversation, kind, evidenceID string) (SourceEvidence, error) {
+	query := conversations.OwnedVideoVersion(s.repo.db.WithContext(ctx), owner, conversation)
+	result, err := readSourceEvidence(query, kind, evidenceID)
+	if err == nil && kind == EvidenceFrame {
+		result.ImageURL = "/api/v1/conversations/" + conversation + "/frames/" + evidenceID + "/image"
+	}
+	return result, err
+}
+
+func (s *Service) OpenConversationFrame(ctx context.Context, owner, conversation, frame string) (*os.File, string, error) {
+	query := conversations.OwnedVideoVersion(s.repo.db.WithContext(ctx), owner, conversation)
+	record, err := readFrameInVersion(query, frame)
+	if err != nil {
+		return nil, "", err
+	}
+	return s.openFrameObject(record.SHA256)
+}
+
+func readSourceEvidence(query *gorm.DB, kind, evidenceID string) (SourceEvidence, error) {
+	var result SourceEvidence
+	const identity = "v.id AS video_id, vv.id AS version_id, v.title AS video_title, "
+	// 授权范围和证据在同一条 SQL 中匹配，避免两个查询观察到不同的授权状态。
 	switch kind {
 	case transcript.Modality:
-		var cue struct {
-			Title, Text    string
-			StartMS, EndMS int64
-		}
-		err := query.Select("v.title, s.content AS text, s.start_ms, s.end_ms").
+		err := query.Select(identity+"s.content AS text, s.start_ms, s.end_ms").
 			Joins("JOIN segments AS s ON s.version_id = vv.id").
-			Where("s.id = ? AND s.modality = ?", evidenceID, transcript.Modality).Take(&cue).Error
+			Where("s.id = ? AND s.modality = ?", evidenceID, transcript.Modality).Take(&result).Error
 		if err != nil {
 			return SourceEvidence{}, found(err)
 		}
-		result.VideoTitle = cue.Title
-		result.StartMS, result.EndMS, result.Text = &cue.StartMS, &cue.EndMS, &cue.Text
-		result.SHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(cue.Text)))
+		result.SHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(*result.Text)))
 	case EvidenceFrame:
-		var frame struct {
-			Title, SHA256 string
-			TimestampUS   int64
-			Width, Height int
-		}
-		err := query.Select("v.title, f.sha256, f.timestamp_us, f.width, f.height").
+		err := query.Select(identity+"f.sha256, f.timestamp_us, f.width, f.height").
 			Joins("JOIN video_frames AS f ON f.version_id = vv.id").
-			Where("f.id = ?", evidenceID).Take(&frame).Error
+			Where("f.id = ?", evidenceID).Take(&result).Error
 		if err != nil {
 			return SourceEvidence{}, found(err)
 		}
-		result.VideoTitle, result.SHA256 = frame.Title, frame.SHA256
-		result.TimestampUS, result.Width, result.Height = &frame.TimestampUS, frame.Width, frame.Height
-		result.ImageURL = "/api/v1/videos/" + video + "/frames/" + evidenceID + "/image"
 	default:
 		return SourceEvidence{}, InvalidInput("kind must be transcript or frame")
 	}
+	result.Kind, result.EvidenceID = kind, evidenceID
 	return result, nil
 }
 

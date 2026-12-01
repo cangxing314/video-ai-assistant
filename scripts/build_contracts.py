@@ -330,23 +330,28 @@ def main():
         'description': 'The requested version is no longer current or the idempotency key belongs to a different scope.',
         'content': {'application/json': {'schema': ref('Error')}},
     }
-    conversation_read = paths['/api/v1/conversations/{conversation_id}']['get']
+    conversation = '/api/v1/conversations/{conversation_id}'
+    conversation_read = paths[conversation]['get']
     conversation_read['description'] = 'Read the saved single-video version scope after rechecking current ownership and visibility.'
     conversation_read['responses']['200']['headers'] = no_store
     for entry in (conversation_create, conversation_read):
         entry['responses']['404'] = {'description': 'The requested scope is inaccessible.',
                                      'content': {'application/json': {'schema': ref('Error')}}}
-    source_evidence = operation(workspace + '/versions/{version_id}/evidence/{kind}/{evidence_id}',
-                                'get', 'getSourceEvidence', 'assets', 'SourceEvidence',
-                                description='Read one original subtitle segment or source frame from an owned current version.')
-    next(parameter for parameter in source_evidence['parameters'] if parameter['name'] == 'kind')['schema'] = {
-        'type': 'string', 'enum': ['transcript', 'frame'],
-    }
-    source_evidence['responses']['200']['headers'] = no_store
-    source_evidence['responses']['404'] = {
-        'description': 'The evidence does not belong to the requested authorized current video version.',
-        'content': {'application/json': {'schema': ref('Error')}},
-    }
+    for base, name, tag, description in (
+        (workspace + '/versions/{version_id}', 'getSourceEvidence', 'assets',
+         'Read one original subtitle segment or source frame from an owned current version.'),
+        (conversation, 'getConversationEvidence', 'chat',
+         'Read one original subtitle segment or source frame from the authorized conversation’s pinned version.'),
+    ):
+        evidence = operation(base + '/evidence/{kind}/{evidence_id}', 'get', name, tag, 'SourceEvidence', description=description)
+        next(parameter for parameter in evidence['parameters'] if parameter['name'] == 'kind')['schema'] = {
+            'type': 'string', 'enum': ['transcript', 'frame'],
+        }
+        evidence['responses']['200']['headers'] = no_store
+        evidence['responses']['404'] = {
+            'description': 'The evidence does not belong to the requested authorized video version.',
+            'content': {'application/json': {'schema': ref('Error')}},
+        }
     capture_frame = operation(workspace + '/frames', 'post', 'captureFrame', 'assets', 'VideoFrame', 'FrameRequest',
                               description='Capture the decoded source frame at or before the requested millisecond.')
     capture_frame['responses']['200']['headers'] = no_store
@@ -359,12 +364,15 @@ def main():
     frame_page = operation(workspace + '/frames', 'get', 'getVideoFrames', 'assets', 'FramePage',
                            description='Read the most recent 20 screenshots for the current video version.')
     frame_page['responses']['200']['headers'] = no_store
-    frame_image = operation(workspace + '/frames/{frame_id}/image', 'get', 'getFrameImage', 'assets',
-                            description='Read the JPEG for an authorized current-version frame.')
-    frame_image['responses']['200'].update({
-        'content': {'image/jpeg': {'schema': {'type': 'string', 'format': 'binary'}}},
-        'headers': {'Cache-Control': {'schema': {'type': 'string', 'const': 'private, no-store'}}},
-    })
+    for base, name, tag, description in (
+        (workspace, 'getFrameImage', 'assets', 'Read the JPEG for an authorized current-version frame.'),
+        (conversation, 'getConversationFrameImage', 'chat', 'Read a JPEG from the authorized conversation’s pinned version.'),
+    ):
+        frame_image = operation(base + '/frames/{frame_id}/image', 'get', name, tag, description=description)
+        frame_image['responses']['200'].update({
+            'content': {'image/jpeg': {'schema': {'type': 'string', 'format': 'binary'}}},
+            'headers': {'Cache-Control': {'schema': {'type': 'string', 'const': 'private, no-store'}}},
+        })
     chapter_frames = operation(workspace + '/chapter-frames', 'get', 'getChapterFrames', 'assets', 'ChapterFrames',
                                description='Read auto-selected source frames or per-chapter omission reasons.')
     chapter_frames['responses']['200']['headers'] = no_store

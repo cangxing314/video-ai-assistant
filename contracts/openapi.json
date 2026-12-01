@@ -1390,7 +1390,7 @@
             }
           },
           "404": {
-            "description": "The evidence does not belong to the requested authorized current video version.",
+            "description": "The evidence does not belong to the requested authorized video version.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1412,6 +1412,88 @@
           },
           {
             "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "transcript",
+                "frame"
+              ]
+            }
+          },
+          {
+            "name": "evidence_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/conversations/{conversation_id}/evidence/{kind}/{evidence_id}": {
+      "get": {
+        "operationId": "getConversationEvidence",
+        "tags": [
+          "chat"
+        ],
+        "summary": "getConversationEvidence",
+        "description": "Read one original subtitle segment or source frame from the authorized conversation’s pinned version.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceEvidence"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The evidence does not belong to the requested authorized video version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "conversation_id",
             "in": "path",
             "required": true,
             "schema": {
@@ -1625,6 +1707,67 @@
         "parameters": [
           {
             "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "frame_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/conversations/{conversation_id}/frames/{frame_id}/image": {
+      "get": {
+        "operationId": "getConversationFrameImage",
+        "tags": [
+          "chat"
+        ],
+        "summary": "getConversationFrameImage",
+        "description": "Read a JPEG from the authorized conversation’s pinned version.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "conversation_id",
             "in": "path",
             "required": true,
             "schema": {
