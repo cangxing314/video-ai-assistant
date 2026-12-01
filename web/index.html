@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>视频助手 · 素材工作区</title>
+  <link rel="stylesheet" href="/workspace/styles.css">
+  <script type="module" src="/workspace/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="/"><span class="brand-icon" aria-hidden="true"></span> 视频助手</a>
+      <button id="sign-out" class="secondary" type="button" hidden>退出登录</button>
+    </div>
+  </header>
+  <main class="shell">
+    <section id="auth" class="card auth-card">
+      <h1>素材工作区</h1>
+      <form id="auth-form">
+        <label for="account">账号</label>
+        <input id="account" name="account" maxlength="80" autocomplete="username" required>
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" minlength="8" autocomplete="current-password" required>
+        <div class="actions">
+          <button type="submit" value="login">登录</button>
+          <button class="secondary" type="submit" value="register">注册并登录</button>
+        </div>
+      </form>
+      <p id="auth-message" class="notice" role="status"></p>
+    </section>
+
+    <section id="library" hidden>
+      <div class="card access">
+        <form id="open-form">
+          <label for="video-id">打开已有素材</label>
+          <div class="field-row">
+            <input id="video-id" name="video" placeholder="素材 ID" required>
+            <button class="secondary" type="submit">打开</button>
+          </div>
+        </form>
+        <details id="upload-panel">
+          <summary>导入素材</summary>
+          <form id="upload-form">
+            <label for="asset-file">MP4、SRT 或 WebVTT</label>
+            <input id="asset-file" name="file" type="file" accept=".mp4,.srt,.vtt" required>
+            <label for="asset-title">素材标题</label>
+            <input id="asset-title" name="title" maxlength="255" placeholder="默认使用文件名">
+            <fieldset>
+              <legend>生成产物</legend>
+              <label><input name="option" type="checkbox" value="chapters" checked> 章节</label>
+              <label><input name="option" type="checkbox" value="summary"> 摘要</label>
+            </fieldset>
+            <button type="submit">上传并确认</button>
+          </form>
+          <p id="upload-message" class="notice" role="status"></p>
+        </details>
+      </div>
+
+      <p id="workspace-message" class="notice" role="status"></p>
+      <section id="workspace" hidden>
+        <div class="workspace-heading">
+          <div>
+            <h1 id="video-title"></h1>
+            <p id="video-meta" class="meta"></p>
+          </div>
+          <div class="connection"><span id="connection" class="pill" role="status"></span>
+            <button id="sync" class="secondary" type="button">刷新</button>
+          </div>
+        </div>
+        <div class="workspace-grid">
+          <div class="main-column">
+            <section class="card player-card" aria-label="素材播放">
+              <video id="player" controls playsinline preload="metadata" aria-label="原视频播放器" hidden></video>
+              <div id="player-placeholder" class="player-placeholder">
+                <span class="play-shape" aria-hidden="true"></span>
+                <p id="player-message"></p>
+              </div>
+              <p id="seek-status" class="sr-only" role="status"></p>
+            </section>
+            <section class="card panel" aria-labelledby="chapters-heading">
+              <div class="panel-heading"><h2 id="chapters-heading">章节</h2>
+                <button id="select-chapters" class="secondary" type="button" hidden>生成章节</button>
+              </div>
+              <p id="chapters-message" class="notice" role="status"></p>
+              <ol id="chapters" class="timeline"></ol>
+            </section>
+            <section class="card panel" aria-labelledby="summary-heading">
+              <h2 id="summary-heading">摘要</h2>
+              <p id="summary-message" class="notice" role="status"></p>
+              <div id="summary" class="summary-text"></div>
+            </section>
+          </div>
+          <aside class="side-column">
+            <section class="card panel" aria-labelledby="transcript-heading">
+              <div class="panel-heading">
+                <h2 id="transcript-heading">文字稿</h2><span id="transcript-meta" class="meta"></span>
+              </div>
+              <form id="search-form" role="search" class="field-row">
+                <input id="keyword" name="q" maxlength="120" type="search" aria-label="关键词" placeholder="搜索文字稿">
+                <button class="secondary" type="submit">搜索</button>
+              </form>
+              <p id="transcript-message" class="notice" role="status"></p>
+              <ol id="transcript" class="timeline transcript"></ol>
+              <button id="next-page" class="secondary" type="button" hidden>加载更多</button>
+            </section>
+            <section class="card panel" aria-labelledby="products-heading">
+              <h2 id="products-heading">产物状态</h2>
+              <ul id="products" class="products"></ul>
+            </section>
+          </aside>
+        </div>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

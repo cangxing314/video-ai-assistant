@@ -33,18 +33,19 @@ import (
 
 func main() {
 	envFile := flag.String("env-file", "../.env", "path to a local KEY=VALUE file")
+	webDir := flag.String("web-dir", "../web", "path to the built video workspace")
 	migrationOnly := flag.Bool("migrate-only", false, "apply schema migrations and exit")
 	flag.Parse()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *envFile, *migrationOnly, logger); err != nil {
+	if err := run(ctx, *envFile, *webDir, *migrationOnly, logger); err != nil {
 		logger.Error("api stopped", "error", err.Error())
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, envFile string, migrationOnly bool, logger *slog.Logger) error {
+func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger *slog.Logger) error {
 	cfg, err := config.Load(envFile, migrationOnly)
 	if err != nil {
 		return err
@@ -100,8 +101,9 @@ func run(ctx context.Context, envFile string, migrationOnly bool, logger *slog.L
 		MaxBytes: cfg.MaxVideoBytes, MaxDurationMS: cfg.MaxVideoDurationMS,
 	})
 	gin.SetMode(gin.ReleaseMode)
+	handler := apiserver.New(authService, collectionService, uploadService, tasks.NewRepository(db), sqlDB.PingContext, logger)
 	api := &http.Server{
-		Addr: cfg.Address, Handler: apiserver.New(authService, collectionService, uploadService, tasks.NewRepository(db), sqlDB.PingContext, logger),
+		Addr: cfg.Address, Handler: apiserver.WithWorkspace(handler, os.DirFS(webDir)),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Minute,
 		WriteTimeout: 5*time.Minute + 15*time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
 	}

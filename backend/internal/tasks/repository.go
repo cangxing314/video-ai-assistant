@@ -131,7 +131,10 @@ func enqueueStage(tx *gorm.DB, owner, version, stage, digest string) error {
 	}).Error; err != nil {
 		return err
 	}
-	return insertEvent(tx, task, version, event)
+	if err := insertEvent(tx, task, version, event); err != nil {
+		return err
+	}
+	return recordTaskProgress(tx, version, task)
 }
 
 func insertEvent(tx *gorm.DB, task, version, event string) error {
@@ -225,8 +228,8 @@ func (r *Repository) Renew(ctx context.Context, attempt Attempt, lease time.Dura
 func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcome) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		ownerActive := true
-		if attempt.Stage == StageSummary || (attempt.Stage == StagePrepare && r.summaryPlanner != nil) {
-			// 摘要写入会锁账号，与取消任务一样先锁账号，再锁任务和素材。
+		if attempt.Stage == StageSummary || attempt.Stage == StageChapters || attempt.Stage == StagePrepare {
+			// 与取消和补选使用相同的加锁顺序。
 			err := idempotency.LockOwner(tx, attempt.OwnerID)
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
@@ -244,8 +247,8 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 		if !running(task) || task.ExecutionEpoch != attempt.Epoch || !task.LeaseExpiresAt.After(now) {
 			return ErrLeaseLost
 		}
-		if task.Stage != attempt.Stage || (r.summaryPlanner != nil && task.Stage == StagePrepare && task.OwnerID != attempt.OwnerID) || (task.Stage == StageSummary &&
-			(task.OwnerID != attempt.OwnerID || task.VersionID != attempt.VersionID || task.ConfigSHA256 != attempt.InputKey)) {
+		if task.Stage != attempt.Stage || task.OwnerID != attempt.OwnerID || task.VersionID != attempt.VersionID ||
+			(task.Stage == StageSummary && task.ConfigSHA256 != attempt.InputKey) {
 			return ErrLeaseLost
 		}
 		source, err := sourceFor(tx, task)
@@ -260,6 +263,9 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 		}
 		if task.Stage == StageSummary {
 			return finishSummary(ctx, tx, task, now, outcome)
+		}
+		if task.Stage == StageChapters {
+			return finishChapters(ctx, tx, task, now)
 		}
 		for _, cue := range outcome.SubtitleCues {
 			if source.DurationMS == nil || cue.StartMS < 0 || cue.EndMS <= cue.StartMS || cue.EndMS > *source.DurationMS {
@@ -302,8 +308,8 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 		if err := finishSucceeded(tx, task, now); err != nil {
 			return err
 		}
-		if task.Stage == StagePrepare && r.summaryPlanner != nil && len(outcome.SubtitleCues) > 0 {
-			return ScheduleSummary(ctx, tx, r.summaryPlanner, task.OwnerID, task.VersionID)
+		if len(outcome.SubtitleCues) > 0 {
+			return ScheduleSelectedOutputs(ctx, tx, r.summaryPlanner, task.OwnerID, task.VersionID)
 		}
 		return nil
 	})
@@ -376,7 +382,7 @@ func sourceFor(tx *gorm.DB, task taskRow) (sourceRow, error) {
 		return sourceRow{}, notFound(err)
 	}
 	source := sourceRow{DeletedAt: video.DeletedAt}
-	if video.DeletedAt != nil || task.Stage == StageSummary {
+	if video.DeletedAt != nil || task.Stage == StageSummary || task.Stage == StageChapters {
 		return source, nil
 	}
 	// A missing binding is handled by the worker as a permanent input error.
@@ -390,6 +396,9 @@ func sourceFor(tx *gorm.DB, task taskRow) (sourceRow, error) {
 func changeStatus(tx *gorm.DB, task taskRow, status, code string, fields map[string]any) error {
 	fields["status"], fields["error_code"] = status, optionalCode(code)
 	if err := tx.Table("processing_tasks").Where("id = ? AND owner_id = ?", task.ID, task.OwnerID).Updates(fields).Error; err != nil {
+		return err
+	}
+	if err := recordTaskProgress(tx, task.VersionID, task.ID); err != nil {
 		return err
 	}
 	if task.Stage != StagePrepare {

@@ -278,6 +278,14 @@
                   "$ref": "#/components/schemas/Video"
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
             }
           },
           "default": {
@@ -1251,6 +1259,451 @@
               "type": "string",
               "format": "uuid"
             }
+          }
+        ]
+      }
+    },
+    "/api/v1/videos/{video_id}/chapters": {
+      "get": {
+        "operationId": "getVideoChapters",
+        "tags": [
+          "assets"
+        ],
+        "summary": "getVideoChapters",
+        "description": "Read the saved chapter outline for the current video version.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChapterOutline"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No authorized source or saved outline for the current version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/videos/{video_id}/playback": {
+      "get": {
+        "operationId": "getPlaybackGrant",
+        "tags": [
+          "assets"
+        ],
+        "summary": "getPlaybackGrant",
+        "description": "Authorize a native player to read the current MP4 for 15 minutes.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackGrant"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No authorized source or saved outline for the current version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/videos/{video_id}/progress": {
+      "get": {
+        "operationId": "streamVideoProgress",
+        "tags": [
+          "tasks"
+        ],
+        "summary": "streamVideoProgress",
+        "description": "Resume persisted processing events for the current video version.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The current video version changed. Request a fresh snapshot and stream.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "maxLength": 57
+            },
+            "description": "Use the most recently received version UUID and sequence, separated by a colon."
+          }
+        ],
+        "x-sse-events": {
+          "progress.ready": {
+            "$ref": "#/components/schemas/ProgressReady"
+          },
+          "task.changed": {
+            "$ref": "#/components/schemas/Task"
+          },
+          "options.changed": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "progress.reset": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    "/api/v1/playback-data/{video_id}": {
+      "get": {
+        "operationId": "getPlaybackData",
+        "tags": [
+          "assets"
+        ],
+        "summary": "getPlaybackData",
+        "description": "Serve an authorized MP4 source, including byte ranges.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial MP4 content.",
+            "headers": {
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "Requested byte range is not satisfiable."
+          }
+        },
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "grant",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": []
+      },
+      "head": {
+        "operationId": "headPlaybackData",
+        "tags": [
+          "assets"
+        ],
+        "summary": "headPlaybackData",
+        "description": "Serve an authorized MP4 source, including byte ranges.",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial MP4 content.",
+            "headers": {
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "Requested byte range is not satisfiable."
+          }
+        },
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "grant",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": []
+      }
+    },
+    "/api/v1/videos/{video_id}/transcript": {
+      "get": {
+        "operationId": "listTranscriptSegments",
+        "tags": [
+          "assets"
+        ],
+        "summary": "listTranscriptSegments",
+        "description": "List ordered transcript segments for the current video version.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptPage"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The version in the cursor is no longer current.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "description": "Find a case-insensitive substring within each segment. Reuse the same keyword with a cursor."
           }
         ]
       }
@@ -3140,6 +3593,218 @@
         ],
         "additionalProperties": false
       },
+      "TranscriptSegment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ordinal",
+          "start_ms",
+          "end_ms",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "TranscriptPage": {
+        "type": "object",
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/TranscriptSegment"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "version_id",
+          "items",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "ChapterPoint": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "segment_id",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "Chapter": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "key_points": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/ChapterPoint"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "start_ms",
+          "end_ms",
+          "key_points"
+        ],
+        "additionalProperties": false
+      },
+      "ChapterOutline": {
+        "type": "object",
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generator": {
+            "type": "string",
+            "minLength": 1
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/Chapter"
+            }
+          }
+        },
+        "required": [
+          "version_id",
+          "generator",
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "PlaybackGrant": {
+        "type": "object",
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri-reference"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "version_id",
+          "url",
+          "expires_at"
+        ],
+        "additionalProperties": false
+      },
+      "ProgressReady": {
+        "type": "object",
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "version_id"
+        ],
+        "additionalProperties": false
+      },
+      "ProductState": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "enum": [
+              "available",
+              "pending",
+              "waiting",
+              "queued",
+              "running",
+              "retry_wait",
+              "cancel_requested",
+              "failed",
+              "cancelled",
+              "unavailable",
+              "not_selected",
+              "planned",
+              "stale"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
       "PlannedStage": {
         "type": "object",
         "properties": {
@@ -3247,6 +3912,50 @@
           },
           "processing_plan": {
             "$ref": "#/components/schemas/ProcessingPlan"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "products": {
+            "type": "object",
+            "properties": {
+              "playback": {
+                "$ref": "#/components/schemas/ProductState"
+              },
+              "transcript": {
+                "$ref": "#/components/schemas/ProductState"
+              },
+              "chapters": {
+                "$ref": "#/components/schemas/ProductState"
+              },
+              "summary": {
+                "$ref": "#/components/schemas/ProductState"
+              },
+              "key_points": {
+                "$ref": "#/components/schemas/ProductState"
+              },
+              "qa_index": {
+                "$ref": "#/components/schemas/ProductState"
+              },
+              "visual_evidence": {
+                "$ref": "#/components/schemas/ProductState"
+              },
+              "illustrated_note": {
+                "$ref": "#/components/schemas/ProductState"
+              }
+            },
+            "required": [
+              "playback",
+              "transcript",
+              "chapters",
+              "summary",
+              "key_points",
+              "qa_index",
+              "visual_evidence",
+              "illustrated_note"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

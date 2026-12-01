@@ -38,6 +38,11 @@ func (s *Service) AddProcessingOptions(ctx context.Context, owner, video, versio
 		if current.VersionID == nil || *current.VersionID != version {
 			return ErrVersionChanged
 		}
+		var existing int64
+		if err := tx.Table("version_processing_options").Where("version_id = ? AND option_name IN ?", version, options).
+			Count(&existing).Error; err != nil {
+			return err
+		}
 		additions := make([]map[string]any, 0, len(options))
 		for _, option := range options {
 			additions = append(additions, map[string]any{"version_id": version, "option_name": option})
@@ -47,7 +52,13 @@ func (s *Service) AddProcessingOptions(ctx context.Context, owner, video, versio
 		}}).Create(additions).Error; err != nil {
 			return err
 		}
-		return tasks.ScheduleSummary(ctx, tx, s.repo.summaryPlanner, owner, version)
+		if err := tasks.ScheduleSelectedOutputs(ctx, tx, s.repo.summaryPlanner, owner, version); err != nil {
+			return err
+		}
+		if existing != int64(len(options)) {
+			return tasks.RecordOptionsChanged(tx, version)
+		}
+		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return Video{}, err

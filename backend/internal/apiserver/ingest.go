@@ -15,7 +15,13 @@ func (s *server) registerIngestRoutes(router *gin.Engine, api, collections *gin.
 	router.PUT(ingest.UploadDataPath+"/:upload_id", s.putUpload)
 	api.POST("/videos", s.requireAuth, s.confirmVideo)
 	api.GET("/videos/:video_id", s.requireAuth, s.getVideo)
+	api.GET("/videos/:video_id/transcript", s.requireAuth, s.listTranscript)
 	api.GET("/videos/:video_id/summary", s.requireAuth, s.getVideoSummary)
+	api.GET("/videos/:video_id/chapters", s.requireAuth, s.getVideoChapters)
+	api.GET("/videos/:video_id/playback", s.requireAuth, s.issuePlayback)
+	api.GET("/videos/:video_id/progress", s.requireAuth, s.videoProgress)
+	router.GET(ingest.PlaybackDataPath+"/:video_id", s.playbackData)
+	router.HEAD(ingest.PlaybackDataPath+"/:video_id", s.playbackData)
 	api.PUT("/videos/:video_id/versions/:version_id/processing-options", s.requireAuth, s.addProcessingOptions)
 	collections.POST("/:collection_id/import-batches", s.createBatch)
 	batches := api.Group("/import-batches/:batch_id", s.requireAuth)
@@ -68,6 +74,7 @@ func (s *server) confirmVideo(c *gin.Context) {
 }
 
 func (s *server) getVideo(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	id, ok := pathID(c, "video_id")
 	if !ok {
 		return
@@ -92,6 +99,24 @@ func (s *server) getVideoSummary(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, result)
+}
+
+func (s *server) listTranscript(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	video, ok := pathID(c, "video_id")
+	if !ok {
+		return
+	}
+	limit, ok := pageLimit(c)
+	if !ok {
+		return
+	}
+	page, err := s.ingest.ListTranscript(c.Request.Context(), c.GetString(ownerIDKey), video, c.Query("cursor"), c.Query("q"), limit)
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, page)
 }
 
 func (s *server) addProcessingOptions(c *gin.Context) {

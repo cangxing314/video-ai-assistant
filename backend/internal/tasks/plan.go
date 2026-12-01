@@ -39,11 +39,15 @@ func ReadPlan(configJSON, additionsJSON []byte) (*ProcessingPlan, error) {
 	return &plan, nil
 }
 
+func hasStage(plan *ProcessingPlan, name string) bool {
+	return plan != nil && slices.ContainsFunc(plan.Stages, func(stage PlannedStage) bool { return stage.Stage == name })
+}
+
 func PlanIngest(options []string) ProcessingPlan {
 	plan := ProcessingPlan{Revision: 1, Stages: []PlannedStage{{Stage: StagePrepare}}}
 	wantNote := slices.Contains(options, "illustrated_note")
-	for _, stage := range []string{StageSummary, "key_points", "chapters"} {
-		if slices.Contains(options, stage) || (stage == "chapters" && wantNote) {
+	for _, stage := range []string{StageSummary, "key_points", StageChapters} {
+		if slices.Contains(options, stage) || (stage == StageChapters && wantNote) {
 			// 准备阶段也可能在没有字幕的情况下成功，文字产物另行要求有效文字稿。
 			plan.Stages = append(plan.Stages, PlannedStage{
 				Stage: stage, DependsOn: []string{StagePrepare}, Requires: []string{"transcript"},
@@ -58,8 +62,8 @@ func PlanIngest(options []string) ProcessingPlan {
 	}
 	if wantNote {
 		plan.Stages = append(plan.Stages,
-			PlannedStage{Stage: "collect_visual_evidence", DependsOn: []string{"chapters"}, Requires: []string{"video"}},
-			PlannedStage{Stage: "illustrated_note", DependsOn: []string{"chapters", "collect_visual_evidence"}},
+			PlannedStage{Stage: "collect_visual_evidence", DependsOn: []string{StageChapters}, Requires: []string{"video"}},
+			PlannedStage{Stage: "illustrated_note", DependsOn: []string{StageChapters, "collect_visual_evidence"}},
 		)
 	}
 	return plan

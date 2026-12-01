@@ -60,15 +60,23 @@ type Selection struct {
 }
 
 type Video struct {
-	ID              string                `json:"id"`
-	Title           string                `json:"title"`
-	SourceKind      string                `json:"source_kind"`
-	ActiveVersionID *string               `json:"active_version_id"`
-	Status          string                `json:"status" gorm:"-"`
-	Capabilities    []string              `json:"capabilities" gorm:"-"`
-	TaskIDs         []string              `json:"task_ids" gorm:"-"`
-	Transcript      *TranscriptSummary    `json:"transcript,omitempty" gorm:"-"`
-	ProcessingPlan  *tasks.ProcessingPlan `json:"processing_plan,omitempty" gorm:"-"`
+	ID              string                  `json:"id"`
+	Title           string                  `json:"title"`
+	SourceKind      string                  `json:"source_kind"`
+	ActiveVersionID *string                 `json:"active_version_id"`
+	Status          string                  `json:"status" gorm:"-"`
+	Capabilities    []string                `json:"capabilities" gorm:"-"`
+	TaskIDs         []string                `json:"task_ids" gorm:"-"`
+	Transcript      *TranscriptSummary      `json:"transcript,omitempty" gorm:"-"`
+	ProcessingPlan  *tasks.ProcessingPlan   `json:"processing_plan,omitempty" gorm:"-"`
+	DurationMS      *int64                  `json:"duration_ms,omitempty"`
+	Products        map[string]ProductState `json:"products,omitempty" gorm:"-"`
+}
+
+type ProductState struct {
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+	TaskID string `json:"task_id,omitempty"`
 }
 
 type TranscriptSummary struct {

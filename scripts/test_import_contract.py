@@ -68,6 +68,20 @@ class ImportContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             validator.validate({**video, 'transcript': {**result, 'status': 'unknown'}})
 
+    def test_transcript_page_returns_version_and_millisecond_segments(self):
+        operation = SPEC['paths']['/api/v1/videos/{video_id}/transcript']['get']
+        self.assertIn('409', operation['responses'])
+        parameters = {p['name']: p for p in operation['parameters']}
+        self.assertEqual(set(parameters), {'video_id', 'cursor', 'limit', 'q'})
+        self.assertEqual(parameters['q']['schema']['maxLength'], 120)
+        validator = validator_for(operation['responses']['200']['content']['application/json']['schema'])
+        page = {'version_id': str(uuid4()), 'items': [], 'next_cursor': None}
+        validator.validate(page)
+        cue = {'id': str(uuid4()), 'ordinal': 0, 'start_ms': 125, 'end_ms': 1000, 'text': '第一段'}
+        validator.validate({**page, 'items': [cue]})
+        with self.assertRaises(ValidationError):
+            validator.validate({**page, 'items': [{**cue, 'start_ms': -1}]})
+
     def test_video_summary_has_a_version_and_saved_input_key(self):
         operation = SPEC['paths']['/api/v1/videos/{video_id}/summary']['get']
         self.assertEqual(operation.get('security', SPEC['security']), [{'BearerAuth': []}])
@@ -82,6 +96,33 @@ class ImportContractTests(unittest.TestCase):
         validator.validate(summary)
         with self.assertRaises(ValidationError):
             validator.validate({**summary, 'input_key': 'fixture'})
+
+    def test_video_workspace_describes_media_ranges_and_durable_events(self):
+        video = '/api/v1/videos/{video_id}'
+        grant = SPEC['paths'][video + '/playback']['get']
+        self.assertEqual(grant.get('security', SPEC['security']), [{'BearerAuth': []}])
+        for method in ('get', 'head'):
+            media = SPEC['paths']['/api/v1/playback-data/{video_id}'][method]
+            self.assertEqual({p['name'] for p in media['parameters'] if p.get('required')}, {'video_id', 'grant'})
+            self.assertIn('Content-Range', media['responses']['206']['headers'])
+            self.assertIn('416', media['responses'])
+        stream = SPEC['paths'][video + '/progress']['get']
+        self.assertIn('text/event-stream', stream['responses']['200']['content'])
+        self.assertIn('409', stream['responses'])
+        self.assertIn('Last-Event-ID', {p['name'] for p in stream['parameters'] if p['in'] == 'header'})
+        self.assertEqual(set(stream['x-sse-events']), {'progress.ready', 'progress.reset', 'task.changed', 'options.changed'})
+
+    def test_chapter_outline_contains_version_time_and_original_segment(self):
+        chapters = SPEC['paths']['/api/v1/videos/{video_id}/chapters']['get']['responses']['200']
+        validator = validator_for(chapters['content']['application/json']['schema'])
+        chapter = {
+            'id': str(uuid4()), 'title': '课前预习', 'start_ms': 1250, 'end_ms': 3000,
+            'key_points': [{'segment_id': str(uuid4()), 'text': '准备笔记本'}],
+        }
+        outline = {'version_id': str(uuid4()), 'generator': 'transcript-outline/v1', 'items': [chapter]}
+        validator.validate(outline)
+        with self.assertRaises(ValidationError):
+            validator.validate({**outline, 'items': [{**chapter, 'key_points': [{'text': '缺少原文引用'}]}]})
 
     def test_signed_upload_path_and_media_specific_size_limit(self):
         upload = SPEC['paths']['/api/v1/upload-data/{upload_id}']['put']

@@ -24,14 +24,16 @@ import (
 const UploadDataPath = "/api/v1/upload-data"
 
 type Service struct {
-	repo          *Repository
-	files         *storage.Local
-	publicURL     string
-	probeBinary   string
-	maxBytes      int64
-	maxDurationMS int64
-	signingKey    [sha256.Size]byte
-	ioSlots       chan struct{}
+	repo                *Repository
+	files               *storage.Local
+	publicURL           string
+	probeBinary         string
+	maxBytes            int64
+	maxDurationMS       int64
+	signingKey          [sha256.Size]byte
+	transcriptCursorKey [sha256.Size]byte
+	playbackKey         [sha256.Size]byte
+	ioSlots             chan struct{}
 }
 
 type Config struct {
@@ -44,10 +46,12 @@ type Config struct {
 
 func NewService(repo *Repository, files *storage.Local, config Config) *Service {
 	key := sha256.Sum256(append([]byte("video-assistant/upload-url/v1\x00"), config.SigningKey...))
+	cursorKey := sha256.Sum256(append([]byte("video-assistant/transcript-cursor/v1\x00"), config.SigningKey...))
+	playbackKey := sha256.Sum256(append([]byte("video-assistant/playback-url/v1\x00"), config.SigningKey...))
 	return &Service{
 		repo: repo, files: files, publicURL: strings.TrimSuffix(config.PublicURL, "/"),
 		probeBinary: config.ProbeBinary, maxBytes: config.MaxBytes, maxDurationMS: config.MaxDurationMS,
-		signingKey: key, ioSlots: make(chan struct{}, 4),
+		signingKey: key, transcriptCursorKey: cursorKey, playbackKey: playbackKey, ioSlots: make(chan struct{}, 4),
 	}
 }
 

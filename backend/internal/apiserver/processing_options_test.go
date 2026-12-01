@@ -101,19 +101,19 @@ func TestSelectedSummaryAndProcessingOptionSupplement(t *testing.T) {
 	options := map[string][]string{"processing_options": {"summary", "key_points", "illustrated_note"}}
 	wantStatus(t, request(handler, "PUT", optionPath, otherToken, "", options), 404)
 	wantStatus(t, request(handler, "PUT", path+"/versions/"+uuid.NewString()+"/processing-options", token, "", options), 409)
-	var summaryID string
+	var summaryID, chaptersID string
 	for range 2 {
 		reply = request(handler, "PUT", optionPath, token, "", options)
 		wantStatus(t, reply, 200)
 		added := readResponse[ingest.Video](t, reply)
-		if added.Transcript.VersionID != version || added.Transcript.Status != "available" || len(added.TaskIDs) != 2 ||
+		if added.Transcript.VersionID != version || added.Transcript.Status != "available" || len(added.TaskIDs) != 3 ||
 			len(added.ProcessingPlan.Stages) != 8 || !slices.ContainsFunc(added.ProcessingPlan.Stages, func(s tasks.PlannedStage) bool { return s.Stage == "chapters" }) {
 			t.Fatalf("supplement did not reuse the original version and merge stages: %+v", added)
 		}
-		if summaryID != "" && summaryID != added.TaskIDs[1] {
-			t.Fatal("supplement created duplicate tasks")
+		if summaryID != "" && (summaryID != added.Products["summary"].TaskID || chaptersID != added.Products["chapters"].TaskID) {
+			t.Fatal("supplement created duplicate summary or chapter tasks")
 		}
-		summaryID = added.TaskIDs[1]
+		summaryID, chaptersID = added.Products["summary"].TaskID, added.Products["chapters"].TaskID
 	}
 	wantStatus(t, request(handler, "POST", "/api/v1/videos", token, "reconfirm-with-new-key", original), 202)
 	assertSQLCount(t, db, 2, "SELECT COUNT(*) FROM segments WHERE modality='transcript'")
@@ -124,6 +124,9 @@ func TestSelectedSummaryAndProcessingOptionSupplement(t *testing.T) {
 	if err != nil || state.Status != "failed" || state.ErrorCode == nil || *state.ErrorCode != "SUMMARY_MODEL_RESPONSE_UNKNOWN" {
 		t.Fatalf("unexpected interrupted summary state %+v, %v", state, err)
 	}
+	process(chaptersID)
+	wantTaskStatus(t, handler, "/api/v1/tasks/"+chaptersID, token, "succeeded")
+	wantStatus(t, request(handler, "GET", path+"/chapters", token, "", nil), 200)
 	pending, err := ledger.Unknown(ctx)
 	if err != nil || len(pending) != 1 || pending[0].TaskID != summaryID || pending[0].ProviderRequestID != "fixture-interrupted" {
 		t.Fatalf("unexpected unresolved accounting %+v, %v", pending, err)

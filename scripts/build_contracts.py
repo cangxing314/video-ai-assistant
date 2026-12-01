@@ -96,6 +96,37 @@ schemas = {
         'segment_count': {'type': 'integer', 'minimum': 1},
         'summary': TEXT,
     }, ['version_id', 'input_key', 'model', 'prompt_revision', 'segment_count', 'summary']),
+    'TranscriptSegment': obj({
+        'id': ID,
+        'ordinal': {'type': 'integer', 'minimum': 0, 'maximum': 4294967295},
+        'start_ms': {'type': 'integer', 'minimum': 0},
+        'end_ms': {'type': 'integer', 'minimum': 1},
+        'text': {'type': 'string'},
+    }, ['id', 'ordinal', 'start_ms', 'end_ms', 'text']),
+    'TranscriptPage': obj({
+        'version_id': ID,
+        'items': {'type': 'array', 'maxItems': 100, 'items': ref('TranscriptSegment')},
+        'next_cursor': {'type': ['string', 'null']},
+    }, ['version_id', 'items', 'next_cursor']),
+    'ChapterPoint': obj({'segment_id': ID, 'text': TEXT}, ['segment_id', 'text']),
+    'Chapter': obj({
+        'id': ID, 'title': TEXT, 'start_ms': {'type': 'integer', 'minimum': 0},
+        'end_ms': {'type': 'integer', 'minimum': 1},
+        'key_points': {'type': 'array', 'minItems': 1, 'maxItems': 3, 'items': ref('ChapterPoint')},
+    }, ['id', 'title', 'start_ms', 'end_ms', 'key_points']),
+    'ChapterOutline': obj({
+        'version_id': ID, 'generator': TEXT, 'items': {'type': 'array', 'minItems': 1, 'items': ref('Chapter')},
+    }, ['version_id', 'generator', 'items']),
+    'PlaybackGrant': obj({
+        'version_id': ID, 'url': {'type': 'string', 'format': 'uri-reference'},
+        'expires_at': {'type': 'string', 'format': 'date-time'},
+    }, ['version_id', 'url', 'expires_at']),
+    'ProgressReady': obj({'version_id': ID}, ['version_id']),
+    'ProductState': obj({
+        'status': {'enum': ['available', 'pending', 'waiting', 'queued', 'running', 'retry_wait',
+                            'cancel_requested', 'failed', 'cancelled', 'unavailable', 'not_selected', 'planned', 'stale']},
+        'reason': TEXT, 'task_id': ID,
+    }, ['status']),
     'PlannedStage': obj({
         'stage': TEXT,
         'depends_on': {'type': 'array', 'minItems': 1, 'uniqueItems': True, 'items': TEXT},
@@ -112,6 +143,10 @@ schemas = {
         'task_ids': {'type': 'array', 'items': ID, 'uniqueItems': True},
         'transcript': ref('VideoTranscript'),
         'processing_plan': ref('ProcessingPlan'),
+        'duration_ms': {'type': 'integer', 'minimum': 1},
+        'products': obj({name: ref('ProductState') for name in (
+            'playback', 'transcript', 'chapters', 'summary', 'key_points', 'qa_index', 'visual_evidence', 'illustrated_note',
+        )}, ['playback', 'transcript', 'chapters', 'summary', 'key_points', 'qa_index', 'visual_evidence', 'illustrated_note']),
     }, ['id', 'title', 'source_kind', 'status', 'capabilities', 'task_ids']),
     'Version': obj({'id': ID, 'revision': {'type': 'integer', 'minimum': 1}, 'status': TEXT, 'index_builds': {'type': 'array', 'items': {'type': 'object'}}}, ['id', 'revision', 'status', 'index_builds']),
     'Task': obj({'id': ID, 'stage': TEXT, 'status': {'enum': ['queued', 'running', 'retry_wait', 'succeeded', 'failed', 'cancel_requested', 'cancelled']}, 'attempt_count': {'type': 'integer', 'minimum': 0}, 'error_code': {'type': ['string', 'null']}, 'cancel_requested': {'type': 'boolean'}}, ['id', 'stage', 'status', 'attempt_count', 'cancel_requested']),
@@ -211,6 +246,53 @@ def main():
     ]
     for route in routes:
         operation('/api/v1' + route[0], *route[1:])
+    workspace = '/api/v1/videos/{video_id}'
+    no_store = {'Cache-Control': {'schema': {'type': 'string', 'const': 'no-store'}}}
+    paths[workspace]['get']['responses']['200']['headers'] = no_store
+    for suffix, name, schema, description in (
+        ('chapters', 'getVideoChapters', 'ChapterOutline', 'Read the saved chapter outline for the current video version.'),
+        ('playback', 'getPlaybackGrant', 'PlaybackGrant', 'Authorize a native player to read the current MP4 for 15 minutes.'),
+    ):
+        entry = operation(workspace + '/' + suffix, 'get', name, 'assets', schema, description=description)
+        entry['responses']['200']['headers'] = no_store
+        entry['responses']['404'] = {'description': 'No authorized source or saved outline for the current version.',
+                                     'content': {'application/json': {'schema': ref('Error')}}}
+    progress = operation(workspace + '/progress', 'get', 'streamVideoProgress', 'tasks',
+                         description='Resume persisted processing events for the current video version.')
+    progress['parameters'].append({
+        'name': 'Last-Event-ID', 'in': 'header', 'schema': {'type': 'string', 'maxLength': 57},
+        'description': 'Use the most recently received version UUID and sequence, separated by a colon.',
+    })
+    progress['responses']['200'].update({
+        'headers': no_store,
+        'content': {'text/event-stream': {'schema': {'type': 'string'}}},
+    })
+    progress['responses']['409'] = {'description': 'The current video version changed. Request a fresh snapshot and stream.',
+                                    'content': {'application/json': {'schema': ref('Error')}}}
+    progress['x-sse-events'] = {'progress.ready': ref('ProgressReady'), 'task.changed': ref('Task'),
+                                'options.changed': obj({}), 'progress.reset': obj({})}
+    for method in ('get', 'head'):
+        media = operation('/api/v1/playback-data/{video_id}', method, method + 'PlaybackData', 'assets',
+                          public=True, description='Serve an authorized MP4 source, including byte ranges.')
+        media['parameters'].extend([
+            {'name': 'grant', 'in': 'query', 'required': True, 'schema': {'type': 'string', 'maxLength': 160}},
+            {'name': 'Range', 'in': 'header', 'schema': {'type': 'string'}},
+        ])
+        media['responses']['206'] = {'description': 'Partial MP4 content.',
+                                     'headers': {'Content-Range': {'schema': {'type': 'string'}}}}
+        media['responses']['416'] = {'description': 'Requested byte range is not satisfiable.'}
+        if method == 'get':
+            for status in ('200', '206'):
+                media['responses'][status]['content'] = {'video/mp4': {'schema': {'type': 'string', 'format': 'binary'}}}
+    transcript_page = operation('/api/v1/videos/{video_id}/transcript', 'get', 'listTranscriptSegments', 'assets',
+                                'TranscriptPage', description='List ordered transcript segments for the current video version.')
+    transcript_page['parameters'].append({
+        'name': 'q', 'in': 'query', 'schema': {'type': 'string', 'maxLength': 120},
+        'description': 'Find a case-insensitive substring within each segment. Reuse the same keyword with a cursor.',
+    })
+    transcript_page['responses']['200']['headers'] = {'Cache-Control': {'schema': {'type': 'string', 'const': 'no-store'}}}
+    transcript_page['responses']['409'] = {'description': 'The version in the cursor is no longer current.',
+                                         'content': {'application/json': {'schema': ref('Error')}}}
     video_summary = operation('/api/v1/videos/{video_id}/summary', 'get', 'getVideoSummary', 'assets',
                               'VideoSummary', description='Read the latest saved summary for the current transcript.')
     video_summary['responses']['200']['headers'] = {'Cache-Control': {'schema': {'type': 'string', 'const': 'no-store'}}}

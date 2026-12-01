@@ -1,0 +1,612 @@
+import {readEvents, seekTime, timeLabel} from "./protocol.js";
+
+type Product = {status: string; reason?: string};
+type Video = {
+  id: string; title: string; duration_ms?: number;
+  transcript?: {version_id: string; segment_count: number; source?: string};
+  products?: Record<string, Product>;
+};
+type Segment = {id: string; start_ms: number; end_ms: number; text: string};
+type TranscriptPage = {version_id: string; items: Segment[]; next_cursor: string | null};
+type Chapter = {id: string; title: string; start_ms: number; end_ms: number; key_points: {text: string}[]};
+type Outline = {version_id: string; items: Chapter[]};
+type Summary = {version_id: string; summary: string};
+type Playback = {version_id: string; url: string};
+type View = {
+  id: string; token: string; controller: AbortController; version: string;
+  video?: Video; cursor: string | null; query: string; transcriptRequest: number;
+  refreshQueued: boolean; refreshing: boolean; playbackLoading: boolean; playbackRetry: boolean;
+  seekMS?: number; resumePlayback: boolean; summaryLoaded: boolean; chaptersLoaded: boolean;
+};
+
+function element<T extends HTMLElement>(id: string): T {
+  const value = document.getElementById(id);
+  if (!value) throw new Error("Missing workspace element " + id);
+  return value as T;
+}
+
+const auth = element("auth");
+const library = element("library");
+const workspace = element("workspace");
+const authForm = element<HTMLFormElement>("auth-form");
+const uploadForm = element<HTMLFormElement>("upload-form");
+const openForm = element<HTMLFormElement>("open-form");
+const searchForm = element<HTMLFormElement>("search-form");
+const signOut = element<HTMLButtonElement>("sign-out");
+const keyword = element<HTMLInputElement>("keyword");
+const nextPage = element<HTMLButtonElement>("next-page");
+const player = element<HTMLVideoElement>("player");
+const playerPlaceholder = element("player-placeholder");
+const productList = element("products");
+const transcriptList = element("transcript");
+const chaptersList = element("chapters");
+const selectChapters = element<HTMLButtonElement>("select-chapters");
+const summaryText = element("summary");
+
+const tokenKey = "video-assistant.token";
+const videoIDPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+let token = sessionStorage.getItem(tokenKey) ?? "";
+let session = new AbortController();
+let current: View | undefined;
+
+const statuses: Record<string, string> = {
+  available: "已就绪", pending: "等待处理", waiting: "等待依赖", queued: "已排队", running: "处理中",
+  retry_wait: "等待重试", cancel_requested: "正在取消", failed: "处理失败", cancelled: "已取消",
+  unavailable: "不可用", not_selected: "未选择", planned: "已规划", stale: "已过期",
+};
+const reasons: Record<string, string> = {
+  video_required: "需要关联视频", transcript_pending: "等待文字稿", transcript_required: "需要可用文字稿",
+  summary_model_not_configured: "未配置摘要模型", no_speech: "未检测到有效语音",
+  no_audio_track: "原视频没有音轨", asr_not_configured: "未配置语音转写",
+  no_subtitle: "原素材没有可用字幕",
+};
+const sources: Record<string, string> = {
+  subtitle_file: "独立字幕", embedded_subtitle: "内嵌字幕", asr: "语音转写",
+};
+const products = [
+  ["playback", "原视频"], ["transcript", "文字稿"], ["chapters", "章节"], ["summary", "摘要"],
+  ["key_points", "要点"], ["qa_index", "问答索引"], ["visual_evidence", "画面证据"], ["illustrated_note", "图文笔记"],
+];
+
+class ApiError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+async function apiResponse(path: string, bearer: string, init: RequestInit): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (bearer) headers.set("Authorization", "Bearer " + bearer);
+  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const response = await fetch("/api/v1" + path, {...init, headers, cache: "no-store"});
+  if (response.ok) return response;
+  if (response.status === 401 && bearer && bearer === token) showSession("", "登录已失效，请重新登录。");
+  const body = await response.json().catch(() => null);
+  const message = response.status === 404 ? "素材或产物不可访问。" : body?.error?.message ?? "请求失败，请重试。";
+  throw new ApiError(response.status, message);
+}
+
+async function json<T>(path: string, bearer: string, init: RequestInit = {}): Promise<T> {
+  return (await apiResponse(path, bearer, init)).json();
+}
+
+function notice(id: string, text: string, error = false) {
+  const target = element(id);
+  target.textContent = text;
+  target.dataset.error = String(error);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof ApiError ? error.message : "网络请求失败，请重试。";
+}
+
+function showSession(value: string, message = "") {
+  session.abort();
+  session = new AbortController();
+  token = value;
+  if (token) sessionStorage.setItem(tokenKey, token);
+  else sessionStorage.removeItem(tokenKey);
+  auth.hidden = Boolean(token);
+  library.hidden = !token;
+  signOut.hidden = !token;
+  notice("auth-message", message);
+  openVideo(token ? new URL(location.href).searchParams.get("video") ?? "" : "");
+}
+
+function navigate(id: string) {
+  const url = new URL(location.href);
+  url.searchParams.set("video", id);
+  if (url.href !== location.href) history.pushState(null, "", url);
+  openVideo(id);
+}
+
+function openVideo(id: string) {
+  if (current?.id === id) {
+    queueRefresh(current);
+    return;
+  }
+  current?.controller.abort();
+  current = undefined;
+  player.removeAttribute("src");
+  player.load();
+  workspace.hidden = true;
+  transcriptList.replaceChildren();
+  chaptersList.replaceChildren();
+  summaryText.textContent = "";
+  keyword.value = "";
+  nextPage.hidden = true;
+  element<HTMLInputElement>("video-id").value = id;
+  notice("workspace-message", "");
+  if (!id || !token) return;
+  if (!videoIDPattern.test(id)) {
+    notice("workspace-message", "请输入有效的素材 ID。", true);
+    return;
+  }
+  const view: View = {
+    id, token, controller: new AbortController(), version: "", cursor: null, query: "", transcriptRequest: 0,
+    refreshQueued: false, refreshing: false, playbackLoading: false, playbackRetry: false,
+    resumePlayback: false, summaryLoaded: false, chaptersLoaded: false,
+  };
+  current = view;
+  notice("workspace-message", "正在读取素材…");
+  connection("正在连接");
+  queueRefresh(view);
+  void followProgress(view);
+}
+
+function videoJSON<T>(view: View, suffix = ""): Promise<T> {
+  return json<T>("/videos/" + view.id + suffix, view.token, {signal: view.controller.signal});
+}
+
+function queueRefresh(view: View) {
+  if (view.refreshQueued || view.controller.signal.aborted) return;
+  view.refreshQueued = true;
+  if (!view.refreshing) void refresh(view);
+}
+
+async function refresh(view: View) {
+  view.refreshing = true;
+  try {
+    while (view.refreshQueued && !view.controller.signal.aborted) {
+      await new Promise(resolve => setTimeout(resolve, 120));
+      view.refreshQueued = false;
+      try {
+        const video = await videoJSON<Video>(view);
+        if (view.controller.signal.aborted) return;
+        renderVideo(view, video);
+        notice("workspace-message", "");
+      } catch (error) {
+        if (!view.controller.signal.aborted) {
+          if (error instanceof ApiError && error.status === 404) {
+            player.removeAttribute("src");
+            player.load();
+            workspace.hidden = true;
+          }
+          notice("workspace-message", errorMessage(error), true);
+        }
+      }
+    }
+  } finally {
+    view.refreshing = false;
+  }
+}
+
+function connection(message: string, connected = false) {
+  const tag = element("connection");
+  tag.textContent = message;
+  tag.dataset.state = connected ? "connected" : "";
+}
+
+async function followProgress(view: View) {
+  const signal = view.controller.signal;
+  const key = "video-assistant.progress." + view.id;
+  let last = sessionStorage.getItem(key) ?? "";
+  let delay = 500;
+  while (!signal.aborted) {
+    try {
+      const headers = new Headers({Accept: "text/event-stream"});
+      if (last) headers.set("Last-Event-ID", last);
+      const response = await apiResponse("/videos/" + view.id + "/progress", view.token, {headers, signal});
+      if (!response.body) throw new Error("Missing progress stream");
+      for await (const event of readEvents(response.body)) {
+        if (signal.aborted) return;
+        if (event.event === "progress.reset") {
+          last = "";
+          sessionStorage.removeItem(key);
+          queueRefresh(view);
+          break;
+        }
+        if (event.event === "progress.ready") {
+          connection("进度已连接", true);
+          delay = 500;
+        }
+        if (event.id) {
+          last = event.id;
+          sessionStorage.setItem(key, last);
+        }
+        queueRefresh(view);
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error instanceof ApiError && (error.status === 400 || error.status === 409) && last) {
+        last = "";
+        sessionStorage.removeItem(key);
+        continue;
+      }
+      if (error instanceof ApiError && error.status === 404) {
+        connection("进度不可访问");
+        queueRefresh(view);
+        return;
+      }
+    }
+    if (signal.aborted) return;
+    connection("正在重连");
+    await new Promise(resolve => setTimeout(resolve, delay));
+    delay = Math.min(delay * 2, 5000);
+  }
+}
+
+function product(view: View, name: string): Product {
+  return view.video?.products?.[name] ?? {status: "unavailable"};
+}
+
+function describe(state: Product): string {
+  const status = statuses[state.status] ?? state.status;
+  return state.reason ? status + " · " + (reasons[state.reason] ?? state.reason) : status;
+}
+
+function renderVideo(view: View, video: Video) {
+  const previousVersion = view.version;
+  const previousTranscript = product(view, "transcript").status;
+  view.video = video;
+  view.version = video.transcript?.version_id ?? "";
+  if (view.version !== previousVersion) {
+    view.summaryLoaded = false;
+    view.chaptersLoaded = false;
+    view.playbackRetry = false;
+    view.playbackLoading = false;
+    view.seekMS = undefined;
+    view.resumePlayback = false;
+    player.removeAttribute("src");
+    player.load();
+    summaryText.textContent = "";
+    chaptersList.replaceChildren();
+  }
+  element("video-title").textContent = video.title;
+  element("video-meta").textContent = video.duration_ms ? "时长 " + timeLabel(video.duration_ms) : "";
+  element("transcript-meta").textContent = video.transcript?.source ? sources[video.transcript.source] ?? "" : "";
+  workspace.hidden = false;
+  renderProducts(view);
+  const playable = product(view, "playback").status === "available";
+  player.hidden = !player.hasAttribute("src") || !playable;
+  playerPlaceholder.hidden = !player.hidden;
+  if (playable) {
+    if (!player.hasAttribute("src") && !view.playbackLoading) void loadPlayback(view);
+  } else {
+    player.removeAttribute("src");
+    notice("player-message", describe(product(view, "playback")));
+  }
+  const transcript = product(view, "transcript");
+  const canSearch = transcript.status === "available";
+  keyword.disabled = !canSearch;
+  searchForm.querySelector("button")!.disabled = !canSearch;
+  if (!canSearch) {
+    ++view.transcriptRequest;
+    notice("transcript-message", describe(transcript));
+    transcriptList.replaceChildren();
+    nextPage.hidden = true;
+  } else if (previousVersion !== view.version || previousTranscript !== transcript.status || !transcriptList.childElementCount && !view.query) {
+    void loadTranscript(view, false);
+  }
+  renderContents(view);
+}
+
+function renderProducts(view: View) {
+  productList.replaceChildren(...products.map(([key, label]) => {
+    const state = product(view, key);
+    const item = document.createElement("li");
+    item.className = "product";
+    const name = document.createElement("span");
+    name.className = "product-name";
+    name.textContent = label;
+    if (state.reason) {
+      const reason = document.createElement("small");
+      reason.className = "product-reason";
+      reason.textContent = reasons[state.reason] ?? state.reason;
+      name.append(reason);
+    }
+    const badge = document.createElement("span");
+    badge.className = "pill";
+    badge.dataset.state = state.status;
+    badge.textContent = statuses[state.status] ?? state.status;
+    item.append(name, badge);
+    return item;
+  }));
+}
+
+async function loadPlayback(view: View) {
+  const version = view.version;
+  view.playbackLoading = true;
+  notice("player-message", "正在加载原视频…");
+  try {
+    const playback = await videoJSON<Playback>(view, "/playback");
+    if (view !== current || view.version !== version) return;
+    if (playback.version_id !== version) {
+      queueRefresh(view);
+      return;
+    }
+    player.src = playback.url;
+    player.hidden = false;
+    playerPlaceholder.hidden = true;
+  } catch (error) {
+    if (view === current && view.version === version) notice("player-message", errorMessage(error), true);
+  } finally {
+    if (view.version === version) view.playbackLoading = false;
+  }
+}
+
+function jump(view: View, milliseconds: number) {
+  view.seekMS = milliseconds;
+  notice("seek-status", "跳到 " + timeLabel(milliseconds));
+  if (player.readyState >= HTMLMediaElement.HAVE_METADATA) {
+    player.currentTime = seekTime(milliseconds, player.duration);
+    return;
+  }
+  if (!player.hasAttribute("src") && !view.playbackLoading) {
+    view.playbackRetry = false;
+    void loadPlayback(view);
+  }
+}
+
+function timeMarker(view: View, startMS: number, endMS: number): HTMLElement {
+  const label = timeLabel(startMS);
+  const end = timeLabel(endMS);
+  const marker = document.createElement(product(view, "playback").status === "available" ? "button" : "span");
+  marker.className = "time";
+  marker.title = label + " – " + end;
+  marker.textContent = label;
+  if (marker instanceof HTMLButtonElement) {
+    marker.type = "button";
+    marker.setAttribute("aria-label", "跳到 " + label);
+    marker.addEventListener("click", () => jump(view, startMS));
+  }
+  return marker;
+}
+
+async function loadTranscript(view: View, append: boolean) {
+  const request = ++view.transcriptRequest;
+  const query = new URLSearchParams({limit: "30"});
+  if (view.query) query.set("q", view.query);
+  if (append && view.cursor) query.set("cursor", view.cursor);
+  if (!append) {
+    view.cursor = null;
+    transcriptList.replaceChildren();
+    nextPage.hidden = true;
+  }
+  nextPage.disabled = true;
+  notice("transcript-message", "正在读取文字稿…");
+  try {
+    const page = await videoJSON<TranscriptPage>(view, "/transcript?" + query);
+    if (view !== current || request !== view.transcriptRequest) return;
+    if (page.version_id !== view.version) {
+      queueRefresh(view);
+      return;
+    }
+    for (const row of page.items) {
+      const item = document.createElement("li");
+      item.className = "timeline-item";
+      const text = document.createElement("p");
+      text.className = "timeline-text";
+      text.textContent = row.text;
+      item.append(timeMarker(view, row.start_ms, row.end_ms), text);
+      transcriptList.append(item);
+    }
+    view.cursor = page.next_cursor;
+    nextPage.hidden = !page.next_cursor;
+    notice("transcript-message", transcriptList.childElementCount ? "" : "没有匹配的文字片段。");
+  } catch (error) {
+    if (view !== current || request !== view.transcriptRequest) return;
+    if (error instanceof ApiError && error.status === 409) queueRefresh(view);
+    else notice("transcript-message", errorMessage(error), true);
+  } finally {
+    if (view === current && request === view.transcriptRequest) nextPage.disabled = false;
+  }
+}
+
+function renderContents(view: View) {
+  const chapters = product(view, "chapters");
+  selectChapters.hidden = chapters.status !== "not_selected" || product(view, "transcript").status !== "available";
+  if (chapters.status !== "available") {
+    view.chaptersLoaded = false;
+    chaptersList.replaceChildren();
+    notice("chapters-message", describe(chapters));
+  } else if (!view.chaptersLoaded) {
+    view.chaptersLoaded = true;
+    void loadContents<Outline>(view, "chapters", (result) => {
+      chaptersList.replaceChildren(...result.items.map(chapter => {
+        const item = document.createElement("li");
+        item.className = "timeline-item";
+        const body = document.createElement("div");
+        const title = document.createElement("p");
+        title.className = "chapter-title";
+        title.textContent = chapter.title;
+        const points = document.createElement("ul");
+        points.className = "chapter-points";
+        for (const point of chapter.key_points) {
+          if (point.text === chapter.title) continue;
+          const line = document.createElement("li");
+          line.textContent = point.text;
+          points.append(line);
+        }
+        body.append(title);
+        if (points.childElementCount) body.append(points);
+        item.append(timeMarker(view, chapter.start_ms, chapter.end_ms), body);
+        return item;
+      }));
+    });
+  }
+  const summary = product(view, "summary");
+  if (summary.status !== "available") {
+    view.summaryLoaded = false;
+    summaryText.textContent = "";
+    notice("summary-message", describe(summary));
+  } else if (!view.summaryLoaded) {
+    view.summaryLoaded = true;
+    void loadContents<Summary>(view, "summary", (result) => { summaryText.textContent = result.summary; });
+  }
+}
+
+async function loadContents<T extends {version_id: string}>(view: View, kind: "chapters" | "summary", render: (content: T) => void) {
+  const version = view.version;
+  notice(kind + "-message", "正在读取…");
+  try {
+    const result = await videoJSON<T>(view, "/" + kind);
+    if (view !== current || view.version !== version || product(view, kind).status !== "available") return;
+    if (result.version_id !== version) {
+      queueRefresh(view);
+      return;
+    }
+    render(result);
+    notice(kind + "-message", "");
+  } catch (error) {
+    if (view !== current || view.version !== version || product(view, kind).status !== "available") return;
+    if (kind === "chapters") view.chaptersLoaded = false;
+    else view.summaryLoaded = false;
+    notice(kind + "-message", errorMessage(error), true);
+  }
+}
+
+function setFormBusy(form: HTMLFormElement, busy: boolean) {
+  for (const button of form.querySelectorAll("button")) button.disabled = busy;
+}
+
+authForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const form = new FormData(authForm);
+  const body = JSON.stringify({account: form.get("account"), password: form.get("password")});
+  const init = {method: "POST", body, signal: session.signal};
+  setFormBusy(authForm, true);
+  notice("auth-message", "");
+  try {
+    if ((event.submitter as HTMLButtonElement | null)?.value === "register") await json("/auth/register", "", init);
+    const result = await json<{access_token: string}>("/auth/login", "", init);
+    authForm.reset();
+    showSession(result.access_token);
+  } catch (error) {
+    notice("auth-message", errorMessage(error), true);
+  } finally {
+    setFormBusy(authForm, false);
+  }
+});
+
+uploadForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const form = new FormData(uploadForm);
+  const file = form.get("file");
+  if (!(file instanceof File) || !file.size) return;
+  const suffix = file.name.split(".").pop()?.toLowerCase() ?? "";
+  const contentType = new Map([["mp4", "video/mp4"], ["srt", "application/x-subrip"], ["vtt", "text/vtt"]]).get(suffix);
+  if (!contentType) {
+    notice("upload-message", "请选择 MP4、SRT 或 WebVTT 文件。", true);
+    return;
+  }
+  const signal = session.signal;
+  const bearer = token;
+  const options = form.getAll("option");
+  if (!options.length) {
+    notice("upload-message", "请至少选择一种产物。", true);
+    return;
+  }
+  const post = (body: object): RequestInit => ({
+    method: "POST", body: JSON.stringify(body), signal,
+    headers: {"Idempotency-Key": crypto.randomUUID()},
+  });
+  setFormBusy(uploadForm, true);
+  notice("upload-message", "正在计算文件校验值…");
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    const upload = await json<{id: string; upload_url: string; headers: Record<string, string>}>("/uploads", bearer,
+      post({filename: file.name, content_type: contentType, size_bytes: file.size, sha256}));
+    notice("upload-message", "正在上传原文件…");
+    const target = new URL(upload.upload_url, location.origin);
+    if (target.pathname !== "/api/v1/upload-data/" + upload.id) throw new ApiError(400, "上传地址无效。");
+    const uploaded = await fetch(target.pathname + target.search, {method: "PUT", headers: upload.headers, body: file, signal});
+    if (!uploaded.ok) throw new ApiError(uploaded.status, "上传失败，请重试。");
+    notice("upload-message", "正在确认素材…");
+    const video = await json<Video>("/videos", bearer, post({
+      upload_id: upload.id, title: String(form.get("title") ?? "").trim() || file.name,
+      source_kind: suffix === "mp4" ? "video" : "subtitle", processing_options: options,
+    }));
+    uploadForm.reset();
+    element<HTMLDetailsElement>("upload-panel").open = false;
+    notice("upload-message", "");
+    navigate(video.id);
+  } catch (error) {
+    if (!signal.aborted) notice("upload-message", errorMessage(error), true);
+  } finally {
+    setFormBusy(uploadForm, false);
+  }
+});
+
+openForm.addEventListener("submit", event => {
+  event.preventDefault();
+  navigate(element<HTMLInputElement>("video-id").value.trim().toLowerCase());
+});
+searchForm.addEventListener("submit", event => {
+  event.preventDefault();
+  if (!current) return;
+  current.query = keyword.value.trim();
+  void loadTranscript(current, false);
+});
+nextPage.addEventListener("click", () => { if (current?.cursor) void loadTranscript(current, true); });
+selectChapters.addEventListener("click", async () => {
+  const view = current;
+  if (!view?.version) return;
+  selectChapters.disabled = true;
+  try {
+    await json<Video>("/videos/" + view.id + "/versions/" + view.version + "/processing-options", view.token, {
+      method: "PUT", body: JSON.stringify({processing_options: ["chapters"]}), signal: view.controller.signal,
+    });
+    queueRefresh(view);
+  } catch (error) {
+    if (view === current) notice("chapters-message", errorMessage(error), true);
+  } finally {
+    selectChapters.disabled = false;
+  }
+});
+element("sync").addEventListener("click", () => {
+  if (!current) return;
+  current.chaptersLoaded = false;
+  current.summaryLoaded = false;
+  queueRefresh(current);
+  if (product(current, "transcript").status === "available") void loadTranscript(current, false);
+});
+signOut.addEventListener("click", () => showSession(""));
+window.addEventListener("popstate", () => {
+  if (token) openVideo(new URL(location.href).searchParams.get("video") ?? "");
+});
+
+player.addEventListener("loadedmetadata", () => {
+  if (!current) return;
+  if (current.seekMS !== undefined) player.currentTime = seekTime(current.seekMS, player.duration);
+  if (current.resumePlayback) {
+    current.resumePlayback = false;
+    void player.play().catch(() => {});
+  }
+});
+player.addEventListener("seeked", () => { if (current && !player.error) current.seekMS = undefined; });
+player.addEventListener("error", () => {
+  if (!current || !player.hasAttribute("src")) return;
+  if (!current.playbackRetry) {
+    current.playbackRetry = true;
+    current.seekMS ??= player.currentTime * 1000;
+    current.resumePlayback = !player.paused;
+    void loadPlayback(current);
+    return;
+  }
+  player.removeAttribute("src");
+  player.hidden = true;
+  playerPlaceholder.hidden = false;
+  notice("player-message", "原视频加载失败。可刷新后重试。", true);
+});
+
+showSession(token);

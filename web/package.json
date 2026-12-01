@@ -1,0 +1,12 @@
+{
+  "name": "video-assistant-workspace",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

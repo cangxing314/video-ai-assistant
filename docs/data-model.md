@@ -1,6 +1,6 @@
 # 数据模型与一致性规则
 
-Go 迁移命令按编号应用增量。当前已包含初始结构、合集与导入、任务调度、文字稿摘要、[补选](../backend/migrations/000005_processing_option_additions.up.sql)和[模型用量](../backend/migrations/000006_model_usage.up.sql)。已有 Compose 准备库登记 000001 后应用后续增量。命令和验证入口见 [Go 后端](../backend/README.md)。
+Go 迁移命令按编号应用增量。当前已包含初始结构、合集与导入、任务调度、文字稿摘要、[补选](../backend/migrations/000005_processing_option_additions.up.sql)、[模型用量](../backend/migrations/000006_model_usage.up.sql)和[素材工作区](../backend/migrations/000007_video_workspace.up.sql)。已有 Compose 准备库登记 000001 后应用后续增量。命令和验证入口见 [Go 后端](../backend/README.md)。
 
 产品范围以 [v0.5](architecture-v0.5.md) 为准，一致性规则沿用 [v0.4](architecture-v0.4.md)。已执行的初始化迁移作为基线，新增实体使用后续迁移。
 
@@ -38,6 +38,8 @@ active_version_id、active_run_id等环状指针避免循环外键，由Go事务
 `transcript_summaries` 保存简短的模型正文及其来源信息。`version_id` 和 `input_key` 组合唯一。同一版本和输入键复用已保存的结果，文字稿或模型配置变更形成新记录。读取或写入前核对当前有效用户、素材归属和文字稿，模型请求在事务外执行。
 
 `version_processing_options` 以版本和选项为主键，和原确认快照合并成当前阶段计划。`model_call_reservations` 以任务尝试 ID 作为本地模型调用 ID。`usage_events` 每个预占、状态最多记一条事件。预占、过期和结算事务由同一个额度锁串行化，单次 HTTP 请求在事务外执行。
+
+`video_chapter_outlines` 按素材版本保存章节、生成器版本和原字幕引用。章节与任务终态一起提交，文字稿片段的 ID 仍由字幕入库决定。`video_progress_heads` 串行分配同一素材版本的序号，`video_progress_events` 按该序号保存任务状态和补选变化。状态与进度事件同事务提交，重连从 MySQL 按序读取。
 
 ## 合集、导入与固定源文件
 

@@ -36,7 +36,10 @@ type Transaction interface {
 
 const duplicateKey = 1062
 
-func ReadLatestForVersion(ctx context.Context, tx *sql.Tx, ownerID, versionID string) (Result, error) {
+func ReadLatestForVersion(ctx context.Context, tx interface {
+	transcript.Reader
+	rowReader
+}, ownerID, versionID string) (Result, error) {
 	segments, err := transcript.ReadSegments(ctx, tx, ownerID, versionID)
 	if err != nil {
 		return Result{}, err

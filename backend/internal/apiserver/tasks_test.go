@@ -270,11 +270,21 @@ func TestSubtitleSegmentsRollBackWithAttempt(t *testing.T) {
 	assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM artifacts")
 	wantTaskStatus(t, handler, taskURL, token, "running")
 	dbExec(t, db, "DROP TRIGGER fail_attempt_update")
+	dbExec(t, db, `CREATE TRIGGER fail_progress_insert BEFORE INSERT ON video_progress_events FOR EACH ROW
+		SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test progress event failure'`)
+	if err := repo.Finish(t.Context(), *attempt, result); err == nil || !strings.Contains(err.Error(), "test progress event failure") {
+		t.Fatalf("expected progress persistence to fail the same transaction, got %v", err)
+	}
+	assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM segments")
+	assertSQLCount(t, db, 2, "SELECT COUNT(*) FROM video_progress_events")
+	wantTaskStatus(t, handler, taskURL, token, "running")
+	dbExec(t, db, "DROP TRIGGER fail_progress_insert")
 	if err := repo.Finish(t.Context(), *attempt, result); err != nil {
 		t.Fatal(err)
 	}
 	wantTaskStatus(t, handler, taskURL, token, "succeeded")
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM segments")
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM video_progress_events WHERE seq = 3")
 }
 
 func TestExpiredWorkerCannotPublishAfterRecoveryOrCancellation(t *testing.T) {

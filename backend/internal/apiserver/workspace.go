@@ -1,0 +1,26 @@
+package apiserver
+
+import (
+	"io/fs"
+	"net/http"
+)
+
+// WithWorkspace serves the browser client from the API origin. Only the public
+// entry point and built assets are exposed from the supplied directory.
+func WithWorkspace(api http.Handler, files fs.FS) http.Handler {
+	router := http.NewServeMux()
+	for path, name := range map[string]string{
+		"/{$}": "index.html", "/workspace/styles.css": "styles.css",
+		"/workspace/app.js": "dist/app.js", "/workspace/protocol.js": "dist/protocol.js",
+	} {
+		router.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+			http.ServeFileFS(w, r, files, name)
+		})
+	}
+	router.Handle("/", api)
+	return router
+}

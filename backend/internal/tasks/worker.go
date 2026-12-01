@@ -171,6 +171,10 @@ func (w *Worker) process(ctx context.Context, attempt Attempt) Outcome {
 	if attempt.Stage == StageSummary {
 		return w.processSummary(ctx, attempt)
 	}
+	if attempt.Stage == StageChapters {
+		// The chapter outline is built from the version's transcript in the completion transaction.
+		return Outcome{}
+	}
 	if attempt.Stage != StagePrepare {
 		return Outcome{ErrorCode: "UNSUPPORTED_STAGE"}
 	}

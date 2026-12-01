@@ -11,6 +11,8 @@ go run ./cmd/api -migrate-only
 go run ./cmd/api
 ```
 
+完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索和进度页。已有数据库需先运行迁移应用 `000007`。页面入口与操作见 [素材工作区](../web/README.md)。
+
 服务启动后，从另一个终端查看数据库就绪状态。
 
 ```powershell

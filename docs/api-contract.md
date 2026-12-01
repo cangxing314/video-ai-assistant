@@ -29,7 +29,13 @@
 
 `GET /videos/{video_id}` 的 `transcript` 返回版本 ID、片段数和文字状态。有活动版本时读取该版本，首次导入使用导入版本。可用时返回已知来源 `subtitle_file`、`embedded_subtitle` 或 `asr`。有语言或模型记录时同时返回，多语言用 `languages` 列表。
 
-文字状态为 `pending`、`available`、`unavailable`、`failed` 或 `cancelled`。不可用原因包括 `no_speech`、`no_audio_track`、`asr_not_configured` 和 `no_subtitle`。失败保留任务错误码。字幕片段就绪后，检索能力仍以索引发布为准。
+文字状态为 `pending`、`available`、`unavailable`、`failed` 或 `cancelled`。不可用原因包括 `no_speech`、`no_audio_track`、`asr_not_configured` 和 `no_subtitle`。失败保留任务错误码。文字稿搜索在字幕片段就绪后即可使用，语义检索依赖索引发布。
+
+`GET /videos/{video_id}/transcript` 按当前版本的片段序号分页。每段包含稳定的 `id`、`ordinal`、`start_ms`、`end_ms` 和纯文本 `text`。时间范围用原素材的毫秒时间轴。版本尚无片段时返回 `items: []`，具体处理状态见素材详情。
+
+每页默认 20 条，最多 100 条。把响应中的 `next_cursor` 用于下一次请求，到最后一页时该字段为 `null`。游标绑定账号、素材和版本。版本切换时使用旧游标会返回 `409 VERSION_CHANGED`，此时重新读取第一页。响应使用 `Cache-Control: no-store`。
+
+传 `q` 可在当前文字稿里找包含关键词的片段，例如 `?q=预习&limit=20`。查询忽略字母大小写，区分重音，`%` 和 `_` 按字面匹配。关键词最多 120 个字符，首尾空白会去除，空关键词返回普通分页。命中沿用原序号与时间范围。翻页时传入同一个关键词，换词时从第一页开始。
 
 ## 读取已保存摘要
 
@@ -37,11 +43,23 @@
 
 接口只读 MySQL。未保存匹配摘要、素材已删除或归其他用户所有时，统一返回 `404 NOT_FOUND`。
 
+## 素材工作区
+
+- `GET /videos/{video_id}/playback` 返回当前版本的 `version_id`、同源相对播放 `url` 与 `expires_at`。授权有效期为 15 分钟，每次 GET 或 HEAD 重新核对归属、账号状态和版本。范围请求成功返回 `206 Partial Content`；超出文件范围返回 `416`。授权失效或仅上传字幕时返回 `404`。媒体响应使用 `Cache-Control: private, no-store`。
+- `GET /videos/{video_id}/chapters` 返回已保存的当前版本章节。每章包含稳定 ID、标题、起止毫秒和一到三个带原文片段 ID 的摘录。生成器 `transcript-outline/v1` 根据原时间轴与停顿划分章节。没有已保存章节时返回 `404`。
+- `GET /videos/{video_id}` 在已有可见版本时返回 `products`。播放、文字稿、摘要、章节、要点、问答索引、画面证据和图文笔记各自记录状态。已建任务时提供 `task_id`，存在阻塞或失败原因时提供 `reason`。`planned` 表示已选择、依赖已满足，仍未有可执行任务或可读结果。已保存且匹配当前输入的产物显示为 `available`。
+
+### 处理进度
+
+`GET /videos/{video_id}/progress` 接受 Bearer 授权并返回 SSE。无游标的连接收到 `progress.ready`，其 ID 指向当时的进度序号。客户端同时用素材详情读取当前快照。带 `Last-Event-ID` 重连时，服务按顺序补发之后已提交的 `task.changed` 和 `options.changed`。处理 SSE 帧时按 `version_id:seq` 记录最后一个已收到的 ID。一次连接最长 45 秒，空闲时发送心跳。
+
+素材版本更换时，已建立的连接收到 `progress.reset`。已过期版本的游标在重连时返回 `409 VERSION_CHANGED`。这两种情况都清除游标并重新读取当前快照。已确认任务由 Worker 独立执行，浏览器关闭或断线不影响任务。
+
 ## 处理计划
 
 素材详情的 `processing_plan` 与 `transcript` 对应同一版本。`stages` 给出阶段及其前置条件，`depends_on` 指明依赖的阶段，`requires` 指明所需输入 `transcript` 或 `video`。新确认的版本随处理选项保存计划快照。只保存过选项的旧版本会按原选项返回计划预览。
 
-摘要、要点、章节和索引构建各自依赖有效文字稿。索引发布依赖已核验的构建，图文笔记加入章节与画面证据阶段。确认时投递 `ingest_prepare`。选了摘要并且已配置文本模型时，准备结束后会投递 `summary`。`task_ids` 返回当前版本的任务。要点、章节和问答索引的前置条件见 `processing_plan`。
+摘要、要点、章节和索引构建各自依赖有效文字稿。索引发布依赖已核验的构建，图文笔记加入章节与画面证据阶段。确认时投递 `ingest_prepare`。文字稿入库后分别投递已选择且具备依赖的摘要和章节。`task_ids` 返回当前版本的任务。
 
 `PUT /videos/{video_id}/versions/{version_id}/processing-options` 接收 `processing_options`，可在当前版本补选产物并返回更新后的素材。相同选项可以重复提交，原有任务和入库文字稿可复用。版本已切换时返回 `409 VERSION_CHANGED`。未启用文本模型时可以先补选，配置后重试同一请求即可生成摘要任务。
 
@@ -51,7 +69,7 @@
 
 - 合集成员按 position 分页。重命名与移动要求当前 revision，过期返回 409。移动时填写目标成员及其新的后继，后继为 null 表示移到末尾。成员增减和实际重排更新 revision。移出成员只改变合集关系。
 - `POST /collections/{collection_id}/import-batches` 注册 1 至 10 项并保留请求顺序。上传 ID 必须互异、归当前用户所有且未被直接确认或其他批次使用。批次注册、整批确认和逐项确认携带 `Idempotency-Key`，同一键与请求重放返回原资源的当前状态。重复上传 ID 返回 409。
-- 整批确认依次尝试接受其中符合条件的项，各项独立提交。如果上传尚未完成，该项保留 `awaiting_upload`，可在完成传输后发起新的确认请求。无效输入记录具体失败，其余项继续。确认和取消都返回逐项状态，通过批次详情轮询恢复。进度事件随工作区接入。
+- 整批确认依次尝试接受其中符合条件的项，各项独立提交。如果上传尚未完成，该项保留 `awaiting_upload`，可在完成传输后发起新的确认请求。无效输入记录具体失败，其余项继续。确认和取消都返回逐项状态，通过批次详情轮询恢复。已确认的单项也可在素材工作区订阅进度。
 - 单文件和批次明细都会返回 `task_ids`。可查询 `GET /tasks/{task_id}`，取消使用 `POST /tasks/{task_id}/cancel`。已失败任务可以用 `Idempotency-Key` 发起重试，复用原任务 ID 并建立新的投递记录。
 - 批次只取消未完成的当前项，重复取消具有相同效果。已接受的处理项通过 task_ids 定位失败阶段并重试。因源文件非法导致的确认失败，重新上传并新建导入项。
 
@@ -77,7 +95,6 @@ Python → Go：search_transcript、get_context、get_frames、inspect_frame、g
 
 依据[v0.4架构](architecture-v0.4.md)，对应功能开发前补齐OpenAPI与内部Schema：
 
-- 素材详情按摘要、章节、文本索引、视觉与笔记返回能力/产物状态，不能只用一个ready。独立字幕明确无原视频画面能力。
 - 笔记生成选择版本化模板；返回结构化NoteDocument、证据及原始来源链，Markdown是其渲染结果。补充解释明确标注，保存保留revision与生成基线。
 - 任务详情返回阶段/attempt、输入与配置摘要、耗时和失败类别；重跑默认原快照，显式改配置创建新版本。
 - execute/resume增加尝试检查点命名空间、Go已接受的checkpoint_ref、兼容版本与完整检查点回执；旧epoch不能提交新的业务状态。

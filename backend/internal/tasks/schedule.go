@@ -3,7 +3,6 @@ package tasks
 import (
 	"context"
 	"errors"
-	"slices"
 
 	"gorm.io/gorm"
 
@@ -11,11 +10,8 @@ import (
 	"videoassistant/backend/internal/transcript"
 )
 
-// ScheduleSummary runs under the caller's version lock. The task and Outbox commit together.
-func ScheduleSummary(ctx context.Context, tx *gorm.DB, client *summary.Client, owner, version string) error {
-	if client == nil {
-		return nil
-	}
+// ScheduleSelectedOutputs runs under the caller's version lock.
+func ScheduleSelectedOutputs(ctx context.Context, tx *gorm.DB, client *summary.Client, owner, version string) error {
 	var selection struct{ ProcessingConfig, AdditionalOptions []byte }
 	err := tx.Table("video_versions AS vv").Select(`vv.processing_config,
 		(SELECT JSON_ARRAYAGG(o.option_name) FROM version_processing_options o WHERE o.version_id = vv.id) AS additional_options`).
@@ -24,10 +20,13 @@ func ScheduleSummary(ctx context.Context, tx *gorm.DB, client *summary.Client, o
 		return err
 	}
 	plan, err := ReadPlan(selection.ProcessingConfig, selection.AdditionalOptions)
-	if err != nil || plan == nil {
+	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(plan.Stages, func(stage PlannedStage) bool { return stage.Stage == StageSummary }) {
+	if err := scheduleChapters(tx, owner, version, plan); err != nil {
+		return err
+	}
+	if client == nil || !hasStage(plan, StageSummary) {
 		return nil
 	}
 	var count int64

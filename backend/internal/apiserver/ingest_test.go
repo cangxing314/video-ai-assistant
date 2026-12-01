@@ -393,10 +393,10 @@ func putUpload(t *testing.T, handler http.Handler, upload ingest.Upload, data []
 	return recorder
 }
 
-func assertSQLCount(t *testing.T, db *sql.DB, expected int, query string) {
+func assertSQLCount(t *testing.T, db *sql.DB, expected int, query string, args ...any) {
 	t.Helper()
 	var count int
-	if err := db.QueryRow(query).Scan(&count); err != nil || count != expected {
+	if err := db.QueryRow(query, args...).Scan(&count); err != nil || count != expected {
 		t.Fatalf("count = %d, want %d: %v", count, expected, err)
 	}
 }
