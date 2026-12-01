@@ -183,6 +183,26 @@ class ImportContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             validator.validate(note)
 
+    def test_source_evidence_keeps_frame_time_distinct_from_subtitle_interval(self):
+        path = '/api/v1/videos/{video_id}/versions/{version_id}/evidence/{kind}/{evidence_id}'
+        operation = SPEC['paths'][path]['get']
+        self.assertEqual(operation.get('security', SPEC['security']), [{'BearerAuth': []}])
+        self.assertEqual(next(p for p in operation['parameters'] if p['name'] == 'kind')['schema']['enum'],
+                         ['transcript', 'frame'])
+        response = operation['responses']['200']
+        self.assertEqual(response['headers']['Cache-Control']['schema']['const'], 'no-store')
+        validate = validator_for(response['content']['application/json']['schema'])
+        identity = {'video_id': str(uuid4()), 'version_id': str(uuid4()), 'evidence_id': str(uuid4()),
+                    'video_title': '示例', 'sha256': 'a' * 64}
+        cue = {**identity, 'kind': 'transcript', 'start_ms': 0, 'end_ms': 1250, 'text': '原字幕'}
+        frame = {**identity, 'kind': 'frame', 'timestamp_us': 0, 'width': 160, 'height': 90,
+                 'image_url': '/api/v1/videos/' + identity['video_id'] + '/frames/' + identity['evidence_id'] + '/image'}
+        validate.validate(cue)
+        validate.validate(frame)
+        for invalid in ({**cue, 'timestamp_us': 0}, {**frame, 'start_ms': 0}, {**frame, 'kind': 'web'}):
+            with self.assertRaises(ValidationError):
+                validate.validate(invalid)
+
     def test_signed_upload_path_and_media_specific_size_limit(self):
         upload = SPEC['paths']['/api/v1/upload-data/{upload_id}']['put']
         self.assertEqual(upload['security'], [])

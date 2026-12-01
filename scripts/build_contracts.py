@@ -19,6 +19,10 @@ TEXT = {'type': 'string', 'minLength': 1}
 TITLE = {'type': 'string', 'minLength': 1, 'maxLength': 255}
 REVISION = {'type': 'integer', 'minimum': 1}
 SOURCE_KIND = {'enum': ['video', 'subtitle']}
+EVIDENCE_IDENTITY = {
+    'video_id': ID, 'version_id': ID, 'evidence_id': ID, 'video_title': TITLE,
+    'sha256': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'},
+}
 IMPORT_STATUSES = (
     'awaiting_upload', 'queued', 'running', 'retry_wait', 'succeeded',
     'failed', 'cancel_requested', 'cancelled',
@@ -216,6 +220,16 @@ schemas = {
     'AnalysisCreate': obj({'version_id': ID, 'kind': {'enum': ['visual_analysis', 'note']}, 'instruction': {'type': 'string', 'maxLength': 8000}}, ['version_id', 'kind']),
     'RunAccepted': obj({'run_id': ID, 'status': {'enum': ['queued', 'running']}, 'events_url': TEXT}, ['run_id', 'status', 'events_url']),
     'Evidence': obj({'video_id': ID, 'version_id': ID, 'evidence_id': ID, 'start_ms': {'type': 'integer', 'minimum': 0}, 'end_ms': {'type': 'integer', 'minimum': 1}, 'modality': {'enum': ['transcript', 'visual']}, 'excerpt': {'type': 'string'}}, ['video_id', 'version_id', 'evidence_id', 'start_ms', 'end_ms', 'modality']),
+    'OriginalTranscriptEvidence': obj({
+        **EVIDENCE_IDENTITY, 'kind': {'const': 'transcript'}, 'text': {'type': 'string'},
+        'start_ms': {'type': 'integer', 'minimum': 0}, 'end_ms': {'type': 'integer', 'minimum': 1},
+    }, [*EVIDENCE_IDENTITY, 'kind', 'text', 'start_ms', 'end_ms']),
+    'OriginalFrameEvidence': obj({
+        **EVIDENCE_IDENTITY, 'kind': {'const': 'frame'}, 'timestamp_us': {'type': 'integer', 'minimum': 0},
+        'width': {'type': 'integer', 'minimum': 1}, 'height': {'type': 'integer', 'minimum': 1},
+        'image_url': {'type': 'string', 'format': 'uri-reference'},
+    }, [*EVIDENCE_IDENTITY, 'kind', 'timestamp_us', 'width', 'height', 'image_url']),
+    'SourceEvidence': {'oneOf': [ref('OriginalTranscriptEvidence'), ref('OriginalFrameEvidence')]},
     'Run': obj({'id': ID, 'kind': TEXT, 'status': {'enum': ['queued', 'running', 'retry_wait', 'cancel_requested', 'succeeded', 'partially_succeeded', 'failed', 'cancelled', 'timed_out']}, 'result': {'type': ['object', 'null']}, 'usage': {'type': 'object'}, 'evidence': {'type': 'array', 'items': ref('Evidence')}}, ['id', 'kind', 'status', 'evidence']),
     'SearchRequest': obj({'query': {'type': 'string', 'minLength': 1, 'maxLength': 2000}, 'video_ids': {'type': 'array', 'items': ID, 'maxItems': 50}, 'modality': {'enum': ['transcript', 'visual'], 'default': 'transcript'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50, 'default': 10}}, ['query']),
     'SearchResponse': obj({'items': {'type': 'array', 'items': ref('Evidence')}, 'incomplete': {'type': 'boolean'}}, ['items', 'incomplete']),
@@ -308,6 +322,17 @@ def main():
     workspace = '/api/v1/videos/{video_id}'
     no_store = {'Cache-Control': {'schema': {'type': 'string', 'const': 'no-store'}}}
     paths[workspace]['get']['responses']['200']['headers'] = no_store
+    source_evidence = operation(workspace + '/versions/{version_id}/evidence/{kind}/{evidence_id}',
+                                'get', 'getSourceEvidence', 'assets', 'SourceEvidence',
+                                description='Read one original subtitle segment or source frame from an owned current version.')
+    next(parameter for parameter in source_evidence['parameters'] if parameter['name'] == 'kind')['schema'] = {
+        'type': 'string', 'enum': ['transcript', 'frame'],
+    }
+    source_evidence['responses']['200']['headers'] = no_store
+    source_evidence['responses']['404'] = {
+        'description': 'The evidence does not belong to the requested authorized current video version.',
+        'content': {'application/json': {'schema': ref('Error')}},
+    }
     capture_frame = operation(workspace + '/frames', 'post', 'captureFrame', 'assets', 'VideoFrame', 'FrameRequest',
                               description='Capture the decoded source frame at or before the requested millisecond.')
     capture_frame['responses']['200']['headers'] = no_store

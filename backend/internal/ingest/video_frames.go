@@ -124,11 +124,9 @@ func (r *Repository) authorizedFrame(ctx context.Context, owner, video, frame st
 
 func readAuthorizedFrame(db *gorm.DB, owner, video, frame string) (frames.Frame, error) {
 	var record frames.Frame
-	err := db.Table("videos AS v").Select("f.*").
-		Joins("JOIN "+visibleVersionJoin).
-		Joins("JOIN users AS u ON u.id = v.owner_id AND u.status = 'active'").
+	err := ownedCurrentVersion(db, owner, video).Select("f.*").
 		Joins("JOIN video_frames AS f ON f.version_id = vv.id").
-		Where("v.id = ? AND v.owner_id = ? AND v.deleted_at IS NULL AND f.id = ?", video, owner, frame).
+		Where("f.id = ?", frame).
 		Take(&record).Error
 	return record, found(err)
 }

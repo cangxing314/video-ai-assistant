@@ -93,6 +93,12 @@
 - 单文件和批次明细都会返回 `task_ids`。可查询 `GET /tasks/{task_id}`，取消使用 `POST /tasks/{task_id}/cancel`。已失败任务可以用 `Idempotency-Key` 发起重试，复用原任务 ID 并建立新的投递记录。
 - 批次只取消未完成的当前项，重复取消具有相同效果。已接受的处理项通过 task_ids 定位失败阶段并重试。因源文件非法导致的确认失败，重新上传并新建导入项。
 
+## 回查原始视频证据
+
+`GET /videos/{video_id}/versions/{version_id}/evidence/{kind}/{evidence_id}` 按素材 ID、当前版本 ID、证据类型和稳定证据 ID 读取原始证据。响应包含素材标题及内容的 SHA-256。字幕使用 `kind=transcript`，返回保存的原文和原时间轴的 `start_ms`、`end_ms`。截图使用 `kind=frame`，返回实际帧时间 `timestamp_us`、宽高和受 Bearer 保护的 JPEG 地址。
+
+查询同时检查账号状态、素材归属、删除状态、当前版本与证据身份。两个素材处在相同时间点时，各自保留独立引用。证据身份不匹配、版本已切换或素材不可访问时返回 `404 NOT_FOUND`。响应使用 `Cache-Control: no-store`。
+
 ## 问答与SSE
 
 准备基线的会话绑定当前视频版本。提问创建独立 run，同会话只允许一个活动 run。重复或冲突请求通过幂等和 CONVERSATION_BUSY 处理。

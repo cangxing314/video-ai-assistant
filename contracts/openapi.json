@@ -1263,6 +1263,97 @@
         ]
       }
     },
+    "/api/v1/videos/{video_id}/versions/{version_id}/evidence/{kind}/{evidence_id}": {
+      "get": {
+        "operationId": "getSourceEvidence",
+        "tags": [
+          "assets"
+        ],
+        "summary": "getSourceEvidence",
+        "description": "Read one original subtitle segment or source frame from an owned current version.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceEvidence"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The evidence does not belong to the requested authorized current video version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "transcript",
+                "frame"
+              ]
+            }
+          },
+          {
+            "name": "evidence_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/videos/{video_id}/frames": {
       "post": {
         "operationId": "captureFrame",
@@ -5135,6 +5226,126 @@
           "modality"
         ],
         "additionalProperties": false
+      },
+      "OriginalTranscriptEvidence": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "evidence_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "video_title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "kind": {
+            "const": "transcript"
+          },
+          "text": {
+            "type": "string"
+          },
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "video_id",
+          "version_id",
+          "evidence_id",
+          "video_title",
+          "sha256",
+          "kind",
+          "text",
+          "start_ms",
+          "end_ms"
+        ],
+        "additionalProperties": false
+      },
+      "OriginalFrameEvidence": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "evidence_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "video_title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "kind": {
+            "const": "frame"
+          },
+          "timestamp_us": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "image_url": {
+            "type": "string",
+            "format": "uri-reference"
+          }
+        },
+        "required": [
+          "video_id",
+          "version_id",
+          "evidence_id",
+          "video_title",
+          "sha256",
+          "kind",
+          "timestamp_us",
+          "width",
+          "height",
+          "image_url"
+        ],
+        "additionalProperties": false
+      },
+      "SourceEvidence": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/OriginalTranscriptEvidence"
+          },
+          {
+            "$ref": "#/components/schemas/OriginalFrameEvidence"
+          }
+        ]
       },
       "Run": {
         "type": "object",
