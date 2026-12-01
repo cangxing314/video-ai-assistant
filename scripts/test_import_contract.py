@@ -150,6 +150,23 @@ class ImportContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             validator.validate({'chapter_id': chapter['chapter_id']})
 
+    def test_frame_analysis_is_bound_to_one_frame_and_preserves_uncertainty(self):
+        path = '/videos/{video_id}/frames/{frame_id}/analyses'
+        validate_request = validator_for(request_schema(path, 'post'))
+        version = str(uuid4())
+        validate_request.validate({'version_id': version, 'kind': 'ocr'})
+        with self.assertRaises(ValidationError):
+            validate_request.validate({'version_id': version, 'kind': 'all'})
+        operation = SPEC['paths']['/api/v1' + path]['get']
+        validator = validator_for(operation['responses']['200']['content']['application/json']['schema'])
+        result = {'model': 'fixture', 'prompt_revision': 1, 'text': '', 'uncertain': False}
+        item = {'task_id': str(uuid4()), 'kind': 'ocr', 'status': 'succeeded', 'result': result}
+        page = {'version_id': version, 'frame_id': str(uuid4()), 'timestamp_us': 400_000, 'items': [item]}
+        validator.validate(page)
+        del result['uncertain']
+        with self.assertRaises(ValidationError):
+            validator.validate(page)
+
     def test_signed_upload_path_and_media_specific_size_limit(self):
         upload = SPEC['paths']['/api/v1/upload-data/{upload_id}']['put']
         self.assertEqual(upload['security'], [])

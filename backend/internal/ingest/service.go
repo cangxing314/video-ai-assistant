@@ -20,6 +20,7 @@ import (
 	"videoassistant/backend/internal/frames"
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/storage"
+	"videoassistant/backend/internal/vision"
 )
 
 const UploadDataPath = "/api/v1/upload-data"
@@ -36,6 +37,7 @@ type Service struct {
 	playbackKey         [sha256.Size]byte
 	ioSlots             chan struct{}
 	frameExtractor      frames.Extractor
+	visionClient        *vision.Client
 	frameSlots          chan struct{}
 }
 
@@ -43,6 +45,7 @@ type Config struct {
 	PublicURL     string
 	ProbeBinary   string
 	FFmpegBinary  string
+	VisionClient  *vision.Client
 	MaxBytes      int64
 	MaxDurationMS int64
 	SigningKey    []byte
@@ -57,6 +60,7 @@ func NewService(repo *Repository, files *storage.Local, config Config) *Service 
 		probeBinary: config.ProbeBinary, maxBytes: config.MaxBytes, maxDurationMS: config.MaxDurationMS,
 		signingKey: key, transcriptCursorKey: cursorKey, playbackKey: playbackKey, ioSlots: make(chan struct{}, 4),
 		frameExtractor: frames.NewExtractor(config.FFmpegBinary), frameSlots: make(chan struct{}, 2),
+		visionClient: config.VisionClient,
 	}
 }
 

@@ -119,8 +119,12 @@ func (s *Service) GetChapterFrames(ctx context.Context, owner, video string) (fr
 }
 
 func (r *Repository) authorizedFrame(ctx context.Context, owner, video, frame string) (frames.Frame, error) {
+	return readAuthorizedFrame(r.db.WithContext(ctx), owner, video, frame)
+}
+
+func readAuthorizedFrame(db *gorm.DB, owner, video, frame string) (frames.Frame, error) {
 	var record frames.Frame
-	err := r.db.WithContext(ctx).Table("videos AS v").Select("f.*").
+	err := db.Table("videos AS v").Select("f.*").
 		Joins("JOIN "+visibleVersionJoin).
 		Joins("JOIN users AS u ON u.id = v.owner_id AND u.status = 'active'").
 		Joins("JOIN video_frames AS f ON f.version_id = vv.id").

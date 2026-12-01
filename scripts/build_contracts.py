@@ -141,6 +141,21 @@ schemas = {
     'ChapterFrames': obj({
         'version_id': ID, 'generator': TEXT, 'items': {'type': 'array', 'minItems': 1, 'items': ref('ChapterFrame')},
     }, ['version_id', 'generator', 'items']),
+    'FrameAnalysisRequest': obj({
+        'version_id': ID, 'kind': {'enum': ['ocr', 'describe']},
+    }, ['version_id', 'kind']),
+    'FrameAnalysisResult': obj({
+        'model': TEXT, 'prompt_revision': REVISION, 'text': {'type': 'string'}, 'uncertain': {'type': 'boolean'},
+    }, ['model', 'prompt_revision', 'text', 'uncertain']),
+    'FrameAnalysis': obj({
+        'task_id': ID, 'kind': {'enum': ['ocr', 'describe']},
+        'status': {'enum': ['queued', 'running', 'retry_wait', 'succeeded', 'failed', 'cancel_requested', 'cancelled']},
+        'error_code': TEXT, 'result': ref('FrameAnalysisResult'),
+    }, ['task_id', 'kind', 'status']),
+    'FrameAnalysisPage': obj({
+        'version_id': ID, 'frame_id': ID, 'timestamp_us': {'type': 'integer', 'minimum': 0},
+        'items': {'type': 'array', 'maxItems': 2, 'items': ref('FrameAnalysis')},
+    }, ['version_id', 'frame_id', 'timestamp_us', 'items']),
     'ProductState': obj({
         'status': {'enum': ['available', 'pending', 'waiting', 'queued', 'running', 'retry_wait',
                             'cancel_requested', 'failed', 'cancelled', 'unavailable', 'not_selected', 'planned', 'stale']},
@@ -289,6 +304,18 @@ def main():
     chapter_frames = operation(workspace + '/chapter-frames', 'get', 'getChapterFrames', 'assets', 'ChapterFrames',
                                description='Read auto-selected source frames or per-chapter omission reasons.')
     chapter_frames['responses']['200']['headers'] = no_store
+    frame_analyses = workspace + '/frames/{frame_id}/analyses'
+    analysis_start = operation(frame_analyses, 'post', 'startFrameAnalysis', 'assets', 'FrameAnalysis',
+                               'FrameAnalysisRequest', status=202,
+                               description='Queue single-frame OCR or description and reuse an identical model input.')
+    analysis_start['responses']['202']['headers'] = no_store
+    analysis_start['responses']['503'] = {'description': 'No vision model is configured.',
+                                        'content': {'application/json': {'schema': ref('Error')}}}
+    analysis_start['responses']['409'] = {'description': 'The requested version is no longer current.',
+                                        'content': {'application/json': {'schema': ref('Error')}}}
+    analysis_list = operation(frame_analyses, 'get', 'getFrameAnalyses', 'assets', 'FrameAnalysisPage',
+                              description='Read the latest result or task status for each single-frame analysis kind.')
+    analysis_list['responses']['200']['headers'] = no_store
     for suffix, name, schema, description in (
         ('chapters', 'getVideoChapters', 'ChapterOutline', 'Read the saved chapter outline for the current video version.'),
         ('playback', 'getPlaybackGrant', 'PlaybackGrant', 'Authorize a native player to read the current MP4 for 15 minutes.'),

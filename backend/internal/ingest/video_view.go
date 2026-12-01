@@ -50,7 +50,7 @@ func (r *Repository) readVideoView(ctx context.Context, tx *gorm.DB, owner, id s
 			(SELECT JSON_ARRAYAGG(o.option_name) FROM version_processing_options o WHERE o.version_id = vv.id) AS additional_options,
 			(SELECT JSON_ARRAYAGG(JSON_OBJECT('id', p.id, 'stage', p.stage, 'status', p.status, 'error_code', p.error_code,
 				'created_at', DATE_FORMAT(p.created_at, '%Y-%m-%d %H:%i:%s.%f'))) FROM processing_tasks p
-				WHERE p.version_id = vv.id AND p.owner_id = v.owner_id AND p.stage <> ?) AS other_tasks,
+				WHERE p.version_id = vv.id AND p.owner_id = v.owner_id AND p.stage NOT IN (?, ?)) AS other_tasks,
 			COALESCE(JSON_LENGTH(m.metadata, '$.audio_tracks') = 0, FALSE) AS no_audio_tracks,
 			EXISTS (SELECT 1 FROM video_version_sources s JOIN upload_intents u ON u.id = s.upload_id AND u.owner_id = s.owner_id
 				WHERE s.version_id = vv.id AND s.video_id = v.id AND s.owner_id = v.owner_id
@@ -62,7 +62,7 @@ func (r *Repository) readVideoView(ctx context.Context, tx *gorm.DB, owner, id s
 				AND ib.version_id = ip.version_id AND ib.modality = ip.modality
 				WHERE ip.version_id = vv.id AND ip.modality = 'transcript' AND ib.status = 'verified' AND ib.execution_epoch = 0
 				AND JSON_UNQUOTE(JSON_EXTRACT(ib.manifest, '$.owner_id')) = v.owner_id) AS has_published_index,
-			(SELECT COUNT(*) FROM segments s WHERE s.version_id = vv.id AND s.modality = 'transcript') AS segment_count`, tasks.StagePrepare).
+			(SELECT COUNT(*) FROM segments s WHERE s.version_id = vv.id AND s.modality = 'transcript') AS segment_count`, tasks.StagePrepare, tasks.StageFrameAnalysis).
 		Joins(`LEFT JOIN `+visibleVersionJoin).
 		Joins(`LEFT JOIN processing_tasks AS t ON t.version_id = vv.id AND t.owner_id = v.owner_id AND t.stage = ?`, tasks.StagePrepare).
 		Joins(`LEFT JOIN artifacts AS a ON a.version_id = vv.id AND a.kind = 'source_verified' AND a.logical_key = 'original'`).

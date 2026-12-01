@@ -65,11 +65,15 @@
 
 `GET /videos/{video_id}/chapter-frames` 按章节顺序返回已保存的自动选图。每章关联一个授权帧，或给出略过原因 `no_frame`、`near_duplicate` 或 `sampling_limit`。每章最多取样三处，最多覆盖 48 章。章节数超过预算时，采样均匀覆盖时间轴首尾。选图复用相同原帧时间的截图记录。
 
+`POST /videos/{video_id}/frames/{frame_id}/analyses` 接收 `version_id` 和 `kind`。值 `ocr` 提取可见文字，值 `describe` 解释画面。任务只发送该授权帧的 JPEG。相同帧、操作及模型输入复用任务。未配置视觉模型时返回 `503 VISION_MODEL_NOT_CONFIGURED`。
+
+`GET /videos/{video_id}/frames/{frame_id}/analyses` 返回该帧 ID、实际时间和两种操作各自最新的状态或结果。OCR 无文字时可返回空正文，不清晰或存在不确定观察时返回 `uncertain: true`。两种结果均以单张截图为观察范围。
+
 ## 处理计划
 
 素材详情的 `processing_plan` 与 `transcript` 对应同一版本。`stages` 给出阶段及其前置条件，`depends_on` 指明依赖的阶段，`requires` 指明所需输入 `transcript` 或 `video`。新确认的版本随处理选项保存计划快照。只保存过选项的旧版本会按原选项返回计划预览。
 
-摘要、要点、章节和索引构建各自依赖有效文字稿。索引发布依赖已核验的构建，图文笔记加入章节与画面证据阶段。确认时投递 `ingest_prepare`。文字稿入库后分别投递已选择且具备依赖的摘要和章节。`task_ids` 返回当前版本的任务。
+摘要、要点、章节和索引构建各自依赖有效文字稿。索引发布依赖已核验的构建，图文笔记加入章节与画面证据阶段。确认时投递 `ingest_prepare`。文字稿入库后分别投递已选择且具备依赖的摘要和章节。`task_ids` 返回当前版本的产物任务。单帧分析任务在帧接口中列出。
 
 `PUT /videos/{video_id}/versions/{version_id}/processing-options` 接收 `processing_options`，可在当前版本补选产物并返回更新后的素材。相同选项可以重复提交，原有任务和入库文字稿可复用。版本已切换时返回 `409 VERSION_CHANGED`。未启用文本模型时可以先补选，配置后重试同一请求即可生成摘要任务。
 

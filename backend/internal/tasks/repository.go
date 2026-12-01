@@ -13,6 +13,7 @@ import (
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/modelquota"
 	"videoassistant/backend/internal/summary"
+	"videoassistant/backend/internal/vision"
 )
 
 const (
@@ -78,6 +79,7 @@ type Outcome struct {
 	ASR              *ASRSource
 	Summary          *summary.Draft
 	ChapterFrames    []chapterFrameDraft
+	FrameAnalysis    *vision.Result
 }
 
 type ASRSource struct {
@@ -126,17 +128,22 @@ func CreateInitial(tx *gorm.DB, owner, version, digest string) error {
 }
 
 func enqueueStage(tx *gorm.DB, owner, version, stage, digest string) error {
+	_, err := createStage(tx, owner, version, stage, digest)
+	return err
+}
+
+func createStage(tx *gorm.DB, owner, version, stage, digest string) (string, error) {
 	task, event := uuid.NewString(), uuid.NewString()
 	if err := tx.Table("processing_tasks").Create(map[string]any{
 		"id": task, "owner_id": owner, "version_id": version, "stage": stage,
 		"config_sha256": digest, "dispatch_id": event,
 	}).Error; err != nil {
-		return err
+		return "", err
 	}
 	if err := insertEvent(tx, task, version, event); err != nil {
-		return err
+		return "", err
 	}
-	return recordTaskProgress(tx, version, task)
+	return task, recordTaskProgress(tx, version, task)
 }
 
 func insertEvent(tx *gorm.DB, task, version, event string) error {
@@ -185,7 +192,7 @@ func (r *Repository) Claim(ctx context.Context, delivery Delivery, lease time.Du
 		attempt := Attempt{Delivery: delivery, ID: uuid.NewString(), Stage: task.Stage, Epoch: task.ExecutionEpoch + 1,
 			OwnerID: task.OwnerID, VersionID: task.VersionID, SourceKey: source.SourceKey, ContentType: source.ContentType, Digest: source.Digest, Size: source.Size,
 			DurationMS: source.DurationMS}
-		if task.Stage == StageSummary {
+		if task.Stage == StageSummary || task.Stage == StageFrameAnalysis {
 			attempt.InputKey = task.ConfigSHA256
 		}
 		if task.Stage == StagePrepare && source.ContentType == "video/mp4" {
@@ -231,7 +238,8 @@ func (r *Repository) Renew(ctx context.Context, attempt Attempt, lease time.Dura
 func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcome) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		ownerActive := true
-		if attempt.Stage == StageSummary || attempt.Stage == StageChapters || attempt.Stage == StageVisualEvidence || attempt.Stage == StagePrepare {
+		if attempt.Stage == StageSummary || attempt.Stage == StageChapters || attempt.Stage == StageVisualEvidence ||
+			attempt.Stage == StageFrameAnalysis || attempt.Stage == StagePrepare {
 			// 与取消和补选使用相同的加锁顺序。
 			err := idempotency.LockOwner(tx, attempt.OwnerID)
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -251,7 +259,7 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 			return ErrLeaseLost
 		}
 		if task.Stage != attempt.Stage || task.OwnerID != attempt.OwnerID || task.VersionID != attempt.VersionID ||
-			(task.Stage == StageSummary && task.ConfigSHA256 != attempt.InputKey) {
+			((task.Stage == StageSummary || task.Stage == StageFrameAnalysis) && task.ConfigSHA256 != attempt.InputKey) {
 			return ErrLeaseLost
 		}
 		source, err := sourceFor(tx, task)
@@ -272,6 +280,9 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 		}
 		if task.Stage == StageVisualEvidence {
 			return finishVisualEvidence(ctx, tx, task, now, source, outcome)
+		}
+		if task.Stage == StageFrameAnalysis {
+			return finishFrameAnalysis(tx, task, now, outcome)
 		}
 		for _, cue := range outcome.SubtitleCues {
 			if source.DurationMS == nil || cue.StartMS < 0 || cue.EndMS <= cue.StartMS || cue.EndMS > *source.DurationMS {
@@ -388,7 +399,7 @@ func sourceFor(tx *gorm.DB, task taskRow) (sourceRow, error) {
 		return sourceRow{}, notFound(err)
 	}
 	source := sourceRow{DeletedAt: video.DeletedAt}
-	if video.DeletedAt != nil || task.Stage == StageSummary || task.Stage == StageChapters {
+	if video.DeletedAt != nil || task.Stage == StageSummary || task.Stage == StageChapters || task.Stage == StageFrameAnalysis {
 		return source, nil
 	}
 	// A missing binding is handled by the worker as a permanent input error.

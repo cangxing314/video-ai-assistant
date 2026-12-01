@@ -26,6 +26,7 @@ import (
 	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/tasks"
+	"videoassistant/backend/internal/vision"
 	"videoassistant/backend/migrations"
 )
 
@@ -97,6 +98,10 @@ func run(ctx context.Context, envFile, role string, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+		visionClient, err := vision.ConfiguredClient(envFile)
+		if err != nil {
+			return err
+		}
 		repo = repo.WithSummaryPlanner(summarizer)
 		server := asynq.NewServer(options, asynq.Config{
 			Concurrency: cfg.IngestConcurrency, Queues: map[string]int{tasks.QueueName: 1},
@@ -105,7 +110,7 @@ func run(ctx context.Context, envFile, role string, logger *slog.Logger) error {
 		mux := asynq.NewServeMux()
 		worker := tasks.NewWorker(repo, files, logger, ingest.InspectSubtitle,
 			ingest.NewMP4Inspector(cfg.ProbeBinary, cfg.FFmpegBinary, transcriber)).
-			WithSummaryClient(summarizer).WithFrameExtractor(frames.NewExtractor(cfg.FFmpegBinary))
+			WithSummaryClient(summarizer).WithFrameExtractor(frames.NewExtractor(cfg.FFmpegBinary)).WithVisionClient(visionClient)
 		mux.Handle(tasks.EventType, worker)
 		if err := server.Start(mux); err != nil {
 			return err

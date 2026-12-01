@@ -1,4 +1,5 @@
 import {readEvents, seekTime, timeLabel} from "./protocol.js";
+import {frameAnalysisControls, type FrameAnalysis} from "./frame-analysis.js";
 
 type Product = {status: string; reason?: string};
 type Video = {
@@ -87,7 +88,8 @@ async function apiResponse(path: string, bearer: string, init: RequestInit): Pro
   if (response.ok) return response;
   if (response.status === 401 && bearer && bearer === token) showSession("", "登录已失效，请重新登录。");
   const body = await response.json().catch(() => null);
-  const message = response.status === 404 ? "素材或产物不可访问。" : body?.error?.message ?? "请求失败，请重试。";
+  const explanation = body?.error?.code === "VISION_MODEL_NOT_CONFIGURED" ? "尚未配置视觉模型。" : body?.error?.message;
+  const message = response.status === 404 ? "素材或产物不可访问。" : explanation ?? "请求失败，请重试。";
   throw new ApiError(response.status, message);
 }
 
@@ -424,6 +426,17 @@ async function loadFrames(view: View, capture?: CapturedFrame) {
       item.append(timeMarker(view, position, position), image);
       frameList.append(item);
       const path = "/videos/" + view.id + "/frames/" + frame.id + "/image";
+      const analyses = "/videos/" + view.id + "/frames/" + frame.id + "/analyses";
+      item.append(frameAnalysisControls({
+        list: () => json<{items: FrameAnalysis[]}>(analyses, view.token, {signal: view.controller.signal}),
+        start: kind => json<FrameAnalysis>(analyses, view.token, {
+          method: "POST", body: JSON.stringify({version_id: version, kind}), signal: view.controller.signal,
+        }),
+        retry: id => json("/tasks/" + id + "/retry", view.token, {
+          method: "POST", headers: {"Idempotency-Key": crypto.randomUUID()}, signal: view.controller.signal,
+        }),
+        active, statusText: status => statuses[status] ?? status, errorText: errorMessage,
+      }));
       void apiResponse(path, view.token, {signal: view.controller.signal}).then(response => response.blob()).then(blob => {
         if (!active()) return;
         image.src = URL.createObjectURL(blob);

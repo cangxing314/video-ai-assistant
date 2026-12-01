@@ -28,6 +28,7 @@ import (
 	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/tasks"
+	"videoassistant/backend/internal/vision"
 	"videoassistant/backend/migrations"
 )
 
@@ -96,9 +97,14 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 	if err != nil {
 		return err
 	}
+	visionClient, err := vision.ConfiguredClient(envFile)
+	if err != nil {
+		return err
+	}
 	uploadService := ingest.NewService(ingest.NewRepository(db).WithSummaryPlanner(planner), fileStore, ingest.Config{
 		PublicURL: cfg.PublicURL, ProbeBinary: cfg.ProbeBinary, SigningKey: cfg.SigningKey,
 		FFmpegBinary: cfg.FFmpegBinary,
+		VisionClient: visionClient,
 		MaxBytes:     cfg.MaxVideoBytes, MaxDurationMS: cfg.MaxVideoDurationMS,
 	})
 	gin.SetMode(gin.ReleaseMode)

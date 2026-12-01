@@ -17,6 +17,7 @@ import (
 	"videoassistant/backend/internal/frames"
 	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/summary"
+	"videoassistant/backend/internal/vision"
 )
 
 const QueueName = "ingest"
@@ -105,6 +106,7 @@ type Worker struct {
 	inspectMP4      func(context.Context, string, []MediaTrack) Outcome
 	summarizer      *summary.Client
 	frameExtractor  frames.Extractor
+	visionClient    *vision.Client
 }
 
 func NewWorker(repo *Repository, files *storage.Local, logger *slog.Logger, inspectSubtitle func(io.Reader, string) Outcome,
@@ -122,6 +124,12 @@ func (w *Worker) WithSummaryClient(client *summary.Client) *Worker {
 func (w *Worker) WithFrameExtractor(extractor frames.Extractor) *Worker {
 	configured := *w
 	configured.frameExtractor = extractor
+	return &configured
+}
+
+func (w *Worker) WithVisionClient(client *vision.Client) *Worker {
+	configured := *w
+	configured.visionClient = client
 	return &configured
 }
 
@@ -186,6 +194,9 @@ func (w *Worker) process(ctx context.Context, attempt Attempt) Outcome {
 	}
 	if attempt.Stage == StageVisualEvidence {
 		return w.processVisualEvidence(ctx, attempt)
+	}
+	if attempt.Stage == StageFrameAnalysis {
+		return w.processFrameAnalysis(ctx, attempt)
 	}
 	if attempt.Stage != StagePrepare {
 		return Outcome{ErrorCode: "UNSUPPORTED_STAGE"}

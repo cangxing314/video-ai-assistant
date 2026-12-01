@@ -12,6 +12,7 @@ func WithWorkspace(api http.Handler, files fs.FS) http.Handler {
 	for path, name := range map[string]string{
 		"/{$}": "index.html", "/workspace/styles.css": "styles.css",
 		"/workspace/app.js": "dist/app.js", "/workspace/protocol.js": "dist/protocol.js",
+		"/workspace/frame-analysis.js": "dist/frame-analysis.js",
 	} {
 		router.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-cache")

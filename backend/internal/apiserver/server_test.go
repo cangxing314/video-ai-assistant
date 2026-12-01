@@ -29,6 +29,7 @@ import (
 	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/tasks"
+	"videoassistant/backend/internal/vision"
 	"videoassistant/backend/migrations"
 )
 
@@ -289,6 +290,11 @@ func testHandler(t *testing.T, sqlDB *sql.DB, output io.Writer, files *storage.L
 
 func testHandlerWithPlanner(t *testing.T, sqlDB *sql.DB, output io.Writer, files *storage.Local, client *summary.Client) http.Handler {
 	t.Helper()
+	return testHandlerWithModels(t, sqlDB, output, files, client, nil)
+}
+
+func testHandlerWithModels(t *testing.T, sqlDB *sql.DB, output io.Writer, files *storage.Local, client *summary.Client, visual *vision.Client) http.Handler {
+	t.Helper()
 	db := testGORM(t, sqlDB)
 	key := []byte("fixture-signing-key-for-collection-tests")
 	authService, err := auth.NewService(auth.NewRepository(db), key)
@@ -298,7 +304,7 @@ func testHandlerWithPlanner(t *testing.T, sqlDB *sql.DB, output io.Writer, files
 	var importService *ingest.Service
 	if files != nil {
 		importService = ingest.NewService(ingest.NewRepository(db).WithSummaryPlanner(client), files, ingest.Config{
-			PublicURL: "http://127.0.0.1:8080", SigningKey: key, ProbeBinary: "ffprobe",
+			PublicURL: "http://127.0.0.1:8080", SigningKey: key, ProbeBinary: "ffprobe", VisionClient: visual,
 			MaxBytes: 524288000, MaxDurationMS: 1800000,
 		})
 	}

@@ -8,6 +8,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"videoassistant/backend/internal/frames"
+	"videoassistant/backend/internal/ingest"
+	"videoassistant/backend/internal/vision"
 )
 
 func (s *server) captureFrame(c *gin.Context) {
@@ -92,4 +94,55 @@ func (s *server) frameImage(c *gin.Context) {
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("ETag", `"`+digest+`"`)
 	http.ServeContent(c.Writer, c.Request, "frame.jpg", time.Time{}, file)
+}
+
+func (s *server) startFrameAnalysis(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	video, ok := pathID(c, "video_id")
+	if !ok {
+		return
+	}
+	frame, ok := pathID(c, "frame_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		VersionID string      `json:"version_id"`
+		Kind      vision.Kind `json:"kind"`
+	}
+	if !decodeJSON(c, &input) {
+		return
+	}
+	version, ok := validateID(c, "version_id", input.VersionID)
+	if !ok {
+		return
+	}
+	result, err := s.ingest.StartFrameAnalysis(c.Request.Context(), c.GetString(ownerIDKey), video, version, frame, input.Kind)
+	if errors.Is(err, ingest.ErrVisionNotConfigured) {
+		problem(c, http.StatusServiceUnavailable, "VISION_MODEL_NOT_CONFIGURED", err.Error(), nil)
+		return
+	}
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, result)
+}
+
+func (s *server) listFrameAnalyses(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	video, ok := pathID(c, "video_id")
+	if !ok {
+		return
+	}
+	frame, ok := pathID(c, "frame_id")
+	if !ok {
+		return
+	}
+	result, err := s.ingest.ListFrameAnalyses(c.Request.Context(), c.GetString(ownerIDKey), video, frame)
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
 }

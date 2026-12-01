@@ -79,6 +79,10 @@ func TestManualScreenshotTracksOriginalFrameBeforeTranscript(t *testing.T) {
 	}
 	imagePath := path + "/" + middle.ID + "/image"
 	wantStatus(t, request(handler, "GET", imagePath, other, "", nil), 404)
+	noModel := request(handler, "POST", path+"/"+middle.ID+"/analyses", token, "",
+		map[string]string{"version_id": version, "kind": "ocr"})
+	wantStatus(t, noModel, 503)
+	wantCode(t, noModel, "VISION_MODEL_NOT_CONFIGURED")
 	image := request(handler, "GET", imagePath, token, "", nil)
 	wantStatus(t, image, 200)
 	body := image.Body.Bytes()
