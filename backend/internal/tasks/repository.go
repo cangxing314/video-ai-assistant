@@ -65,6 +65,7 @@ type Attempt struct {
 	ContentType string
 	Digest      string
 	Size        int64
+	DurationMS  *int64
 	// nil 表示旧版本尚未保存轨道清单，空列表表示已确认没有字幕轨。
 	SubtitleTracks []MediaTrack
 }
@@ -76,6 +77,7 @@ type Outcome struct {
 	EmbeddedSubtitle *MediaTrack
 	ASR              *ASRSource
 	Summary          *summary.Draft
+	ChapterFrames    []chapterFrameDraft
 }
 
 type ASRSource struct {
@@ -181,11 +183,12 @@ func (r *Repository) Claim(ctx context.Context, delivery Delivery, lease time.Du
 			return changeStatus(tx, task, "cancelled", "", map[string]any{"cancel_requested": true})
 		}
 		attempt := Attempt{Delivery: delivery, ID: uuid.NewString(), Stage: task.Stage, Epoch: task.ExecutionEpoch + 1,
-			OwnerID: task.OwnerID, VersionID: task.VersionID, SourceKey: source.SourceKey, ContentType: source.ContentType, Digest: source.Digest, Size: source.Size}
+			OwnerID: task.OwnerID, VersionID: task.VersionID, SourceKey: source.SourceKey, ContentType: source.ContentType, Digest: source.Digest, Size: source.Size,
+			DurationMS: source.DurationMS}
 		if task.Stage == StageSummary {
 			attempt.InputKey = task.ConfigSHA256
 		}
-		if source.ContentType == "video/mp4" {
+		if task.Stage == StagePrepare && source.ContentType == "video/mp4" {
 			attempt.SubtitleTracks, err = readSubtitleTracks(tx, task.VersionID, source)
 			if err != nil {
 				return err
@@ -228,7 +231,7 @@ func (r *Repository) Renew(ctx context.Context, attempt Attempt, lease time.Dura
 func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcome) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		ownerActive := true
-		if attempt.Stage == StageSummary || attempt.Stage == StageChapters || attempt.Stage == StagePrepare {
+		if attempt.Stage == StageSummary || attempt.Stage == StageChapters || attempt.Stage == StageVisualEvidence || attempt.Stage == StagePrepare {
 			// 与取消和补选使用相同的加锁顺序。
 			err := idempotency.LockOwner(tx, attempt.OwnerID)
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -266,6 +269,9 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 		}
 		if task.Stage == StageChapters {
 			return finishChapters(ctx, tx, task, now)
+		}
+		if task.Stage == StageVisualEvidence {
+			return finishVisualEvidence(ctx, tx, task, now, source, outcome)
 		}
 		for _, cue := range outcome.SubtitleCues {
 			if source.DurationMS == nil || cue.StartMS < 0 || cue.EndMS <= cue.StartMS || cue.EndMS > *source.DurationMS {

@@ -12,18 +12,14 @@ import (
 
 // ScheduleSelectedOutputs runs under the caller's version lock.
 func ScheduleSelectedOutputs(ctx context.Context, tx *gorm.DB, client *summary.Client, owner, version string) error {
-	var selection struct{ ProcessingConfig, AdditionalOptions []byte }
-	err := tx.Table("video_versions AS vv").Select(`vv.processing_config,
-		(SELECT JSON_ARRAYAGG(o.option_name) FROM version_processing_options o WHERE o.version_id = vv.id) AS additional_options`).
-		Where("vv.id = ?", version).Take(&selection).Error
-	if err != nil {
-		return err
-	}
-	plan, err := ReadPlan(selection.ProcessingConfig, selection.AdditionalOptions)
+	plan, err := readVersionPlan(tx, version)
 	if err != nil {
 		return err
 	}
 	if err := scheduleChapters(tx, owner, version, plan); err != nil {
+		return err
+	}
+	if err := scheduleVisualEvidence(tx, owner, version, plan); err != nil {
 		return err
 	}
 	if client == nil || !hasStage(plan, StageSummary) {
@@ -42,4 +38,15 @@ func ScheduleSelectedOutputs(ctx context.Context, tx *gorm.DB, client *summary.C
 		return err
 	}
 	return enqueueStage(tx, owner, version, StageSummary, input.Key)
+}
+
+func readVersionPlan(tx *gorm.DB, version string) (*ProcessingPlan, error) {
+	var selection struct{ ProcessingConfig, AdditionalOptions []byte }
+	err := tx.Table("video_versions AS vv").Select(`vv.processing_config,
+		(SELECT JSON_ARRAYAGG(o.option_name) FROM version_processing_options o WHERE o.version_id = vv.id) AS additional_options`).
+		Where("vv.id = ?", version).Take(&selection).Error
+	if err != nil {
+		return nil, err
+	}
+	return ReadPlan(selection.ProcessingConfig, selection.AdditionalOptions)
 }

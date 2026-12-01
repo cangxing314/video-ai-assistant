@@ -57,6 +57,20 @@ func (s *server) listFrames(c *gin.Context) {
 	c.JSON(http.StatusOK, page)
 }
 
+func (s *server) getChapterFrames(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	video, ok := pathID(c, "video_id")
+	if !ok {
+		return
+	}
+	result, err := s.ingest.GetChapterFrames(c.Request.Context(), c.GetString(ownerIDKey), video)
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 func (s *server) frameImage(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	video, ok := pathID(c, "video_id")

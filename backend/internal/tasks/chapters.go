@@ -68,7 +68,14 @@ func finishChapters(ctx context.Context, tx *gorm.DB, task taskRow, now time.Tim
 		task.VersionID, ChapterGenerator, string(marshalJSON(chapters))).Error; err != nil {
 		return err
 	}
-	return finishSucceeded(tx, task, now)
+	if err := finishSucceeded(tx, task, now); err != nil {
+		return err
+	}
+	plan, err := readVersionPlan(tx, task.VersionID)
+	if err != nil {
+		return err
+	}
+	return scheduleVisualEvidence(tx, task.OwnerID, task.VersionID, plan)
 }
 
 // Input is a private copy of the immutable version transcript. The chapter

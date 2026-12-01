@@ -1464,6 +1464,57 @@
         ]
       }
     },
+    "/api/v1/videos/{video_id}/chapter-frames": {
+      "get": {
+        "operationId": "getChapterFrames",
+        "tags": [
+          "assets"
+        ],
+        "summary": "getChapterFrames",
+        "description": "Read auto-selected source frames or per-chapter omission reasons.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChapterFrames"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/videos/{video_id}/chapters": {
       "get": {
         "operationId": "getVideoChapters",
@@ -4047,6 +4098,74 @@
         },
         "required": [
           "version_id",
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "ChapterFrame": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "chapter_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "frame": {
+                "$ref": "#/components/schemas/VideoFrame"
+              }
+            },
+            "required": [
+              "chapter_id",
+              "frame"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "chapter_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "reason": {
+                "enum": [
+                  "sampling_limit",
+                  "no_frame",
+                  "near_duplicate"
+                ]
+              }
+            },
+            "required": [
+              "chapter_id",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ChapterFrames": {
+        "type": "object",
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generator": {
+            "type": "string",
+            "minLength": 1
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/ChapterFrame"
+            }
+          }
+        },
+        "required": [
+          "version_id",
+          "generator",
           "items"
         ],
         "additionalProperties": false

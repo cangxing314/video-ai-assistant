@@ -63,6 +63,8 @@
 
 `GET /videos/{video_id}/frames` 返回当前版本最近保存的最多 20 张截图。`GET /videos/{video_id}/frames/{frame_id}/image` 使用 Bearer 授权读取 JPEG 并禁止缓存，读取时重新检查账号、素材归属及当前版本。
 
+`GET /videos/{video_id}/chapter-frames` 按章节顺序返回已保存的自动选图。每章关联一个授权帧，或给出略过原因 `no_frame`、`near_duplicate` 或 `sampling_limit`。每章最多取样三处，最多覆盖 48 章。章节数超过预算时，采样均匀覆盖时间轴首尾。选图复用相同原帧时间的截图记录。
+
 ## 处理计划
 
 素材详情的 `processing_plan` 与 `transcript` 对应同一版本。`stages` 给出阶段及其前置条件，`depends_on` 指明依赖的阶段，`requires` 指明所需输入 `transcript` 或 `video`。新确认的版本随处理选项保存计划快照。只保存过选项的旧版本会按原选项返回计划预览。

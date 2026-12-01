@@ -20,6 +20,7 @@ import (
 
 	"videoassistant/backend/internal/asr"
 	"videoassistant/backend/internal/config"
+	"videoassistant/backend/internal/frames"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/modelquota"
 	"videoassistant/backend/internal/storage"
@@ -103,7 +104,8 @@ func run(ctx context.Context, envFile, role string, logger *slog.Logger) error {
 		})
 		mux := asynq.NewServeMux()
 		worker := tasks.NewWorker(repo, files, logger, ingest.InspectSubtitle,
-			ingest.NewMP4Inspector(cfg.ProbeBinary, cfg.FFmpegBinary, transcriber)).WithSummaryClient(summarizer)
+			ingest.NewMP4Inspector(cfg.ProbeBinary, cfg.FFmpegBinary, transcriber)).
+			WithSummaryClient(summarizer).WithFrameExtractor(frames.NewExtractor(cfg.FFmpegBinary))
 		mux.Handle(tasks.EventType, worker)
 		if err := server.Start(mux); err != nil {
 			return err

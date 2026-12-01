@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
 
+	"videoassistant/backend/internal/frames"
 	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/summary"
 )
@@ -103,16 +104,24 @@ type Worker struct {
 	inspectSubtitle func(io.Reader, string) Outcome
 	inspectMP4      func(context.Context, string, []MediaTrack) Outcome
 	summarizer      *summary.Client
+	frameExtractor  frames.Extractor
 }
 
 func NewWorker(repo *Repository, files *storage.Local, logger *slog.Logger, inspectSubtitle func(io.Reader, string) Outcome,
 	inspectMP4 func(context.Context, string, []MediaTrack) Outcome) *Worker {
-	return &Worker{repo: repo, files: files, logger: logger, inspectSubtitle: inspectSubtitle, inspectMP4: inspectMP4}
+	return &Worker{repo: repo, files: files, logger: logger, inspectSubtitle: inspectSubtitle, inspectMP4: inspectMP4,
+		frameExtractor: frames.NewExtractor("")}
 }
 
 func (w *Worker) WithSummaryClient(client *summary.Client) *Worker {
 	configured := *w
 	configured.summarizer = client
+	return &configured
+}
+
+func (w *Worker) WithFrameExtractor(extractor frames.Extractor) *Worker {
+	configured := *w
+	configured.frameExtractor = extractor
 	return &configured
 }
 
@@ -174,6 +183,9 @@ func (w *Worker) process(ctx context.Context, attempt Attempt) Outcome {
 	if attempt.Stage == StageChapters {
 		// The chapter outline is built from the version's transcript in the completion transaction.
 		return Outcome{}
+	}
+	if attempt.Stage == StageVisualEvidence {
+		return w.processVisualEvidence(ctx, attempt)
 	}
 	if attempt.Stage != StagePrepare {
 		return Outcome{ErrorCode: "UNSUPPORTED_STAGE"}

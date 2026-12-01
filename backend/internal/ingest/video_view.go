@@ -29,6 +29,7 @@ type videoView struct {
 	NoAudioTracks                 bool
 	HasPlayback, HasChapters      bool
 	HasSummary, HasPublishedIndex bool
+	HasVisualEvidence             bool
 }
 
 func (r *Repository) video(ctx context.Context, owner, id string) (Video, error) {
@@ -55,6 +56,7 @@ func (r *Repository) readVideoView(ctx context.Context, tx *gorm.DB, owner, id s
 				WHERE s.version_id = vv.id AND s.video_id = v.id AND s.owner_id = v.owner_id
 				AND u.confirmed_video_id = v.id AND u.content_type = 'video/mp4' AND u.source_object_key IS NOT NULL) AS has_playback,
 			EXISTS (SELECT 1 FROM video_chapter_outlines c WHERE c.version_id = vv.id) AS has_chapters,
+			EXISTS (SELECT 1 FROM video_chapter_selections c WHERE c.version_id = vv.id) AS has_visual_evidence,
 			EXISTS (SELECT 1 FROM transcript_summaries ts WHERE ts.version_id = vv.id) AS has_summary,
 			EXISTS (SELECT 1 FROM index_publications ip JOIN index_builds ib ON ib.id = ip.build_id
 				AND ib.version_id = ip.version_id AND ib.modality = ip.modality
@@ -192,13 +194,27 @@ func (view videoView) productStates(video Video, byStage map[string]stageTask, s
 	if indexState.Status == "planned" && byStage["build_transcript_index"].ID != "" && byStage["build_transcript_index"].Status != "succeeded" {
 		indexState = state("build_transcript_index", false, true, false)
 	}
+	chapters := state(tasks.StageChapters, view.HasChapters, true, false)
+	visual := state(tasks.StageVisualEvidence, view.HasVisualEvidence, true, true)
+	if visual.Status == "planned" && !view.HasChapters {
+		visual = waitingFor(chapters, "chapters")
+	}
 	return map[string]ProductState{
 		"playback": playback, "transcript": transcriptState, "summary": summaryState,
-		"chapters":         state(tasks.StageChapters, view.HasChapters, true, false),
+		"chapters":         chapters,
 		"key_points":       state("key_points", false, true, false),
 		"qa_index":         indexState,
-		"visual_evidence":  state("collect_visual_evidence", false, true, true),
+		"visual_evidence":  visual,
 		"illustrated_note": state("illustrated_note", false, true, true),
+	}
+}
+
+func waitingFor(dependency ProductState, name string) ProductState {
+	switch dependency.Status {
+	case "failed", "cancelled", "unavailable", "stale":
+		return ProductState{Status: "unavailable", Reason: name + "_required"}
+	default:
+		return ProductState{Status: "waiting", Reason: name + "_pending"}
 	}
 }
 

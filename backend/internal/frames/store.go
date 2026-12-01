@@ -26,12 +26,24 @@ type Transaction interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-// Save must be called while holding the video's version lock. Repeated
+type Prepared struct {
+	TimestampUS   int64
+	SHA256        string
+	Width, Height int
+}
+
+func Prepare(ctx context.Context, files *storage.Local, sample Sample) (Prepared, error) {
+	prepared := Prepared{TimestampUS: sample.TimestampUS, SHA256: fmt.Sprintf("%x", sha256.Sum256(sample.JPEG)),
+		Width: sample.Width, Height: sample.Height}
+	return prepared, files.StoreFrame(ctx, prepared.SHA256, sample.JPEG)
+}
+
+// Publish must be called while holding the video's version lock. Repeated
 // capture of the same presentation timestamp reuses the original image.
-func Save(ctx context.Context, tx Transaction, files *storage.Local, version string, sample Sample) (Frame, error) {
-	frame := Frame{VersionID: version, TimestampUS: sample.TimestampUS}
+func Publish(ctx context.Context, tx Transaction, version string, prepared Prepared) (Frame, error) {
+	frame := Frame{VersionID: version, TimestampUS: prepared.TimestampUS}
 	err := tx.QueryRowContext(ctx, `SELECT id, sha256, width, height FROM video_frames
-		WHERE version_id = ? AND timestamp_us = ? FOR UPDATE`, version, sample.TimestampUS).
+		WHERE version_id = ? AND timestamp_us = ? FOR UPDATE`, version, frame.TimestampUS).
 		Scan(&frame.ID, &frame.SHA256, &frame.Width, &frame.Height)
 	if err == nil {
 		return frame, nil
@@ -40,11 +52,8 @@ func Save(ctx context.Context, tx Transaction, files *storage.Local, version str
 		return Frame{}, err
 	}
 	frame.ID = uuid.NewString()
-	frame.SHA256 = fmt.Sprintf("%x", sha256.Sum256(sample.JPEG))
-	frame.Width, frame.Height = sample.Width, sample.Height
-	if err := files.StoreFrame(ctx, frame.SHA256, sample.JPEG); err != nil {
-		return Frame{}, err
-	}
+	frame.SHA256 = prepared.SHA256
+	frame.Width, frame.Height = prepared.Width, prepared.Height
 	_, err = tx.ExecContext(ctx, `INSERT INTO video_frames
 		(id, version_id, timestamp_us, sha256, width, height) VALUES (?, ?, ?, ?, ?, ?)`,
 		frame.ID, version, frame.TimestampUS, frame.SHA256, frame.Width, frame.Height)

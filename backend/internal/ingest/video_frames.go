@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 
@@ -50,6 +51,10 @@ func (s *Service) CaptureFrame(ctx context.Context, owner, video, version string
 	if err != nil {
 		return frames.Frame{}, err
 	}
+	prepared, err := frames.Prepare(ctx, s.files, sample)
+	if err != nil {
+		return frames.Frame{}, err
+	}
 	var frame frames.Frame
 	err = s.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := idempotency.LockOwner(tx, owner); err != nil {
@@ -62,7 +67,7 @@ func (s *Service) CaptureFrame(ctx context.Context, owner, video, version string
 		if current != source {
 			return ErrVersionChanged
 		}
-		frame, err = frames.Save(ctx, tx.Statement.ConnPool, s.files, version, sample)
+		frame, err = frames.Publish(ctx, tx.Statement.ConnPool, version, prepared)
 		return err
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return frame, err
@@ -93,6 +98,24 @@ func (s *Service) OpenFrame(ctx context.Context, owner, video, frame string) (*o
 		return nil, "", ErrNotFound
 	}
 	return file, record.SHA256, err
+}
+
+func (s *Service) GetChapterFrames(ctx context.Context, owner, video string) (frames.ChapterSelections, error) {
+	var row struct {
+		VersionID, Generator string
+		Items                []byte
+	}
+	err := s.repo.db.WithContext(ctx).Table("videos AS v").Select("vv.id AS version_id, c.generator, c.items").
+		Joins("JOIN "+visibleVersionJoin).
+		Joins("JOIN users AS u ON u.id = v.owner_id AND u.status = 'active'").
+		Joins("JOIN video_chapter_selections AS c ON c.version_id = vv.id").
+		Where("v.id = ? AND v.owner_id = ? AND v.deleted_at IS NULL", video, owner).Take(&row).Error
+	if err != nil {
+		return frames.ChapterSelections{}, found(err)
+	}
+	result := frames.ChapterSelections{VersionID: row.VersionID, Generator: row.Generator}
+	err = json.Unmarshal(row.Items, &result.Items)
+	return result, err
 }
 
 func (r *Repository) authorizedFrame(ctx context.Context, owner, video, frame string) (frames.Frame, error) {

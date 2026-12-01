@@ -132,6 +132,15 @@ schemas = {
     'FramePage': obj({
         'version_id': ID, 'items': {'type': 'array', 'maxItems': 20, 'items': ref('VideoFrame')},
     }, ['version_id', 'items']),
+    'ChapterFrame': {
+        'oneOf': [
+            obj({'chapter_id': ID, 'frame': ref('VideoFrame')}, ['chapter_id', 'frame']),
+            obj({'chapter_id': ID, 'reason': {'enum': ['sampling_limit', 'no_frame', 'near_duplicate']}}, ['chapter_id', 'reason']),
+        ],
+    },
+    'ChapterFrames': obj({
+        'version_id': ID, 'generator': TEXT, 'items': {'type': 'array', 'minItems': 1, 'items': ref('ChapterFrame')},
+    }, ['version_id', 'generator', 'items']),
     'ProductState': obj({
         'status': {'enum': ['available', 'pending', 'waiting', 'queued', 'running', 'retry_wait',
                             'cancel_requested', 'failed', 'cancelled', 'unavailable', 'not_selected', 'planned', 'stale']},
@@ -277,6 +286,9 @@ def main():
         'content': {'image/jpeg': {'schema': {'type': 'string', 'format': 'binary'}}},
         'headers': {'Cache-Control': {'schema': {'type': 'string', 'const': 'private, no-store'}}},
     })
+    chapter_frames = operation(workspace + '/chapter-frames', 'get', 'getChapterFrames', 'assets', 'ChapterFrames',
+                               description='Read auto-selected source frames or per-chapter omission reasons.')
+    chapter_frames['responses']['200']['headers'] = no_store
     for suffix, name, schema, description in (
         ('chapters', 'getVideoChapters', 'ChapterOutline', 'Read the saved chapter outline for the current video version.'),
         ('playback', 'getPlaybackGrant', 'PlaybackGrant', 'Authorize a native player to read the current MP4 for 15 minutes.'),

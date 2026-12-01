@@ -140,6 +140,16 @@ class ImportContractTests(unittest.TestCase):
         self.assertEqual(image.get('security', SPEC['security']), [{'BearerAuth': []}])
         self.assertIn('image/jpeg', image['responses']['200']['content'])
 
+    def test_chapter_frame_has_an_image_or_an_omission_reason(self):
+        schema = SPEC['components']['schemas']['ChapterFrame']
+        validator = validator_for(schema)
+        chapter = {'chapter_id': str(uuid4()), 'reason': 'near_duplicate'}
+        validator.validate(chapter)
+        with self.assertRaises(ValidationError):
+            validator.validate({**chapter, 'reason': 'generic'})
+        with self.assertRaises(ValidationError):
+            validator.validate({'chapter_id': chapter['chapter_id']})
+
     def test_signed_upload_path_and_media_specific_size_limit(self):
         upload = SPEC['paths']['/api/v1/upload-data/{upload_id}']['put']
         self.assertEqual(upload['security'], [])

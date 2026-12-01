@@ -23,6 +23,7 @@ func (s *server) registerIngestRoutes(router *gin.Engine, api, collections *gin.
 	api.POST("/videos/:video_id/frames", s.requireAuth, s.captureFrame)
 	api.GET("/videos/:video_id/frames", s.requireAuth, s.listFrames)
 	api.GET("/videos/:video_id/frames/:frame_id/image", s.requireAuth, s.frameImage)
+	api.GET("/videos/:video_id/chapter-frames", s.requireAuth, s.getChapterFrames)
 	router.GET(ingest.PlaybackDataPath+"/:video_id", s.playbackData)
 	router.HEAD(ingest.PlaybackDataPath+"/:video_id", s.playbackData)
 	api.PUT("/videos/:video_id/versions/:version_id/processing-options", s.requireAuth, s.addProcessingOptions)

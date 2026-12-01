@@ -62,6 +62,7 @@ const statuses: Record<string, string> = {
 };
 const reasons: Record<string, string> = {
   video_required: "需要关联视频", transcript_pending: "等待文字稿", transcript_required: "需要可用文字稿",
+  chapters_pending: "等待章节", chapters_required: "需要可用章节",
   summary_model_not_configured: "未配置摘要模型", no_speech: "未检测到有效语音",
   no_audio_track: "原视频没有音轨", asr_not_configured: "未配置语音转写",
   no_subtitle: "原素材没有可用字幕",
@@ -264,6 +265,7 @@ function describe(state: Product): string {
 function renderVideo(view: View, video: Video) {
   const previousVersion = view.version;
   const previousTranscript = product(view, "transcript").status;
+  const previousVisual = product(view, "visual_evidence").status;
   view.video = video;
   view.version = video.transcript?.version_id ?? "";
   if (view.version !== previousVersion) {
@@ -298,6 +300,9 @@ function renderVideo(view: View, video: Video) {
   }
   framePanel.hidden = !playable;
   updateCaptureButton();
+  if (product(view, "visual_evidence").status === "available" && previousVisual !== "available") {
+    view.framesRequested = false;
+  }
   if (playable && !view.framesRequested) void loadFrames(view);
   const transcript = product(view, "transcript");
   const canSearch = transcript.status === "available";

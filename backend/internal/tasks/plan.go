@@ -62,8 +62,8 @@ func PlanIngest(options []string) ProcessingPlan {
 	}
 	if wantNote {
 		plan.Stages = append(plan.Stages,
-			PlannedStage{Stage: "collect_visual_evidence", DependsOn: []string{StageChapters}, Requires: []string{"video"}},
-			PlannedStage{Stage: "illustrated_note", DependsOn: []string{StageChapters, "collect_visual_evidence"}},
+			PlannedStage{Stage: StageVisualEvidence, DependsOn: []string{StageChapters}, Requires: []string{"video"}},
+			PlannedStage{Stage: "illustrated_note", DependsOn: []string{StageChapters, StageVisualEvidence}},
 		)
 	}
 	return plan
