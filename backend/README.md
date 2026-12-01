@@ -11,7 +11,7 @@ go run ./cmd/api -migrate-only
 go run ./cmd/api
 ```
 
-完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索和进度页。已有数据库需先运行迁移应用 `000007`。页面入口与操作见 [素材工作区](../web/README.md)。
+完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索、截图和图文笔记。已有数据库需先运行迁移，应用到 `000011`。页面入口与操作见 [素材工作区](../web/README.md)。
 
 单帧 OCR 和画面解释共享可选的 `VISION_MODEL_BASE_URL`、`VISION_MODEL_API_KEY` 和 `VISION_MODEL_NAME` 配置。API 与 Worker 使用同一组值。Base URL 指向兼容 API 前缀（如 `/v1`），模型需要支持 JPEG 图片输入和 JSON 对象响应。用量通过现有账本预占和结算。 [图像输入协议](https://developers.openai.com/api/docs/guides/images-vision?api-mode=chat)
 

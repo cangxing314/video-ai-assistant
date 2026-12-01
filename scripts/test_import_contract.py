@@ -167,6 +167,22 @@ class ImportContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             validator.validate(page)
 
+    def test_illustrated_note_blocks_require_their_own_evidence_type(self):
+        op = SPEC['paths']['/api/v1/videos/{video_id}/illustrated-note']['get']
+        validator = validator_for(op['responses']['200']['content']['application/json']['schema'])
+        cue = {'id': str(uuid4()), 'modality': 'transcript', 'start_ms': 1_000, 'end_ms': 5_000}
+        frame = {'id': str(uuid4()), 'modality': 'frame', 'timestamp_us': 2_500_125}
+        excerpt = {'id': str(uuid4()), 'kind': 'excerpt', 'text': '课堂原话', 'evidence': cue}
+        image = {'id': str(uuid4()), 'kind': 'image', 'evidence': frame}
+        chapter = {'id': str(uuid4()), 'title': '课堂', 'start_ms': 1_000, 'end_ms': 5_000,
+                   'blocks': [excerpt, image]}
+        note = {'id': str(uuid4()), 'version_id': str(uuid4()), 'revision': 1,
+                'generator': 'illustrated-note/v1', 'title': '示例', 'chapters': [chapter]}
+        validator.validate(note)
+        image['evidence'] = cue
+        with self.assertRaises(ValidationError):
+            validator.validate(note)
+
     def test_signed_upload_path_and_media_specific_size_limit(self):
         upload = SPEC['paths']['/api/v1/upload-data/{upload_id}']['put']
         self.assertEqual(upload['security'], [])

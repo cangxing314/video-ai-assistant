@@ -156,6 +156,31 @@ schemas = {
         'version_id': ID, 'frame_id': ID, 'timestamp_us': {'type': 'integer', 'minimum': 0},
         'items': {'type': 'array', 'maxItems': 2, 'items': ref('FrameAnalysis')},
     }, ['version_id', 'frame_id', 'timestamp_us', 'items']),
+    'IllustratedNoteTranscriptEvidence': obj({
+        'id': ID, 'modality': {'const': 'transcript'},
+        'start_ms': {'type': 'integer', 'minimum': 0}, 'end_ms': {'type': 'integer', 'minimum': 1},
+    }, ['id', 'modality', 'start_ms', 'end_ms']),
+    'IllustratedNoteFrameEvidence': obj({
+        'id': ID, 'modality': {'const': 'frame'}, 'timestamp_us': {'type': 'integer', 'minimum': 0},
+    }, ['id', 'modality', 'timestamp_us']),
+    'IllustratedNoteBlock': {
+        'oneOf': [
+            obj({'id': ID, 'kind': {'const': 'excerpt'}, 'text': TEXT, 'evidence': ref('IllustratedNoteTranscriptEvidence')},
+                ['id', 'kind', 'text', 'evidence']),
+            obj({'id': ID, 'kind': {'const': 'image'}, 'evidence': ref('IllustratedNoteFrameEvidence')},
+                ['id', 'kind', 'evidence']),
+        ],
+    },
+    'IllustratedNoteChapter': obj({
+        'id': ID, 'title': TEXT, 'start_ms': {'type': 'integer', 'minimum': 0},
+        'end_ms': {'type': 'integer', 'minimum': 1},
+        'blocks': {'type': 'array', 'minItems': 1, 'items': ref('IllustratedNoteBlock')},
+        'visual_reason': {'enum': ['sampling_limit', 'no_frame', 'near_duplicate']},
+    }, ['id', 'title', 'start_ms', 'end_ms', 'blocks']),
+    'IllustratedNote': obj({
+        'id': ID, 'version_id': ID, 'generator': TEXT, 'title': TEXT, 'revision': REVISION,
+        'chapters': {'type': 'array', 'minItems': 1, 'items': ref('IllustratedNoteChapter')},
+    }, ['id', 'version_id', 'generator', 'title', 'revision', 'chapters']),
     'ProductState': obj({
         'status': {'enum': ['available', 'pending', 'waiting', 'queued', 'running', 'retry_wait',
                             'cancel_requested', 'failed', 'cancelled', 'unavailable', 'not_selected', 'planned', 'stale']},
@@ -316,6 +341,11 @@ def main():
     analysis_list = operation(frame_analyses, 'get', 'getFrameAnalyses', 'assets', 'FrameAnalysisPage',
                               description='Read the latest result or task status for each single-frame analysis kind.')
     analysis_list['responses']['200']['headers'] = no_store
+    illustrated_note = operation(workspace + '/illustrated-note', 'get', 'getIllustratedNote', 'assets', 'IllustratedNote',
+                                 description='Read the saved source-grounded illustrated note for the current version.')
+    illustrated_note['responses']['200']['headers'] = no_store
+    illustrated_note['responses']['404'] = {'description': 'The video is inaccessible or has no saved note.',
+                                            'content': {'application/json': {'schema': ref('Error')}}}
     for suffix, name, schema, description in (
         ('chapters', 'getVideoChapters', 'ChapterOutline', 'Read the saved chapter outline for the current video version.'),
         ('playback', 'getPlaybackGrant', 'PlaybackGrant', 'Authorize a native player to read the current MP4 for 15 minutes.'),

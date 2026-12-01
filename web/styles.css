@@ -84,6 +84,12 @@ video { object-fit: contain; }
 .frame-analysis > div { display: grid; gap: .6rem; margin-top: .4rem; }
 .frame-analysis button + small { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
 .frame-analysis-text { margin-top: .25rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.note-content section + section { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 1rem; }
+.note-content h3 { font-size: 1.02rem; margin: 0 0 .5rem; }
+.note-content ul { margin: 0; padding: 0; list-style: none; }
+.note-content li + li { margin-top: .65rem; }
+.note-content figure { margin: 0 0 .5rem; }
+.note-content img { display: block; max-width: 100%; max-height: 17rem; border-radius: .45rem; margin-top: .5rem; }
 .product { display: flex; align-items: baseline; gap: .6rem; justify-content: space-between; }
 .product-name { display: grid; font-weight: 600; }
 .product-reason { color: var(--muted); font-weight: 400; font-size: .83rem; overflow-wrap: anywhere; }

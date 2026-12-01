@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
 
 	"videoassistant/backend/internal/frames"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/tasks"
+	"videoassistant/backend/migrations"
 )
 
 func TestChapterFrameWorkerUsesOriginalRangesAndReusesManualFrame(t *testing.T) {
@@ -105,4 +107,66 @@ func TestChapterFrameWorkerUsesOriginalRangesAndReusesManualFrame(t *testing.T) 
 	wantStatus(t, request(handler, "GET", path+"/chapter-frames", other, "", nil), 404)
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM video_chapter_selections")
 	assertSQLCount(t, db, 2, "SELECT COUNT(*) FROM video_frames")
+	noteTask := detail().Products["illustrated_note"]
+	if noteTask.Status != "queued" {
+		t.Fatalf("selection did not enqueue the illustrated note: %+v", noteTask)
+	}
+	notePath := path + "/illustrated-note"
+	wantStatus(t, request(handler, "GET", notePath, token, "", nil), 404)
+	process(noteTask.TaskID)
+	process(noteTask.TaskID)
+	noteResult := request(handler, "GET", notePath, token, "", nil)
+	wantStatus(t, noteResult, 200)
+	note := readResponse[tasks.NoteDocument](t, noteResult)
+	if note.VersionID != version || note.Generator != tasks.NoteGenerator || note.Revision != 1 ||
+		len(note.Chapters) != 2 || detail().Products["illustrated_note"].Status != "available" {
+		t.Fatalf("illustrated note was not published: %+v", note)
+	}
+	for i, chapter := range note.Chapters {
+		if chapter.ID != outline.Items[i].ID || len(chapter.Blocks) != 2 {
+			t.Fatalf("chapter did not preserve its evidence: %+v", chapter)
+		}
+		excerpt, image := chapter.Blocks[0], chapter.Blocks[1]
+		if excerpt.Kind != "excerpt" || excerpt.Evidence.ID != outline.Items[i].KeyPoints[0].SegmentID ||
+			excerpt.Text != outline.Items[i].KeyPoints[0].Text || excerpt.Evidence.StartMS == nil ||
+			image.Kind != "image" || image.Evidence.TimestampUS == nil || image.Evidence.ID != selected.Items[i].Frame.ID ||
+			*image.Evidence.TimestampUS != selected.Items[i].Frame.TimestampUS {
+			t.Fatalf("note blocks refer to the wrong evidence: %+v", chapter.Blocks)
+		}
+	}
+	wantStatus(t, request(handler, "GET", notePath, other, "", nil), 404)
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM video_illustrated_notes")
+}
+
+func TestVisualMigrationsBackfillExistingChaptersAndSelectedFrames(t *testing.T) {
+	db := testDatabase(t)
+	applyMigrationFixtures(t, db, "", "000008_video_frames.up.sql")
+	owner, video, version, upload := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	dbExec(t, db, "INSERT INTO users (id, account, password_hash) VALUES (?, 'visual-migration', 'fixture')", owner)
+	dbExec(t, db, `INSERT INTO videos (id, owner_id, title, source_kind, original_object_key)
+		VALUES (?, ?, 'Legacy', 'video', 'sources/fixture')`, video, owner)
+	dbExec(t, db, `INSERT INTO video_versions (id, video_id, revision, duration_ms, content_sha256, processing_config)
+		VALUES (?, ?, 1, 10000, REPEAT('a', 64), '{"processing_plan":{"stages":[{"stage":"collect_visual_evidence"}]}}')`, version, video)
+	dbExec(t, db, `INSERT INTO upload_intents
+		(id, owner_id, staging_object_key, content_type, size_bytes, content_sha256, expires_at, confirmed_video_id, source_object_key)
+		VALUES (?, ?, 'staging/fixture', 'video/mp4', 20, UNHEX(REPEAT('a', 64)), UTC_TIMESTAMP(6), ?, 'sources/fixture')`,
+		upload, owner, video)
+	dbExec(t, db, "INSERT INTO video_version_sources (version_id, video_id, owner_id, upload_id) VALUES (?, ?, ?, ?)",
+		version, video, owner, upload)
+	dbExec(t, db, "INSERT INTO video_chapter_outlines VALUES (?, 'fixture', JSON_ARRAY())", version)
+	applyMigrationFixtures(t, db, "000008_video_frames.up.sql", "000009_chapter_frames.up.sql")
+	assertTask := func(stage string) {
+		t.Helper()
+		assertSQLCount(t, db, 1, `SELECT COUNT(*) FROM processing_tasks t JOIN outbox_events o
+			ON o.id = t.dispatch_id AND o.aggregate_id = t.id
+			WHERE t.version_id = ? AND t.stage = ? AND t.status = 'queued' AND o.status = 'pending'`, version, stage)
+	}
+	assertTask(tasks.StageVisualEvidence)
+	dbExec(t, db, "INSERT INTO video_chapter_selections VALUES (?, 'fixture', JSON_ARRAY())", version)
+	for range 2 {
+		if err := migrations.Apply(t.Context(), db); err != nil {
+			t.Fatal(err)
+		}
+		assertTask(tasks.StageIllustratedNote)
+	}
 }

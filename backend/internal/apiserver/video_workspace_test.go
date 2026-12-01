@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -224,19 +225,7 @@ func TestVideoProgressAndChaptersSurviveDisconnect(t *testing.T) {
 
 func TestVideoWorkspaceMigrationQueuesChaptersForExistingSelections(t *testing.T) {
 	db := testDatabase(t)
-	for _, name := range []string{
-		"000001_initial.up.sql", "000002_collections_and_imports.up.sql", "000003_task_dispatch.up.sql",
-		"000004_transcript_summaries.up.sql", "000005_processing_option_additions.up.sql", "000006_model_usage.up.sql",
-	} {
-		source, err := os.ReadFile("../../migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		source = []byte(strings.ReplaceAll(string(source), "\r\n", "\n"))
-		dbExec(t, db, string(source))
-		dbExec(t, db, "CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(191) PRIMARY KEY, checksum CHAR(64), dirty BOOLEAN)")
-		dbExec(t, db, "INSERT INTO schema_migrations VALUES (?, ?, FALSE)", name, fmt.Sprintf("%x", sha256.Sum256(source)))
-	}
+	applyMigrationFixtures(t, db, "", "000006_model_usage.up.sql")
 	owner := uuid.NewString()
 	dbExec(t, db, "INSERT INTO users (id, account, password_hash) VALUES (?, 'chapter-migration', 'fixture')", owner)
 	create := func(config string) string {
@@ -263,6 +252,29 @@ func TestVideoWorkspaceMigrationQueuesChaptersForExistingSelections(t *testing.T
 			WHERE t.version_id = ? AND t.stage = 'chapters' AND t.status = 'queued' AND o.status = 'pending'`, version)
 	}
 	assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM processing_tasks WHERE version_id = ?", deselected)
+}
+
+func applyMigrationFixtures(t *testing.T, db *sql.DB, after, through string) {
+	t.Helper()
+	const directory = "../../migrations/"
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbExec(t, db, "CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(191) PRIMARY KEY, checksum CHAR(64), dirty BOOLEAN)")
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".up.sql") || name <= after || name > through {
+			continue
+		}
+		source, err := os.ReadFile(directory + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source = []byte(strings.ReplaceAll(string(source), "\r\n", "\n"))
+		dbExec(t, db, string(source))
+		dbExec(t, db, "INSERT INTO schema_migrations VALUES (?, ?, FALSE)", name, fmt.Sprintf("%x", sha256.Sum256(source)))
+	}
 }
 
 type progressFrame struct{ id, event, data string }

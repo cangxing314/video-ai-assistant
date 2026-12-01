@@ -239,7 +239,7 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		ownerActive := true
 		if attempt.Stage == StageSummary || attempt.Stage == StageChapters || attempt.Stage == StageVisualEvidence ||
-			attempt.Stage == StageFrameAnalysis || attempt.Stage == StagePrepare {
+			attempt.Stage == StageFrameAnalysis || attempt.Stage == StageIllustratedNote || attempt.Stage == StagePrepare {
 			// 与取消和补选使用相同的加锁顺序。
 			err := idempotency.LockOwner(tx, attempt.OwnerID)
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -283,6 +283,9 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 		}
 		if task.Stage == StageFrameAnalysis {
 			return finishFrameAnalysis(tx, task, now, outcome)
+		}
+		if task.Stage == StageIllustratedNote {
+			return finishIllustratedNote(ctx, tx, task, now, outcome)
 		}
 		for _, cue := range outcome.SubtitleCues {
 			if source.DurationMS == nil || cue.StartMS < 0 || cue.EndMS <= cue.StartMS || cue.EndMS > *source.DurationMS {
@@ -399,7 +402,8 @@ func sourceFor(tx *gorm.DB, task taskRow) (sourceRow, error) {
 		return sourceRow{}, notFound(err)
 	}
 	source := sourceRow{DeletedAt: video.DeletedAt}
-	if video.DeletedAt != nil || task.Stage == StageSummary || task.Stage == StageChapters || task.Stage == StageFrameAnalysis {
+	if video.DeletedAt != nil || task.Stage == StageSummary || task.Stage == StageChapters ||
+		task.Stage == StageFrameAnalysis || task.Stage == StageIllustratedNote {
 		return source, nil
 	}
 	// A missing binding is handled by the worker as a permanent input error.

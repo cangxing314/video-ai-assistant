@@ -1663,6 +1663,67 @@
         ]
       }
     },
+    "/api/v1/videos/{video_id}/illustrated-note": {
+      "get": {
+        "operationId": "getIllustratedNote",
+        "tags": [
+          "assets"
+        ],
+        "summary": "getIllustratedNote",
+        "description": "Read the saved source-grounded illustrated note for the current version.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IllustratedNote"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The video is inaccessible or has no saved note.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/videos/{video_id}/chapters": {
       "get": {
         "operationId": "getVideoChapters",
@@ -4431,6 +4492,190 @@
           "frame_id",
           "timestamp_us",
           "items"
+        ],
+        "additionalProperties": false
+      },
+      "IllustratedNoteTranscriptEvidence": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "modality": {
+            "const": "transcript"
+          },
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "modality",
+          "start_ms",
+          "end_ms"
+        ],
+        "additionalProperties": false
+      },
+      "IllustratedNoteFrameEvidence": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "modality": {
+            "const": "frame"
+          },
+          "timestamp_us": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "modality",
+          "timestamp_us"
+        ],
+        "additionalProperties": false
+      },
+      "IllustratedNoteBlock": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "const": "excerpt"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidence": {
+                "$ref": "#/components/schemas/IllustratedNoteTranscriptEvidence"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "text",
+              "evidence"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "const": "image"
+              },
+              "evidence": {
+                "$ref": "#/components/schemas/IllustratedNoteFrameEvidence"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "evidence"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "IllustratedNoteChapter": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "blocks": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/IllustratedNoteBlock"
+            }
+          },
+          "visual_reason": {
+            "enum": [
+              "sampling_limit",
+              "no_frame",
+              "near_duplicate"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "start_ms",
+          "end_ms",
+          "blocks"
+        ],
+        "additionalProperties": false
+      },
+      "IllustratedNote": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generator": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "chapters": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/IllustratedNoteChapter"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "version_id",
+          "generator",
+          "title",
+          "revision",
+          "chapters"
         ],
         "additionalProperties": false
       },

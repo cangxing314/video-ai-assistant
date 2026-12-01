@@ -128,7 +128,10 @@ func finishVisualEvidence(ctx context.Context, tx *gorm.DB, task taskRow, now ti
 		task.VersionID, frames.SelectionGenerator, string(marshalJSON(items))).Error; err != nil {
 		return err
 	}
-	return finishSucceeded(tx, task, now)
+	if err := finishSucceeded(tx, task, now); err != nil {
+		return err
+	}
+	return scheduleIllustratedNote(tx, task.OwnerID, task.VersionID)
 }
 
 func readChapterItems(db *gorm.DB, version string) ([]Chapter, error) {

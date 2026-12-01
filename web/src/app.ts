@@ -15,12 +15,20 @@ type Summary = {version_id: string; summary: string};
 type Playback = {version_id: string; url: string};
 type CapturedFrame = {id: string; timestamp_us: number};
 type FramePage = {version_id: string; items: CapturedFrame[]};
+type NoteBlock =
+  | {kind: "excerpt"; text: string; evidence: {id: string; start_ms: number; end_ms: number}}
+  | {kind: "image"; evidence: {id: string; timestamp_us: number}};
+type NoteDocument = {
+  version_id: string;
+  chapters: {title: string; start_ms: number; end_ms: number; visual_reason?: string; blocks: NoteBlock[]}[];
+};
 type View = {
   id: string; token: string; controller: AbortController; version: string;
   video?: Video; cursor: string | null; query: string; transcriptRequest: number;
   refreshQueued: boolean; refreshing: boolean; playbackLoading: boolean; playbackRetry: boolean;
   seekMS?: number; resumePlayback: boolean; summaryLoaded: boolean; chaptersLoaded: boolean;
   framesRequested: boolean; frameBusy: boolean; frameRequest: number;
+  noteLoaded: boolean;
 };
 
 function element<T extends HTMLElement>(id: string): T {
@@ -49,6 +57,8 @@ const summaryText = element("summary");
 const framePanel = element("frame-panel");
 const frameList = element("frames");
 const captureButton = element<HTMLButtonElement>("capture-frame");
+const noteContent = element("note-content");
+const selectNote = element<HTMLButtonElement>("select-note");
 
 const tokenKey = "video-assistant.token";
 const videoIDPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -64,9 +74,15 @@ const statuses: Record<string, string> = {
 const reasons: Record<string, string> = {
   video_required: "需要关联视频", transcript_pending: "等待文字稿", transcript_required: "需要可用文字稿",
   chapters_pending: "等待章节", chapters_required: "需要可用章节",
+  visual_evidence_pending: "等待章节选图", visual_evidence_required: "需要可用的章节画面",
   summary_model_not_configured: "未配置摘要模型", no_speech: "未检测到有效语音",
   no_audio_track: "原视频没有音轨", asr_not_configured: "未配置语音转写",
   no_subtitle: "原素材没有可用字幕",
+};
+const omittedImages: Record<string, string> = {
+  no_frame: "本章没有可用画面",
+  near_duplicate: "略过与前文近似的画面",
+  sampling_limit: "本章超出选图采样预算",
 };
 const sources: Record<string, string> = {
   subtitle_file: "独立字幕", embedded_subtitle: "内嵌字幕", asr: "语音转写",
@@ -139,7 +155,8 @@ function openVideo(id: string) {
   workspace.hidden = true;
   transcriptList.replaceChildren();
   chaptersList.replaceChildren();
-  clearFrames();
+  clearImages(frameList);
+  clearImages(noteContent);
   summaryText.textContent = "";
   keyword.value = "";
   nextPage.hidden = true;
@@ -154,7 +171,7 @@ function openVideo(id: string) {
     id, token, controller: new AbortController(), version: "", cursor: null, query: "", transcriptRequest: 0,
     refreshQueued: false, refreshing: false, playbackLoading: false, playbackRetry: false,
     resumePlayback: false, summaryLoaded: false, chaptersLoaded: false,
-    framesRequested: false, frameBusy: false, frameRequest: 0,
+    framesRequested: false, frameBusy: false, frameRequest: 0, noteLoaded: false,
   };
   current = view;
   notice("workspace-message", "正在读取素材…");
@@ -283,8 +300,10 @@ function renderVideo(view: View, video: Video) {
     chaptersList.replaceChildren();
     view.framesRequested = false;
     view.frameBusy = false;
+    view.noteLoaded = false;
     ++view.frameRequest;
-    clearFrames();
+    clearImages(frameList);
+    clearImages(noteContent);
   }
   element("video-title").textContent = video.title;
   element("video-meta").textContent = video.duration_ms ? "时长 " + timeLabel(video.duration_ms) : "";
@@ -393,9 +412,21 @@ function timeMarker(view: View, startMS: number, endMS: number): HTMLElement {
   return marker;
 }
 
-function clearFrames() {
-  for (const image of frameList.querySelectorAll("img")) if (image.src.startsWith("blob:")) URL.revokeObjectURL(image.src);
-  frameList.replaceChildren();
+function clearImages(container: HTMLElement) {
+  for (const image of container.querySelectorAll("img")) if (image.src.startsWith("blob:")) URL.revokeObjectURL(image.src);
+  container.replaceChildren();
+}
+
+async function loadFrameImage(view: View, frameID: string, image: HTMLImageElement, active: () => boolean, message: string) {
+  try {
+    const response = await apiResponse("/videos/" + view.id + "/frames/" + frameID + "/image", view.token, {signal: view.controller.signal});
+    const blob = await response.blob();
+    if (!active() || !image.isConnected) return;
+    image.src = URL.createObjectURL(blob);
+    image.hidden = false;
+  } catch (error) {
+    if (active() && image.isConnected) notice(message, errorMessage(error), true);
+  }
 }
 
 function updateCaptureButton() {
@@ -415,7 +446,7 @@ async function loadFrames(view: View, capture?: CapturedFrame) {
       queueRefresh(view);
       return;
     }
-    clearFrames();
+    clearImages(frameList);
     const items = capture ? [capture, ...page.items.filter(frame => frame.id !== capture.id)].slice(0, 20) : page.items;
     for (const frame of items) {
       const position = frame.timestamp_us / 1000;
@@ -425,7 +456,6 @@ async function loadFrames(view: View, capture?: CapturedFrame) {
       image.hidden = true;
       item.append(timeMarker(view, position, position), image);
       frameList.append(item);
-      const path = "/videos/" + view.id + "/frames/" + frame.id + "/image";
       const analyses = "/videos/" + view.id + "/frames/" + frame.id + "/analyses";
       item.append(frameAnalysisControls({
         list: () => json<{items: FrameAnalysis[]}>(analyses, view.token, {signal: view.controller.signal}),
@@ -437,11 +467,7 @@ async function loadFrames(view: View, capture?: CapturedFrame) {
         }),
         active, statusText: status => statuses[status] ?? status, errorText: errorMessage,
       }));
-      void apiResponse(path, view.token, {signal: view.controller.signal}).then(response => response.blob()).then(blob => {
-        if (!active()) return;
-        image.src = URL.createObjectURL(blob);
-        image.hidden = false;
-      }).catch(error => { if (active()) notice("frames-message", errorMessage(error), true); });
+      void loadFrameImage(view, frame.id, image, active, "frames-message");
     }
     notice("frames-message", "");
   } catch (error) {
@@ -531,6 +557,74 @@ function renderContents(view: View) {
   } else if (!view.summaryLoaded) {
     view.summaryLoaded = true;
     void loadContents<Summary>(view, "summary", (result) => { summaryText.textContent = result.summary; });
+  }
+  renderNote(view);
+}
+
+function renderNote(view: View) {
+  const state = product(view, "illustrated_note");
+  selectNote.hidden = state.status !== "not_selected" || product(view, "playback").status !== "available";
+  if (state.status !== "available") {
+    view.noteLoaded = false;
+    clearImages(noteContent);
+    notice("note-message", describe(state));
+  } else if (!view.noteLoaded) {
+    view.noteLoaded = true;
+    void loadNote(view);
+  }
+}
+
+async function loadNote(view: View) {
+  const version = view.version;
+  const active = () => view === current && view.version === version && product(view, "illustrated_note").status === "available";
+  notice("note-message", "正在读取图文笔记…");
+  try {
+    const documentNote = await videoJSON<NoteDocument>(view, "/illustrated-note");
+    if (!active()) return;
+    if (documentNote.version_id !== version) {
+      queueRefresh(view);
+      return;
+    }
+    clearImages(noteContent);
+    for (const chapter of documentNote.chapters) {
+      const section = document.createElement("section");
+      const title = document.createElement("h3");
+      title.append(timeMarker(view, chapter.start_ms, chapter.end_ms), "　", chapter.title);
+      const blocks = document.createElement("ul");
+      section.append(title, blocks);
+      noteContent.append(section);
+      for (const block of chapter.blocks) {
+        const item = document.createElement("li");
+        blocks.append(item);
+        if (block.kind === "excerpt") {
+          const text = document.createElement("p");
+          text.className = "timeline-text";
+          text.textContent = block.text;
+          item.className = "timeline-item";
+          item.append(timeMarker(view, block.evidence.start_ms, block.evidence.end_ms), text);
+        } else {
+          const position = block.evidence.timestamp_us / 1000;
+          const figure = document.createElement("figure");
+          const image = document.createElement("img");
+          image.alt = "章节原帧 " + timeLabel(position);
+          image.hidden = true;
+          figure.append(timeMarker(view, position, position), image);
+          item.append(figure);
+          void loadFrameImage(view, block.evidence.id, image, active, "note-message");
+        }
+      }
+      if (chapter.visual_reason) {
+        const reason = document.createElement("p");
+        reason.className = "meta";
+        reason.textContent = omittedImages[chapter.visual_reason] ?? chapter.visual_reason;
+        section.append(reason);
+      }
+    }
+    notice("note-message", "");
+  } catch (error) {
+    if (!active()) return;
+    view.noteLoaded = false;
+    notice("note-message", errorMessage(error), true);
   }
 }
 
@@ -663,25 +757,28 @@ captureButton.addEventListener("click", async () => {
     }
   }
 });
-selectChapters.addEventListener("click", async () => {
+async function selectProduct(option: string, button: HTMLButtonElement, output: string) {
   const view = current;
   if (!view?.version) return;
-  selectChapters.disabled = true;
+  button.disabled = true;
   try {
     await json<Video>("/videos/" + view.id + "/versions/" + view.version + "/processing-options", view.token, {
-      method: "PUT", body: JSON.stringify({processing_options: ["chapters"]}), signal: view.controller.signal,
+      method: "PUT", body: JSON.stringify({processing_options: [option]}), signal: view.controller.signal,
     });
     queueRefresh(view);
   } catch (error) {
-    if (view === current) notice("chapters-message", errorMessage(error), true);
+    if (view === current) notice(output, errorMessage(error), true);
   } finally {
-    selectChapters.disabled = false;
+    button.disabled = false;
   }
-});
+}
+selectChapters.addEventListener("click", () => selectProduct("chapters", selectChapters, "chapters-message"));
+selectNote.addEventListener("click", () => selectProduct("illustrated_note", selectNote, "note-message"));
 element("sync").addEventListener("click", () => {
   if (!current) return;
   current.chaptersLoaded = false;
   current.summaryLoaded = false;
+  current.noteLoaded = false;
   if (product(current, "playback").status === "available") void loadFrames(current);
   queueRefresh(current);
   if (product(current, "transcript").status === "available") void loadTranscript(current, false);
