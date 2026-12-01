@@ -1316,6 +1316,78 @@
         ]
       }
     },
+    "/api/v1/videos/{video_id}/versions/{version_id}/processing-options": {
+      "put": {
+        "operationId": "addProcessingOptions",
+        "tags": [
+          "assets"
+        ],
+        "summary": "addProcessingOptions",
+        "description": "Add options to the current processing version using its existing transcript.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Video"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The requested version is no longer current.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProcessingOptionsAddition"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/upload-data/{upload_id}": {
       "put": {
         "operationId": "putUploadData",
@@ -2602,6 +2674,18 @@
           "upload_id",
           "title",
           "source_kind"
+        ],
+        "additionalProperties": false
+      },
+      "ProcessingOptionsAddition": {
+        "type": "object",
+        "properties": {
+          "processing_options": {
+            "$ref": "#/components/schemas/ProcessingOptions"
+          }
+        },
+        "required": [
+          "processing_options"
         ],
         "additionalProperties": false
       },

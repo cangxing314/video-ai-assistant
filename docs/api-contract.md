@@ -41,7 +41,9 @@
 
 素材详情的 `processing_plan` 与 `transcript` 对应同一版本。`stages` 给出阶段及其前置条件，`depends_on` 指明依赖的阶段，`requires` 指明所需输入 `transcript` 或 `video`。新确认的版本随处理选项保存计划快照。只保存过选项的旧版本会按原选项返回计划预览。
 
-摘要、要点、章节和索引构建各自依赖有效文字稿。索引发布依赖已核验的构建，图文笔记加入章节与画面证据阶段。当前会投递 `ingest_prepare`，其余阶段通过计划字段展示前置条件。
+摘要、要点、章节和索引构建各自依赖有效文字稿。索引发布依赖已核验的构建，图文笔记加入章节与画面证据阶段。确认时投递 `ingest_prepare`。选了摘要并且已配置文本模型时，准备结束后会投递 `summary`。`task_ids` 返回当前版本的任务。要点、章节和问答索引的前置条件见 `processing_plan`。
+
+`PUT /videos/{video_id}/versions/{version_id}/processing-options` 接收 `processing_options`，可在当前版本补选产物并返回更新后的素材。相同选项可以重复提交，原有任务和入库文字稿可复用。版本已切换时返回 `409 VERSION_CHANGED`。未启用文本模型时可以先补选，配置后重试同一请求即可生成摘要任务。
 
 ## 合集与批量导入
 

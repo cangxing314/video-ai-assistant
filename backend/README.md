@@ -105,6 +105,15 @@ go run ./cmd/summary-preview -owner $ownerId -version $versionId -expect-input-k
 
 登录后，可用素材 ID 请求 `GET /api/v1/videos/{video_id}/summary`。接口返回当前文字稿最近保存的摘要，无匹配记录时返回 `404`。字段见 [读取已保存摘要](../docs/api-contract.md#读取已保存摘要)。
 
+API 和 Worker 使用同一组 `TEXT_MODEL_BASE_URL`、`TEXT_MODEL_NAME` 和可选密钥。导入时勾选摘要后，符合单次输入上限的文字稿入库时会自动派发摘要，结果可从摘要接口读取。已入库的素材可用补选接口复用当前版本的文字稿。更多字段见 [处理计划](../docs/api-contract.md#处理计划)。
+
+摘要 Worker 通过 MySQL 预占额度。使用 `MODEL_MAX_INFLIGHT` 设置全局并发上限，使用 `MODEL_DAILY_TOKENS` 和 `MODEL_USER_DAILY_TOKENS` 设置 UTC 每日 token 额度。响应中断的预占保留供应商请求 ID（如有）和本地调用 ID，按估算量计入预算。在 `backend` 运行以下命令列出待对账用量，并按供应商记录补录实际 token 数。
+
+```powershell
+go run ./cmd/model-usage
+go run ./cmd/model-usage -reservation $reservationId -actual-tokens $confirmedTokens
+```
+
 ## 预览字幕索引输入
 
 字幕入库任务成功后，在 `backend` 目录运行。`$ownerId` 取注册响应里的用户 `id`。批量导入从对应导入项读取 `$versionId`。单文件确认可用返回的任务 ID 在 MySQL 的 `processing_tasks` 表查 `version_id`。

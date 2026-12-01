@@ -26,6 +26,7 @@ import (
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/storage"
+	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/tasks"
 	"videoassistant/backend/migrations"
 )
@@ -90,7 +91,11 @@ func run(ctx context.Context, envFile string, migrationOnly bool, logger *slog.L
 	if err != nil {
 		return fmt.Errorf("open asset storage: %w", err)
 	}
-	uploadService := ingest.NewService(ingest.NewRepository(db), fileStore, ingest.Config{
+	planner, err := summary.ConfiguredClient(envFile)
+	if err != nil {
+		return err
+	}
+	uploadService := ingest.NewService(ingest.NewRepository(db).WithSummaryPlanner(planner), fileStore, ingest.Config{
 		PublicURL: cfg.PublicURL, ProbeBinary: cfg.ProbeBinary, SigningKey: cfg.SigningKey,
 		MaxBytes: cfg.MaxVideoBytes, MaxDurationMS: cfg.MaxVideoDurationMS,
 	})

@@ -16,6 +16,7 @@ func (s *server) registerIngestRoutes(router *gin.Engine, api, collections *gin.
 	api.POST("/videos", s.requireAuth, s.confirmVideo)
 	api.GET("/videos/:video_id", s.requireAuth, s.getVideo)
 	api.GET("/videos/:video_id/summary", s.requireAuth, s.getVideoSummary)
+	api.PUT("/videos/:video_id/versions/:version_id/processing-options", s.requireAuth, s.addProcessingOptions)
 	collections.POST("/:collection_id/import-batches", s.createBatch)
 	batches := api.Group("/import-batches/:batch_id", s.requireAuth)
 	batches.GET("", s.getBatch)
@@ -86,6 +87,29 @@ func (s *server) getVideoSummary(c *gin.Context) {
 		return
 	}
 	result, err := s.ingest.GetVideoSummary(c.Request.Context(), c.GetString(ownerIDKey), id)
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func (s *server) addProcessingOptions(c *gin.Context) {
+	video, ok := pathID(c, "video_id")
+	if !ok {
+		return
+	}
+	version, ok := pathID(c, "version_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		Options []string `json:"processing_options"`
+	}
+	if !decodeJSON(c, &input) {
+		return
+	}
+	result, err := s.ingest.AddProcessingOptions(c.Request.Context(), c.GetString(ownerIDKey), video, version, input.Options)
 	if err != nil {
 		s.serviceError(c, err)
 		return

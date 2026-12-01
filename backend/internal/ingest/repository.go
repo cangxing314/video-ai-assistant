@@ -14,11 +14,13 @@ import (
 
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/storage"
+	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/tasks"
 )
 
 type Repository struct {
-	db *gorm.DB
+	db             *gorm.DB
+	summaryPlanner *summary.Client
 }
 
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }

@@ -1,6 +1,9 @@
 package tasks
 
-import "slices"
+import (
+	"encoding/json"
+	"slices"
+)
 
 type ProcessingPlan struct {
 	Revision int            `json:"revision"`
@@ -13,10 +16,33 @@ type PlannedStage struct {
 	Requires  []string `json:"requires,omitempty"`
 }
 
+func ReadPlan(configJSON, additionsJSON []byte) (*ProcessingPlan, error) {
+	var config struct {
+		Options []string        `json:"processing_options"`
+		Plan    *ProcessingPlan `json:"processing_plan"`
+	}
+	if len(configJSON) > 0 {
+		if err := json.Unmarshal(configJSON, &config); err != nil {
+			return nil, err
+		}
+	}
+	var additions []string
+	if len(additionsJSON) > 0 {
+		if err := json.Unmarshal(additionsJSON, &additions); err != nil {
+			return nil, err
+		}
+	}
+	if len(additions) == 0 && (config.Plan != nil || len(config.Options) == 0) {
+		return config.Plan, nil
+	}
+	plan := PlanIngest(append(config.Options, additions...))
+	return &plan, nil
+}
+
 func PlanIngest(options []string) ProcessingPlan {
 	plan := ProcessingPlan{Revision: 1, Stages: []PlannedStage{{Stage: StagePrepare}}}
 	wantNote := slices.Contains(options, "illustrated_note")
-	for _, stage := range []string{"summary", "key_points", "chapters"} {
+	for _, stage := range []string{StageSummary, "key_points", "chapters"} {
 		if slices.Contains(options, stage) || (stage == "chapters" && wantNote) {
 			// 准备阶段也可能在没有字幕的情况下成功，文字产物另行要求有效文字稿。
 			plan.Stages = append(plan.Stages, PlannedStage{

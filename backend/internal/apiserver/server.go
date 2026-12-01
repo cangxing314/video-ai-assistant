@@ -177,6 +177,8 @@ func (s *server) serviceError(c *gin.Context, err error) {
 		problem(c, http.StatusConflict, "TASK_NOT_RETRYABLE", err.Error(), nil)
 	case errors.As(err, &revision):
 		problem(c, http.StatusConflict, "REVISION_CONFLICT", revision.Error(), gin.H{"current_revision": revision.Current})
+	case errors.Is(err, ingest.ErrVersionChanged):
+		problem(c, http.StatusConflict, "VERSION_CHANGED", err.Error(), nil)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		problem(c, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "request could not complete in time", nil)
 	default:

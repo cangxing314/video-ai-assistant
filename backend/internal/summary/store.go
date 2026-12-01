@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
+	"videoassistant/backend/internal/modelquota"
 	"videoassistant/backend/internal/transcript"
 )
 
@@ -56,13 +57,17 @@ func ReadLatestForVersion(ctx context.Context, tx *sql.Tx, ownerID, versionID st
 }
 
 func (client *Client) PrepareDraft(ctx context.Context, db *sql.DB, ownerID, versionID, expectedInputKey string) (Draft, error) {
+	return client.PrepareMeasuredDraft(ctx, db, ownerID, versionID, expectedInputKey, nil)
+}
+
+func (client *Client) PrepareMeasuredDraft(ctx context.Context, db *sql.DB, ownerID, versionID, expectedInputKey string, meter *modelquota.Meter) (Draft, error) {
 	prepared, err := client.prepareInput(ctx, db, ownerID, versionID, expectedInputKey)
 	if err != nil {
 		return Draft{}, err
 	}
 	result, err := readSaved(ctx, db, prepared.input, "")
 	if errors.Is(err, sql.ErrNoRows) {
-		result, err = client.generate(ctx, prepared)
+		result, err = client.generate(ctx, prepared, meter)
 	}
 	if err != nil {
 		return Draft{}, err

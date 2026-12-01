@@ -1,0 +1,56 @@
+package ingest
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"videoassistant/backend/internal/idempotency"
+	"videoassistant/backend/internal/summary"
+	"videoassistant/backend/internal/tasks"
+)
+
+var ErrVersionChanged = errors.New("the video version has changed")
+
+func (r *Repository) WithSummaryPlanner(client *summary.Client) *Repository {
+	return &Repository{db: r.db, summaryPlanner: client}
+}
+
+func (s *Service) AddProcessingOptions(ctx context.Context, owner, video, version string, options []string) (Video, error) {
+	options, err := normalizeOptions(options)
+	if err != nil {
+		return Video{}, err
+	}
+	err = s.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := idempotency.LockOwner(tx, owner); err != nil {
+			return found(err)
+		}
+		var current struct{ VersionID *string }
+		err := tx.Table("videos AS v").Select("vv.id AS version_id").Joins("LEFT JOIN "+visibleVersionJoin).
+			Where("v.id = ? AND v.owner_id = ? AND v.deleted_at IS NULL", video, owner).
+			Clauses(clause.Locking{Strength: "UPDATE"}).Take(&current).Error
+		if err != nil {
+			return found(err)
+		}
+		if current.VersionID == nil || *current.VersionID != version {
+			return ErrVersionChanged
+		}
+		additions := make([]map[string]any, 0, len(options))
+		for _, option := range options {
+			additions = append(additions, map[string]any{"version_id": version, "option_name": option})
+		}
+		if err := tx.Table("version_processing_options").Clauses(clause.OnConflict{DoUpdates: []clause.Assignment{
+			{Column: clause.Column{Name: "option_name"}, Value: clause.Column{Name: "option_name"}},
+		}}).Create(additions).Error; err != nil {
+			return err
+		}
+		return tasks.ScheduleSummary(ctx, tx, s.repo.summaryPlanner, owner, version)
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return Video{}, err
+	}
+	return s.repo.video(ctx, owner, video)
+}

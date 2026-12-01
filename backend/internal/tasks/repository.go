@@ -11,10 +11,13 @@ import (
 	"gorm.io/gorm/clause"
 
 	"videoassistant/backend/internal/idempotency"
+	"videoassistant/backend/internal/modelquota"
+	"videoassistant/backend/internal/summary"
 )
 
 const (
 	StagePrepare = "ingest_prepare"
+	StageSummary = "summary"
 	EventType    = "ingest.requested"
 	maxRetries   = 2
 )
@@ -38,6 +41,7 @@ type taskRow struct {
 	Task
 	OwnerID        string
 	VersionID      string
+	ConfigSHA256   string
 	DispatchID     *string
 	ExecutionEpoch uint64
 	RetryCount     uint
@@ -54,7 +58,9 @@ type Attempt struct {
 	ID          string
 	Stage       string
 	Epoch       uint64
+	OwnerID     string
 	VersionID   string
+	InputKey    string
 	SourceKey   string
 	ContentType string
 	Digest      string
@@ -69,6 +75,7 @@ type Outcome struct {
 	SubtitleCues     []SubtitleCue
 	EmbeddedSubtitle *MediaTrack
 	ASR              *ASRSource
+	Summary          *summary.Draft
 }
 
 type ASRSource struct {
@@ -93,15 +100,33 @@ type SubtitleCue struct {
 }
 
 type Repository struct {
-	db *gorm.DB
+	db             *gorm.DB
+	summaryPlanner *summary.Client
+	modelLedger    *modelquota.Ledger
 }
 
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
 
+func (r *Repository) WithSummaryPlanner(client *summary.Client) *Repository {
+	configured := *r
+	configured.summaryPlanner = client
+	return &configured
+}
+
+func (r *Repository) WithModelLedger(ledger *modelquota.Ledger) *Repository {
+	configured := *r
+	configured.modelLedger = ledger
+	return &configured
+}
+
 func CreateInitial(tx *gorm.DB, owner, version, digest string) error {
+	return enqueueStage(tx, owner, version, StagePrepare, digest)
+}
+
+func enqueueStage(tx *gorm.DB, owner, version, stage, digest string) error {
 	task, event := uuid.NewString(), uuid.NewString()
 	if err := tx.Table("processing_tasks").Create(map[string]any{
-		"id": task, "owner_id": owner, "version_id": version, "stage": StagePrepare,
+		"id": task, "owner_id": owner, "version_id": version, "stage": stage,
 		"config_sha256": digest, "dispatch_id": event,
 	}).Error; err != nil {
 		return err
@@ -153,7 +178,10 @@ func (r *Repository) Claim(ctx context.Context, delivery Delivery, lease time.Du
 			return changeStatus(tx, task, "cancelled", "", map[string]any{"cancel_requested": true})
 		}
 		attempt := Attempt{Delivery: delivery, ID: uuid.NewString(), Stage: task.Stage, Epoch: task.ExecutionEpoch + 1,
-			VersionID: task.VersionID, SourceKey: source.SourceKey, ContentType: source.ContentType, Digest: source.Digest, Size: source.Size}
+			OwnerID: task.OwnerID, VersionID: task.VersionID, SourceKey: source.SourceKey, ContentType: source.ContentType, Digest: source.Digest, Size: source.Size}
+		if task.Stage == StageSummary {
+			attempt.InputKey = task.ConfigSHA256
+		}
 		if source.ContentType == "video/mp4" {
 			attempt.SubtitleTracks, err = readSubtitleTracks(tx, task.VersionID, source)
 			if err != nil {
@@ -196,6 +224,15 @@ func (r *Repository) Renew(ctx context.Context, attempt Attempt, lease time.Dura
 
 func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcome) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		ownerActive := true
+		if attempt.Stage == StageSummary || (attempt.Stage == StagePrepare && r.summaryPlanner != nil) {
+			// 摘要写入会锁账号，与取消任务一样先锁账号，再锁任务和素材。
+			err := idempotency.LockOwner(tx, attempt.OwnerID)
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			ownerActive = err == nil
+		}
 		task, err := lockTask(tx, attempt.TaskID)
 		if err != nil {
 			return err
@@ -207,15 +244,22 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 		if !running(task) || task.ExecutionEpoch != attempt.Epoch || !task.LeaseExpiresAt.After(now) {
 			return ErrLeaseLost
 		}
+		if task.Stage != attempt.Stage || (r.summaryPlanner != nil && task.Stage == StagePrepare && task.OwnerID != attempt.OwnerID) || (task.Stage == StageSummary &&
+			(task.OwnerID != attempt.OwnerID || task.VersionID != attempt.VersionID || task.ConfigSHA256 != attempt.InputKey)) {
+			return ErrLeaseLost
+		}
 		source, err := sourceFor(tx, task)
 		if err != nil {
 			return err
 		}
-		if task.CancelRequested || source.DeletedAt != nil {
+		if task.CancelRequested || source.DeletedAt != nil || !ownerActive {
 			if err := closeAttempt(tx, task, now, "cancelled", ""); err != nil {
 				return err
 			}
 			return changeStatus(tx, task, "cancelled", "", map[string]any{"lease_expires_at": nil, "cancel_requested": true})
+		}
+		if task.Stage == StageSummary {
+			return finishSummary(ctx, tx, task, now, outcome)
 		}
 		for _, cue := range outcome.SubtitleCues {
 			if source.DurationMS == nil || cue.StartMS < 0 || cue.EndMS <= cue.StartMS || cue.EndMS > *source.DurationMS {
@@ -233,10 +277,7 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 			}
 		}
 		if outcome.ErrorCode != "" {
-			if err := closeAttempt(tx, task, now, "failed", outcome.ErrorCode); err != nil {
-				return err
-			}
-			return failTask(tx, task, now, outcome)
+			return finishFailed(tx, task, now, outcome)
 		}
 		metadata := struct {
 			SizeBytes        int64       `json:"size_bytes"`
@@ -258,10 +299,13 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 				return err
 			}
 		}
-		if err := closeAttempt(tx, task, now, "succeeded", ""); err != nil {
+		if err := finishSucceeded(tx, task, now); err != nil {
 			return err
 		}
-		return changeStatus(tx, task, "succeeded", "", map[string]any{"lease_expires_at": nil})
+		if task.Stage == StagePrepare && r.summaryPlanner != nil && len(outcome.SubtitleCues) > 0 {
+			return ScheduleSummary(ctx, tx, r.summaryPlanner, task.OwnerID, task.VersionID)
+		}
+		return nil
 	})
 }
 
@@ -332,7 +376,7 @@ func sourceFor(tx *gorm.DB, task taskRow) (sourceRow, error) {
 		return sourceRow{}, notFound(err)
 	}
 	source := sourceRow{DeletedAt: video.DeletedAt}
-	if video.DeletedAt != nil {
+	if video.DeletedAt != nil || task.Stage == StageSummary {
 		return source, nil
 	}
 	// A missing binding is handled by the worker as a permanent input error.
@@ -348,6 +392,9 @@ func changeStatus(tx *gorm.DB, task taskRow, status, code string, fields map[str
 	if err := tx.Table("processing_tasks").Where("id = ? AND owner_id = ?", task.ID, task.OwnerID).Updates(fields).Error; err != nil {
 		return err
 	}
+	if task.Stage != StagePrepare {
+		return nil
+	}
 	return tx.Table("import_items").Where("owner_id = ? AND version_id = ?", task.OwnerID, task.VersionID).
 		Updates(map[string]any{"status": status, "error_code": optionalCode(code)}).Error
 }
@@ -358,6 +405,20 @@ func closeAttempt(tx *gorm.DB, task taskRow, now time.Time, status, code string)
 		fields["error_detail"] = string(marshalJSON(map[string]string{"code": code}))
 	}
 	return tx.Table("task_attempts").Where("task_id = ? AND execution_epoch = ?", task.ID, task.ExecutionEpoch).Updates(fields).Error
+}
+
+func finishSucceeded(tx *gorm.DB, task taskRow, now time.Time) error {
+	if err := closeAttempt(tx, task, now, "succeeded", ""); err != nil {
+		return err
+	}
+	return changeStatus(tx, task, "succeeded", "", map[string]any{"lease_expires_at": nil})
+}
+
+func finishFailed(tx *gorm.DB, task taskRow, now time.Time, outcome Outcome) error {
+	if err := closeAttempt(tx, task, now, "failed", outcome.ErrorCode); err != nil {
+		return err
+	}
+	return failTask(tx, task, now, outcome)
 }
 
 func failTask(tx *gorm.DB, task taskRow, now time.Time, outcome Outcome) error {

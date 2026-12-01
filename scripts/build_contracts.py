@@ -40,6 +40,7 @@ schemas = {
         'upload_id': ID, 'title': TITLE, 'source_kind': SOURCE_KIND,
         'processing_options': ref('ProcessingOptions'),
     }, ['upload_id', 'title', 'source_kind']),
+    'ProcessingOptionsAddition': obj({'processing_options': ref('ProcessingOptions')}, ['processing_options']),
     'CollectionCreate': obj({'title': TITLE}, ['title']),
     'CollectionUpdate': obj({'title': TITLE, 'revision': REVISION}, ['title', 'revision']),
     'Collection': obj({'id': ID, 'title': TITLE, 'revision': REVISION}, ['id', 'title', 'revision']),
@@ -217,6 +218,11 @@ def main():
         'description': 'The video is inaccessible or has no saved summary for the current transcript.',
         'content': {'application/json': {'schema': ref('Error')}},
     }
+    addition = operation('/api/v1/videos/{video_id}/versions/{version_id}/processing-options', 'put',
+                         'addProcessingOptions', 'assets', 'Video', 'ProcessingOptionsAddition',
+                         description='Add options to the current processing version using its existing transcript.')
+    addition['responses']['409'] = {'description': 'The requested version is no longer current.',
+                                    'content': {'application/json': {'schema': ref('Error')}}}
     upload_data = operation('/api/v1/upload-data/{upload_id}', 'put', 'putUploadData', 'assets',
                             status=204, public=True, description='Send the original bytes to the signed upload address.')
     upload_data['parameters'].append({

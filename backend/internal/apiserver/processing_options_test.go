@@ -1,0 +1,223 @@
+package apiserver
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/hibiken/asynq"
+
+	"videoassistant/backend/internal/config"
+	"videoassistant/backend/internal/ingest"
+	"videoassistant/backend/internal/modelquota"
+	"videoassistant/backend/internal/summary"
+	"videoassistant/backend/internal/tasks"
+)
+
+func TestSelectedSummaryAndProcessingOptionSupplement(t *testing.T) {
+	db, files, _ := ingestFixture(t)
+	var calls atomic.Int32
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		call := calls.Add(1)
+		if uuid.Validate(r.Header.Get("X-Client-Request-Id")) != nil {
+			t.Error("missing model reservation ID")
+		}
+		if call == 2 {
+			w.Header().Set("X-Request-Id", "fixture-interrupted")
+			w.Header().Set("Content-Length", "100")
+			_, _ = io.WriteString(w, "{}")
+			return
+		}
+		w.Header().Set("X-Request-Id", "fixture-successful")
+		_, _ = io.WriteString(w, `{"model":"fixture-text","usage":{"total_tokens":47},"choices":[{"finish_reason":"stop","message":{"content":"文字稿摘要"}}]}`)
+	}))
+	defer model.Close()
+	client, err := summary.NewClient(model.URL+"/v1", "", "fixture-text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger := modelquota.New(db, config.ModelQuotaConfig{Inflight: 2, DailyTokens: 10000, UserDailyTokens: 5000})
+	repo := tasks.NewRepository(testGORM(t, db)).WithSummaryPlanner(client).WithModelLedger(ledger)
+	worker := tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), ingest.InspectSubtitle, nil).WithSummaryClient(client)
+	handler := testHandlerWithPlanner(t, db, io.Discard, files, client)
+	owner, token := registerAndLogin(t, handler, map[string]string{"account": "plan-owner", "password": "fixture password"})
+	_, otherToken := registerAndLogin(t, handler, map[string]string{"account": "plan-outsider", "password": "fixture password"})
+	ctx := t.Context()
+	process := func(id string) {
+		t.Helper()
+		payload, err := json.Marshal(loadDelivery(t, db, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.ProcessTask(ctx, asynq.NewTask(tasks.EventType, payload)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	confirm := func(option, idempotencyKey string) (ingest.Video, ingest.Selection) {
+		t.Helper()
+		upload := declareUpload(t, handler, token, "upload-"+idempotencyKey, subrip, []byte(srtA))
+		wantStatus(t, putUpload(t, handler, upload, []byte(srtA)), 204)
+		selection := ingest.Selection{UploadID: upload.ID, SourceKind: "subtitle", Title: option, ProcessingOptions: []string{option}}
+		reply := request(handler, "POST", "/api/v1/videos", token, idempotencyKey, selection)
+		wantStatus(t, reply, 202)
+		video := readResponse[ingest.Video](t, reply)
+		if len(video.TaskIDs) != 1 || video.Transcript == nil {
+			t.Fatalf("unexpected initial video %+v", video)
+		}
+		process(video.TaskIDs[0])
+		return video, selection
+	}
+	initial, _ := confirm("summary", "summary-initial")
+	path := "/api/v1/videos/" + initial.ID
+	reply := request(handler, "GET", path, token, "", nil)
+	wantStatus(t, reply, 200)
+	prepared := readResponse[ingest.Video](t, reply)
+	if len(prepared.TaskIDs) != 2 || len(prepared.ProcessingPlan.Stages) != 2 || prepared.ProcessingPlan.Stages[1].Stage != tasks.StageSummary {
+		t.Fatalf("summary should be independently scheduled, got %+v", prepared)
+	}
+	process(prepared.TaskIDs[1])
+	wantTaskStatus(t, handler, "/api/v1/tasks/"+prepared.TaskIDs[1], token, "succeeded")
+	wantStatus(t, request(handler, "GET", path+"/summary", token, "", nil), 200)
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM usage_events WHERE status='settled' AND usage_source='provider' AND tokens=47")
+	assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM index_publications")
+
+	video, original := confirm("qa_index", "supplemented")
+	path = "/api/v1/videos/" + video.ID
+	reply = request(handler, "GET", path, token, "", nil)
+	wantStatus(t, reply, 200)
+	if got := readResponse[ingest.Video](t, reply); len(got.TaskIDs) != 1 {
+		t.Fatalf("unexpected unselected task %+v", got)
+	}
+	version := video.Transcript.VersionID
+	optionPath := path + "/versions/" + version + "/processing-options"
+	options := map[string][]string{"processing_options": {"summary", "key_points", "illustrated_note"}}
+	wantStatus(t, request(handler, "PUT", optionPath, otherToken, "", options), 404)
+	wantStatus(t, request(handler, "PUT", path+"/versions/"+uuid.NewString()+"/processing-options", token, "", options), 409)
+	var summaryID string
+	for range 2 {
+		reply = request(handler, "PUT", optionPath, token, "", options)
+		wantStatus(t, reply, 200)
+		added := readResponse[ingest.Video](t, reply)
+		if added.Transcript.VersionID != version || added.Transcript.Status != "available" || len(added.TaskIDs) != 2 ||
+			len(added.ProcessingPlan.Stages) != 8 || !slices.ContainsFunc(added.ProcessingPlan.Stages, func(s tasks.PlannedStage) bool { return s.Stage == "chapters" }) {
+			t.Fatalf("supplement did not reuse the original version and merge stages: %+v", added)
+		}
+		if summaryID != "" && summaryID != added.TaskIDs[1] {
+			t.Fatal("supplement created duplicate tasks")
+		}
+		summaryID = added.TaskIDs[1]
+	}
+	wantStatus(t, request(handler, "POST", "/api/v1/videos", token, "reconfirm-with-new-key", original), 202)
+	assertSQLCount(t, db, 2, "SELECT COUNT(*) FROM segments WHERE modality='transcript'")
+	assertSQLCount(t, db, 2, "SELECT COUNT(*) FROM processing_tasks WHERE stage='ingest_prepare'")
+	assertSQLCount(t, db, 2, "SELECT COUNT(*) FROM outbox_events o JOIN processing_tasks t ON t.id=o.aggregate_id WHERE t.stage='summary'")
+	process(summaryID)
+	state, err := repo.Get(ctx, owner.ID, summaryID)
+	if err != nil || state.Status != "failed" || state.ErrorCode == nil || *state.ErrorCode != "SUMMARY_MODEL_RESPONSE_UNKNOWN" {
+		t.Fatalf("unexpected interrupted summary state %+v, %v", state, err)
+	}
+	pending, err := ledger.Unknown(ctx)
+	if err != nil || len(pending) != 1 || pending[0].TaskID != summaryID || pending[0].ProviderRequestID != "fixture-interrupted" {
+		t.Fatalf("unexpected unresolved accounting %+v, %v", pending, err)
+	}
+	for range 2 {
+		if err := ledger.Reconcile(ctx, pending[0].ID, 32, "fixture-interrupted"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ledger.Reconcile(ctx, pending[0].ID, 33, "fixture-interrupted"); !errors.Is(err, modelquota.ErrUsageConflict) {
+		t.Fatalf("contradictory reconciliation was accepted: %v", err)
+	}
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM usage_events WHERE status='settled' AND usage_source='reconciled' AND tokens=32")
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM transcript_summaries")
+}
+
+func TestModelQuotaSerializesReservationsAndRecoversUnknown(t *testing.T) {
+	db, _, handler := ingestFixture(t)
+	owner, token := registerAndLogin(t, handler, map[string]string{"account": "quota-owner", "password": "fixture password"})
+	repo := tasks.NewRepository(testGORM(t, db))
+	_, source := queuedSource(t, db, handler, token, srtA)
+	version := claim(t, repo, source).VersionID
+	newAttempt := func(key string) *tasks.Attempt {
+		t.Helper()
+		d := tasks.Delivery{TaskID: uuid.NewString(), EventID: uuid.NewString()}
+		dbExec(t, db, `INSERT INTO processing_tasks (id, owner_id, version_id, stage, config_sha256, dispatch_id)
+			VALUES (?, ?, ?, ?, ?, ?)`, d.TaskID, owner.ID, version, tasks.StageSummary, key, d.EventID)
+		return claim(t, repo, d)
+	}
+	first, second := newAttempt("first"), newAttempt("second")
+	limits := config.ModelQuotaConfig{Inflight: 1, DailyTokens: 20, UserDailyTokens: 10}
+	ctx := t.Context()
+	ledger := modelquota.New(db, limits)
+	otherWorker := modelquota.New(db, limits)
+	type reservationResult struct {
+		id, taskID string
+		err        error
+	}
+	ready := make(chan struct{})
+	results := make(chan reservationResult, 2)
+	reserve := func(store *modelquota.Ledger, attempt *tasks.Attempt) {
+		<-ready
+		id, err := store.ForAttempt(owner.ID, attempt.TaskID, attempt.ID, attempt.Epoch).Reserve(ctx, "fixture", 7)
+		results <- reservationResult{id, attempt.TaskID, err}
+	}
+	go reserve(ledger, first)
+	go reserve(otherWorker, second)
+	close(ready)
+	winner, rejected := <-results, <-results
+	if winner.err != nil {
+		winner, rejected = rejected, winner
+	}
+	if winner.err != nil || !errors.Is(rejected.err, modelquota.ErrQuotaExceeded) {
+		t.Fatalf("expected one slot to be reserved, got %+v and %+v", winner, rejected)
+	}
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM model_call_reservations WHERE status='reserved'")
+	if _, err := repo.Cancel(ctx, owner.ID, winner.taskID); err != nil {
+		t.Fatal(err)
+	}
+	dbExec(t, db, "UPDATE model_call_reservations SET deadline_at = TIMESTAMPADD(SECOND, -1, UTC_TIMESTAMP(6)) WHERE id = ?", winner.id)
+	unknown, err := ledger.Unknown(ctx)
+	if err != nil || len(unknown) != 1 || unknown[0].ID != winner.id || unknown[0].EstimatedTokens != 7 {
+		t.Fatalf("expired reservation was not retained for accounting: %+v, %v", unknown, err)
+	}
+	// 旧代次的供应商用量在租约结束后也能结算。
+	winnerAttempt, losingAttempt := first, second
+	if first.ID != winner.id {
+		winnerAttempt, losingAttempt = second, first
+	}
+	if err := repo.Finish(ctx, *winnerAttempt, tasks.Outcome{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Renew(ctx, *losingAttempt, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	losingMeter := ledger.ForAttempt(owner.ID, losingAttempt.TaskID, losingAttempt.ID, losingAttempt.Epoch)
+	if _, err := losingMeter.Reserve(ctx, "fixture", 7); !errors.Is(err, modelquota.ErrQuotaExceeded) {
+		t.Fatalf("unknown usage should keep its estimate against the daily limit: %v", err)
+	}
+	winnerMeter := ledger.ForAttempt(owner.ID, winnerAttempt.TaskID, winnerAttempt.ID, winnerAttempt.Epoch)
+	if err := winnerMeter.Report(ctx, modelquota.Usage{ProviderRequestID: "late-receipt"}, true); err != nil {
+		t.Fatal(err)
+	}
+	unknown, err = ledger.Unknown(ctx)
+	if err != nil || len(unknown) != 1 || unknown[0].ProviderRequestID != "late-receipt" {
+		t.Fatalf("missing late provider request ID: %+v, %v", unknown, err)
+	}
+	actual := int64(2)
+	if err := winnerMeter.Report(ctx, modelquota.Usage{Tokens: &actual}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := losingMeter.Reserve(ctx, "fixture", 7); err != nil {
+		t.Fatal(err)
+	}
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM usage_events WHERE status='unknown' AND tokens=7")
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM usage_events WHERE status='settled' AND tokens=2")
+}

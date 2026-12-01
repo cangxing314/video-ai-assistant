@@ -319,24 +319,29 @@ func normalizedSelection(input Selection, single bool) (Selection, error) {
 	if input.ProcessingOptions == nil && single {
 		input.ProcessingOptions = []string{"qa_index"}
 	}
-	if len(input.ProcessingOptions) == 0 || len(input.ProcessingOptions) > 5 {
-		return Selection{}, InvalidInput("select one to five processing options")
+	input.ProcessingOptions, err = normalizeOptions(input.ProcessingOptions)
+	return input, err
+}
+
+func normalizeOptions(values []string) ([]string, error) {
+	if len(values) == 0 || len(values) > 5 {
+		return nil, InvalidInput("select one to five processing options")
 	}
 	options := make(map[string]bool)
-	for _, option := range input.ProcessingOptions {
+	for _, option := range values {
 		switch option {
 		case "summary", "key_points", "chapters", "illustrated_note", "qa_index":
 		default:
-			return Selection{}, InvalidInput("invalid processing option")
+			return nil, InvalidInput("invalid processing option")
 		}
 		if options[option] {
-			return Selection{}, InvalidInput("processing_options must be unique")
+			return nil, InvalidInput("processing_options must be unique")
 		}
 		options[option] = true
 	}
-	input.ProcessingOptions = append([]string(nil), input.ProcessingOptions...)
-	sort.Strings(input.ProcessingOptions)
-	return input, nil
+	result := append([]string(nil), values...)
+	sort.Strings(result)
+	return result, nil
 }
 
 func requestAction(scope, key string, input any) (action, error) {

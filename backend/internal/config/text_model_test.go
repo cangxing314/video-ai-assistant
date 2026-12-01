@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 )
@@ -15,7 +16,11 @@ func TestLoadTextModelUsesConfiguredEndpointAndModel(t *testing.T) {
 		t.Fatalf("unexpected text model config: %v", err)
 	}
 	t.Setenv("TEXT_MODEL_NAME", "")
-	if _, err := LoadTextModel(file); err == nil {
-		t.Fatal("expected missing model to be reported")
+	if _, err := LoadTextModel(file); err == nil || errors.Is(err, ErrTextModelNotConfigured) {
+		t.Fatalf("expected an error for partial text model configuration, got %v", err)
+	}
+	t.Setenv("TEXT_MODEL_BASE_URL", "")
+	if _, err := LoadTextModel(file); !errors.Is(err, ErrTextModelNotConfigured) {
+		t.Fatalf("expected no text model configuration, got %v", err)
 	}
 }

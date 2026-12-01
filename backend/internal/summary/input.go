@@ -14,6 +14,7 @@ import (
 const maxTranscriptBytes = 24 << 10
 
 var ErrInputChanged = errors.New("summary input changed since it was prepared")
+var ErrTranscriptTooLarge = errors.New("transcript is too large for a single summary request")
 
 type Input struct {
 	VersionID        string `json:"version_id"`
@@ -60,7 +61,7 @@ func (client *Client) prepareInput(ctx context.Context, db transcript.Reader, ow
 		return preparedInput{}, err
 	}
 	if len(content) > maxTranscriptBytes {
-		return preparedInput{}, errors.New("transcript is too large for a single summary request")
+		return preparedInput{}, ErrTranscriptTooLarge
 	}
 	digest, err := transcript.Digest(segments)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 	"github.com/hibiken/asynq"
 
 	"videoassistant/backend/internal/storage"
+	"videoassistant/backend/internal/summary"
 )
 
 const QueueName = "ingest"
@@ -66,6 +67,11 @@ func RunMaintenance(ctx context.Context, repo *Repository, publisher Publisher, 
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
+		if repo.modelLedger != nil {
+			if err := repo.modelLedger.Expire(ctx); err != nil && ctx.Err() == nil {
+				logger.Warn("model usage recovery failed", "error", err.Error())
+			}
+		}
 		if err := repo.Recover(ctx); err != nil && ctx.Err() == nil {
 			logger.Warn("task recovery failed", "error", err.Error())
 		}
@@ -96,11 +102,18 @@ type Worker struct {
 	logger          *slog.Logger
 	inspectSubtitle func(io.Reader, string) Outcome
 	inspectMP4      func(context.Context, string, []MediaTrack) Outcome
+	summarizer      *summary.Client
 }
 
 func NewWorker(repo *Repository, files *storage.Local, logger *slog.Logger, inspectSubtitle func(io.Reader, string) Outcome,
 	inspectMP4 func(context.Context, string, []MediaTrack) Outcome) *Worker {
 	return &Worker{repo: repo, files: files, logger: logger, inspectSubtitle: inspectSubtitle, inspectMP4: inspectMP4}
+}
+
+func (w *Worker) WithSummaryClient(client *summary.Client) *Worker {
+	configured := *w
+	configured.summarizer = client
+	return &configured
 }
 
 func (w *Worker) ProcessTask(ctx context.Context, message *asynq.Task) error {
@@ -155,6 +168,9 @@ func (w *Worker) ProcessTask(ctx context.Context, message *asynq.Task) error {
 }
 
 func (w *Worker) process(ctx context.Context, attempt Attempt) Outcome {
+	if attempt.Stage == StageSummary {
+		return w.processSummary(ctx, attempt)
+	}
 	if attempt.Stage != StagePrepare {
 		return Outcome{ErrorCode: "UNSUPPORTED_STAGE"}
 	}

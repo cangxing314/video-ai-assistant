@@ -21,7 +21,9 @@ import (
 	"videoassistant/backend/internal/asr"
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/ingest"
+	"videoassistant/backend/internal/modelquota"
 	"videoassistant/backend/internal/storage"
+	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/tasks"
 	"videoassistant/backend/migrations"
 )
@@ -68,7 +70,11 @@ func run(ctx context.Context, envFile, role string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	repo := tasks.NewRepository(db)
+	quota, err := config.LoadModelQuota(envFile)
+	if err != nil {
+		return err
+	}
+	repo := tasks.NewRepository(db).WithModelLedger(modelquota.New(sqlDB, quota))
 	options := asynq.RedisClientOpt{
 		Addr: cfg.RedisAddress, Password: cfg.RedisPassword, DialTimeout: 2 * time.Second,
 		ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second,
@@ -86,13 +92,19 @@ func run(ctx context.Context, envFile, role string, logger *slog.Logger) error {
 		if err != nil && !errors.Is(err, config.ErrASRNotConfigured) {
 			return err
 		}
+		summarizer, err := summary.ConfiguredClient(envFile)
+		if err != nil {
+			return err
+		}
+		repo = repo.WithSummaryPlanner(summarizer)
 		server := asynq.NewServer(options, asynq.Config{
 			Concurrency: cfg.IngestConcurrency, Queues: map[string]int{tasks.QueueName: 1},
 			ShutdownTimeout: 10 * time.Second,
 		})
 		mux := asynq.NewServeMux()
-		mux.Handle(tasks.EventType, tasks.NewWorker(repo, files, logger, ingest.InspectSubtitle,
-			ingest.NewMP4Inspector(cfg.ProbeBinary, cfg.FFmpegBinary, transcriber)))
+		worker := tasks.NewWorker(repo, files, logger, ingest.InspectSubtitle,
+			ingest.NewMP4Inspector(cfg.ProbeBinary, cfg.FFmpegBinary, transcriber)).WithSummaryClient(summarizer)
+		mux.Handle(tasks.EventType, worker)
 		if err := server.Start(mux); err != nil {
 			return err
 		}

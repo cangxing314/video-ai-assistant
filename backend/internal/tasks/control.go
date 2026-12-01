@@ -69,14 +69,17 @@ func (r *Repository) CancelImport(ctx context.Context, owner, batch, item string
 				}
 				continue
 			}
-			var task taskRow
-			err := tx.Table("processing_tasks").Where("owner_id = ? AND version_id = ? AND stage = ?", owner, *entry.VersionID, StagePrepare).
-				Clauses(clause.Locking{Strength: "UPDATE"}).Take(&task).Error
+			var pending []taskRow
+			err := tx.Table("processing_tasks").Where("owner_id = ? AND version_id = ? AND status IN ?", owner, *entry.VersionID,
+				[]string{"queued", "retry_wait", "running"}).Order("id").
+				Clauses(clause.Locking{Strength: "UPDATE"}).Find(&pending).Error
 			if err != nil {
 				return notFound(err)
 			}
-			if err := cancelTask(tx, task); err != nil {
-				return err
+			for _, task := range pending {
+				if err := cancelTask(tx, task); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

@@ -110,6 +110,16 @@ class ImportContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             validator.validate(video)
 
+    def test_video_supplement_requires_current_version_and_unique_options(self):
+        path = '/videos/{video_id}/versions/{version_id}/processing-options'
+        operation = SPEC['paths']['/api/v1' + path]['put']
+        self.assertIn('409', operation['responses'])
+        self.assertEqual({p['name'] for p in operation['parameters'] if p['required']}, {'video_id', 'version_id'})
+        validator = validator_for(request_schema(path, 'put'))
+        validator.validate({'processing_options': ['summary', 'chapters']})
+        with self.assertRaises(ValidationError):
+            validator.validate({'processing_options': ['summary', 'summary']})
+
     def test_task_cancellation_has_an_explicit_intermediate_status(self):
         operation = SPEC['paths']['/api/v1/tasks/{task_id}/cancel']['post']
         schema = operation['responses']['202']['content']['application/json']['schema']
