@@ -20,6 +20,7 @@ func (s *server) registerNotes(api *gin.RouterGroup) {
 	group.POST("/proposals/:proposal_id/apply", s.applyNoteProposal)
 	group.PUT("/answers/:run_id", s.attachNoteAnswer)
 	if s.ingest != nil {
+		group.GET("/export", s.exportNote)
 		group.GET("/evidence/:kind/:evidence_id", s.getNoteEvidence)
 		group.GET("/frames/:frame_id/image", s.noteFrameImage)
 	}

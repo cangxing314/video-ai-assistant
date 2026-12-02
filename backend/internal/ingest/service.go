@@ -64,6 +64,8 @@ func NewService(repo *Repository, files *storage.Local, config Config) *Service 
 	}
 }
 
+func (s *Service) WorkspaceOrigin() string { return s.publicURL }
+
 func (s *Service) CreateUpload(ctx context.Context, owner, key string, body UploadRequest) (Upload, error) {
 	body.Filename = strings.TrimSpace(body.Filename)
 	if n := utf8.RuneCountInString(body.Filename); n < 1 || n > 255 {

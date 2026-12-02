@@ -35,7 +35,14 @@ func (s *server) issuePlayback(c *gin.Context) {
 	if !ok {
 		return
 	}
-	playback, err := s.ingest.IssuePlayback(c.Request.Context(), c.GetString(ownerIDKey), video)
+	version := c.Query("version_id")
+	if version != "" {
+		version, ok = validateID(c, "version_id", version)
+		if !ok {
+			return
+		}
+	}
+	playback, err := s.ingest.IssueVersionPlayback(c.Request.Context(), c.GetString(ownerIDKey), video, version)
 	if err != nil {
 		s.serviceError(c, err)
 		return

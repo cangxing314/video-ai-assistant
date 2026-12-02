@@ -29,11 +29,12 @@ import (
 
 func TestWorkspaceServesOnlyPublicAssets(t *testing.T) {
 	fs := fstest.MapFS{
-		"index.html":       {Data: []byte("<h1>Video workspace</h1>")},
-		"styles.css":       {Data: []byte("body {}")},
-		"dist/app.js":      {Data: []byte("export {}")},
-		"dist/protocol.js": {Data: []byte("export {}")},
-		"private.txt":      {Data: []byte("private")},
+		"index.html":                   {Data: []byte("<h1>Video workspace</h1>")},
+		"styles.css":                   {Data: []byte("body {}")},
+		"dist/app.js":                  {Data: []byte("export {}")},
+		"dist/protocol.js":             {Data: []byte("export {}")},
+		"dist/collection-workspace.js": {Data: []byte("export {}")},
+		"private.txt":                  {Data: []byte("private")},
 	}
 	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/status" {
@@ -50,6 +51,7 @@ func TestWorkspaceServesOnlyPublicAssets(t *testing.T) {
 	}
 	wantStatus(t, request(handler, "GET", "/workspace/app.js", "", "", nil), 200)
 	wantStatus(t, request(handler, "GET", "/workspace/protocol.js", "", "", nil), 200)
+	wantStatus(t, request(handler, "GET", "/workspace/collection-workspace.js", "", "", nil), 200)
 	wantStatus(t, request(handler, "GET", "/workspace/private.txt", "", "", nil), 404)
 	wantStatus(t, request(handler, "GET", "/api/v1/status", "", "", nil), 204)
 }
@@ -122,6 +124,20 @@ func TestPlaybackRangeUsesCurrentAuthorizedMP4(t *testing.T) {
 	dbExec(t, db, "UPDATE videos SET active_version_id = ? WHERE id = ?", version, video.ID)
 	wantStatus(t, ranged(grant.URL, "bytes=0-2"), 404)
 	wantStatus(t, request(handler, "GET", path, token, "", nil), 404)
+	pinnedPath := path + "?version_id=" + grant.VersionID
+	wantStatus(t, request(handler, "GET", pinnedPath, "", "", nil), 401)
+	wantStatus(t, request(handler, "GET", pinnedPath, otherToken, "", nil), 404)
+	wantStatus(t, request(handler, "GET", path+"?version_id=wrong", token, "", nil), 400)
+	issued = request(handler, "GET", pinnedPath, token, "", nil)
+	wantStatus(t, issued, 200)
+	pinned := readResponse[ingest.Playback](t, issued)
+	reply = ranged(pinned.URL, "bytes=7-42")
+	wantStatus(t, reply, 206)
+	if pinned.VersionID != grant.VersionID || reply.Body.String() != string(content[7:43]) {
+		t.Fatal("pinned citation opened the wrong version")
+	}
+	dbExec(t, db, "UPDATE videos SET deleted_at = UTC_TIMESTAMP(6) WHERE id = ?", video.ID)
+	wantStatus(t, ranged(pinned.URL, "bytes=0-2"), 404)
 }
 
 func TestVideoProgressAndChaptersSurviveDisconnect(t *testing.T) {

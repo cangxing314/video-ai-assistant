@@ -3242,7 +3242,7 @@
           "assets"
         ],
         "summary": "getPlaybackGrant",
-        "description": "Authorize a native player to read the current MP4 for 15 minutes.",
+        "description": "Authorize the current or explicitly selected MP4 version for 15 minutes.",
         "responses": {
           "200": {
             "description": "Success",
@@ -3292,6 +3292,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "version_id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Open this exact video version for a note citation."
           }
         ]
       }
@@ -4155,6 +4164,57 @@
         ]
       }
     },
+    "/api/v1/collections/{collection_id}/overview": {
+      "get": {
+        "operationId": "getCollectionOverview",
+        "tags": [
+          "collections"
+        ],
+        "summary": "getCollectionOverview",
+        "description": "Return ordered visible videos, saved outlines, and current note revisions.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionOverview"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "collection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/collections/{collection_id}/items/order": {
       "patch": {
         "operationId": "moveCollectionItem",
@@ -4687,7 +4747,7 @@
           "exports"
         ],
         "summary": "exportNote",
-        "description": "",
+        "description": "Download saved Markdown, referenced JPEGs, and a version manifest as ZIP.",
         "responses": {
           "200": {
             "description": "Success",
@@ -4698,10 +4758,53 @@
                   "format": "binary"
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              },
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "default": {
             "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Archive size limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Export capacity is busy.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4720,6 +4823,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Require the current note or collection revision to match."
           }
         ]
       }
@@ -4764,6 +4876,102 @@
               "type": "string",
               "format": "uuid"
             }
+          }
+        ]
+      }
+    },
+    "/api/v1/collections/{collection_id}/export": {
+      "get": {
+        "operationId": "exportCollection",
+        "tags": [
+          "exports"
+        ],
+        "summary": "exportCollection",
+        "description": "Download saved Markdown, referenced JPEGs, and a version manifest as ZIP.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              },
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Archive size limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Export capacity is busy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "collection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Require the current note or collection revision to match."
           }
         ]
       }
@@ -7705,6 +7913,90 @@
         },
         "required": [
           "status"
+        ],
+        "additionalProperties": false
+      },
+      "CollectionOverviewItem": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "note_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "note_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "chapters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Chapter"
+            }
+          }
+        },
+        "required": [
+          "video_id",
+          "position",
+          "title",
+          "version_id",
+          "note_id",
+          "note_revision",
+          "chapters"
+        ],
+        "additionalProperties": false
+      },
+      "CollectionOverview": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollectionOverviewItem"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "revision",
+          "items"
         ],
         "additionalProperties": false
       }

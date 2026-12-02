@@ -60,6 +60,28 @@
         </details>
       </div>
 
+      <section id="collection-workspace" class="card panel collection-workspace" aria-labelledby="collection-heading">
+        <div class="panel-heading">
+          <h2 id="collection-heading">合集总览</h2>
+          <button id="export-collection" class="secondary" type="button" hidden>导出合集 ZIP</button>
+        </div>
+        <label for="collection-select">选择合集</label>
+        <div class="field-row">
+          <select id="collection-select"><option value="">选择已有合集</option></select>
+          <button id="collection-more" class="secondary" type="button" hidden>加载更多合集</button>
+          <button id="collection-refresh" class="secondary" type="button" hidden>刷新合集</button>
+        </div>
+        <p id="collection-message" class="notice" role="status"></p>
+        <ol id="collection-members" class="collection-members"></ol>
+      </section>
+      <section id="evidence-playback" class="card panel" aria-labelledby="evidence-heading" hidden>
+        <div class="panel-heading">
+          <h2 id="evidence-heading">笔记引用回看</h2>
+          <button id="evidence-open-video" class="secondary" type="button">打开素材工作区</button>
+        </div>
+        <p id="evidence-message" class="notice" role="status"></p>
+        <video id="evidence-video" controls preload="metadata" hidden></video>
+      </section>
       <p id="workspace-message" class="notice" role="status"></p>
       <section id="workspace" hidden>
         <div class="workspace-heading">
@@ -124,7 +146,10 @@
             <section class="card panel" aria-labelledby="note-heading">
               <div class="panel-heading">
                 <h2 id="note-heading">图文笔记</h2>
-                <button id="select-note" class="secondary" type="button" hidden>生成图文笔记</button>
+                <div class="actions">
+                  <button id="select-note" class="secondary" type="button" hidden>生成图文笔记</button>
+                  <button id="export-note" class="secondary" type="button" hidden>导出笔记 ZIP</button>
+                </div>
               </div>
               <p id="note-message" class="notice" role="status"></p>
               <details id="note-editor" class="note-editor" hidden>

@@ -547,12 +547,15 @@ def main():
                                             'content': {'application/json': {'schema': ref('Error')}}}
     for suffix, name, schema, description in (
         ('chapters', 'getVideoChapters', 'ChapterOutline', 'Read the saved chapter outline for the current video version.'),
-        ('playback', 'getPlaybackGrant', 'PlaybackGrant', 'Authorize a native player to read the current MP4 for 15 minutes.'),
+        ('playback', 'getPlaybackGrant', 'PlaybackGrant', 'Authorize the current or explicitly selected MP4 version for 15 minutes.'),
     ):
         entry = operation(workspace + '/' + suffix, 'get', name, 'assets', schema, description=description)
         entry['responses']['200']['headers'] = no_store
         entry['responses']['404'] = {'description': 'No authorized source or saved outline for the current version.',
                                      'content': {'application/json': {'schema': ref('Error')}}}
+        if suffix == 'playback':
+            entry['parameters'].append({'name': 'version_id', 'in': 'query', 'schema': ID,
+                                        'description': 'Open this exact video version for a note citation.'})
     progress = operation(workspace + '/progress', 'get', 'streamVideoProgress', 'tasks',
                          description='Resume persisted processing events for the current video version.')
     progress['parameters'].append({
@@ -628,6 +631,20 @@ def main():
               description='The submitted revision must match the current collection revision.')
     operation(collection + '/items', 'get', 'listCollectionItems', 'collections', 'CollectionItemPage',
               description='Page through accessible members in collection order.')
+    schemas['CollectionOverviewItem'] = obj({
+        'video_id': ID, 'position': REVISION, 'title': TEXT,
+        'version_id': {'type': ['string', 'null'], 'format': 'uuid'},
+        'note_id': {'type': ['string', 'null'], 'format': 'uuid'},
+        'note_revision': {'type': ['integer', 'null'], 'minimum': 1},
+        'chapters': {'type': 'array', 'items': ref('Chapter')},
+    }, ['video_id', 'position', 'title', 'version_id', 'note_id', 'note_revision', 'chapters'])
+    schemas['CollectionOverview'] = obj({
+        'id': ID, 'title': TEXT, 'revision': REVISION, 'items': {'type': 'array', 'items': ref('CollectionOverviewItem')},
+    }, ['id', 'title', 'revision', 'items'])
+    overview = operation(collection + '/overview', 'get', 'getCollectionOverview', 'collections', 'CollectionOverview',
+                         description='Return ordered visible videos, saved outlines, and current note revisions.')
+    private_no_store = {'schema': {'type': 'string', 'const': 'private, no-store'}}
+    overview['responses']['200']['headers'] = {'Cache-Control': private_no_store}
     operation(collection + '/items/order', 'patch', 'moveCollectionItem', 'collections',
               'Collection', 'CollectionMove', description='Move the member before the given member, or to the end when null. A stale revision returns 409.')
     operation(collection + '/items/{video_id}', 'put', 'addCollectionItem', 'collections', 'Collection',
@@ -657,6 +674,18 @@ def main():
     for path, name, content_type in [('/notes/{note_id}/export', 'exportNote', 'application/zip'), ('/eval/experiments/{experiment_id}/export', 'exportExperiment', 'text/csv')]:
         export = operation('/api/v1' + path, 'get', name, 'exports')
         export['responses']['200']['content'] = {content_type: {'schema': {'type': 'string', 'format': 'binary'}}}
+    operation(collection + '/export', 'get', 'exportCollection', 'exports')
+    for path in (note_path + '/export', collection + '/export'):
+        export = paths[path]['get']
+        export['description'] = 'Download saved Markdown, referenced JPEGs, and a version manifest as ZIP.'
+        export['parameters'].append({'name': 'revision', 'in': 'query', 'schema': REVISION,
+                                     'description': 'Require the current note or collection revision to match.'})
+        export['responses']['200'].update({
+            'content': {'application/zip': {'schema': {'type': 'string', 'format': 'binary'}}},
+            'headers': {'Cache-Control': private_no_store, 'Content-Disposition': {'schema': {'type': 'string'}}},
+        })
+        for status, description in ('409', 'Revision changed.'), ('413', 'Archive size limit exceeded.'), ('503', 'Export capacity is busy.'):
+            export['responses'][status] = {'description': description, 'content': {'application/json': {'schema': ref('Error')}}}
     comparison = operation('/api/v1/eval/compare', 'get', 'compareExperiments', 'evaluation', description='Only compare runs with the same dataset/material/scorer snapshots; show other config differences explicitly.')
     comparison['parameters'] = [{'name': 'experiment_ids', 'in': 'query', 'required': True, 'style': 'form', 'explode': False, 'schema': {'type': 'array', 'minItems': 2, 'maxItems': 4, 'items': ID}}]
     comparison['responses']['200']['content'] = {'application/json': {'schema': {'type': 'object'}}}

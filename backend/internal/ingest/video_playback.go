@@ -32,12 +32,19 @@ type playbackSource struct {
 }
 
 func (s *Service) IssuePlayback(ctx context.Context, owner, video string) (Playback, error) {
-	source, err := s.repo.playbackSource(ctx, owner, video)
+	return s.IssueVersionPlayback(ctx, owner, video, "")
+}
+
+func (s *Service) IssueVersionPlayback(ctx context.Context, owner, video, version string) (Playback, error) {
+	source, err := playbackQuery(s.repo.db.WithContext(ctx), owner, video, version)
 	if err != nil {
 		return Playback{}, err
 	}
 	expires := time.Now().UTC().Truncate(time.Second).Add(playbackLifetime)
 	payload := strings.Join([]string{owner, source.VersionID, strconv.FormatInt(expires.Unix(), 10)}, ".")
+	if version != "" {
+		payload += ".pinned"
+	}
 	grant := payload + "." + hex.EncodeToString(s.signPlayback(video, payload))
 	return Playback{
 		VersionID: source.VersionID, ExpiresAt: expires,
@@ -51,17 +58,23 @@ func (s *Service) OpenPlayback(ctx context.Context, video, grant string) (*os.Fi
 	}
 	// The owner and version are carried in the grant because native video requests cannot set a bearer header.
 	parts := strings.Split(grant, ".")
-	if len(parts) != 4 || uuid.Validate(parts[0]) != nil || uuid.Validate(parts[1]) != nil {
+	if (len(parts) != 4 && (len(parts) != 5 || parts[3] != "pinned")) ||
+		uuid.Validate(parts[0]) != nil || uuid.Validate(parts[1]) != nil {
 		return nil, "", ErrNotFound
 	}
 	owner, version := parts[0], parts[1]
 	expires, timeErr := strconv.ParseInt(parts[2], 10, 64)
-	provided, signatureErr := hex.DecodeString(parts[3])
+	signature := len(parts) - 1
+	provided, signatureErr := hex.DecodeString(parts[signature])
 	if timeErr != nil || signatureErr != nil || expires <= time.Now().Unix() ||
-		!hmac.Equal(provided, s.signPlayback(video, strings.Join(parts[:3], "."))) {
+		!hmac.Equal(provided, s.signPlayback(video, strings.Join(parts[:signature], "."))) {
 		return nil, "", ErrNotFound
 	}
-	source, err := s.repo.playbackSource(ctx, owner, video)
+	pinned := ""
+	if len(parts) == 5 {
+		pinned = version
+	}
+	source, err := playbackQuery(s.repo.db.WithContext(ctx), owner, video, pinned)
 	if err != nil {
 		return nil, "", err
 	}
@@ -81,15 +94,24 @@ func (s *Service) signPlayback(video, payload string) []byte {
 	return mac.Sum(nil)
 }
 
+func readPlaybackSource(db *gorm.DB, owner, video string) (playbackSource, error) {
+	return playbackQuery(db, owner, video, "")
+}
+
 func (r *Repository) playbackSource(ctx context.Context, owner, video string) (playbackSource, error) {
 	return readPlaybackSource(r.db.WithContext(ctx), owner, video)
 }
 
-func readPlaybackSource(db *gorm.DB, owner, video string) (playbackSource, error) {
+func playbackQuery(db *gorm.DB, owner, video, version string) (playbackSource, error) {
 	var source playbackSource
-	err := db.Table("videos AS v").
+	query := db.Table("videos AS v")
+	if version == "" {
+		query = query.Joins("JOIN " + visibleVersionJoin)
+	} else {
+		query = query.Joins("JOIN video_versions AS vv ON vv.video_id = v.id AND vv.id = ?", version)
+	}
+	err := query.
 		Select("vv.id AS version_id, u.source_object_key AS object_key, vv.content_sha256 AS digest, COALESCE(vv.duration_ms, 0) AS duration_ms").
-		Joins("JOIN "+visibleVersionJoin).
 		Joins("JOIN users AS o ON o.id = v.owner_id AND o.status = 'active'").
 		Joins("JOIN video_version_sources AS s ON s.version_id = vv.id AND s.owner_id = v.owner_id AND s.video_id = v.id").
 		Joins("JOIN upload_intents AS u ON u.id = s.upload_id AND u.owner_id = s.owner_id AND u.confirmed_video_id = v.id").

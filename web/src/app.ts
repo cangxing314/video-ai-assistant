@@ -2,6 +2,7 @@ import {readEvents, seekTime, timeLabel} from "./protocol.js";
 import {frameAnalysisControls, type FrameAnalysis} from "./frame-analysis.js";
 import {chatActive, chatSections, type ChatRun} from "./chat.js";
 import {noteSelection, replaceDraftChapters, type NoteDraft, type NoteProposal} from "./note-editor.js";
+import {evidenceLocation, renderCollection, workspaceLink, type CollectionPage, type EvidenceLocation, type Overview} from "./collection-workspace.js";
 
 type Product = {status: string; reason?: string};
 type Video = {
@@ -95,12 +96,24 @@ const draftReload = element<HTMLButtonElement>("draft-reload");
 const draftRewrite = element<HTMLButtonElement>("draft-rewrite");
 const draftRegenerate = element<HTMLButtonElement>("draft-regenerate");
 const draftApply = element<HTMLButtonElement>("draft-apply");
+const exportNote = element<HTMLButtonElement>("export-note");
+const exportCollection = element<HTMLButtonElement>("export-collection");
+const collectionSelect = element<HTMLSelectElement>("collection-select");
+const collectionMore = element<HTMLButtonElement>("collection-more");
+const collectionRefresh = element<HTMLButtonElement>("collection-refresh");
+const collectionMembers = element<HTMLOListElement>("collection-members");
+const evidencePanel = element("evidence-playback");
+const evidenceVideo = element<HTMLVideoElement>("evidence-video");
 
 const tokenKey = "video-assistant.token";
 const videoIDPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 let token = sessionStorage.getItem(tokenKey) ?? "";
 let session = new AbortController();
 let current: View | undefined;
+let overview: Overview | undefined;
+let collectionCursor: string | null = null;
+let overviewRequest: AbortController | undefined;
+let evidenceRequest: AbortController | undefined;
 
 const statuses: Record<string, string> = {
   available: "已就绪", pending: "等待处理", waiting: "等待依赖", queued: "已排队", running: "处理中",
@@ -143,6 +156,8 @@ async function apiResponse(path: string, bearer: string, init: RequestInit): Pro
   const explanation = ({
     VISION_MODEL_NOT_CONFIGURED: "尚未配置视觉模型。",
     NOTE_MODEL_UNAVAILABLE: "此提案需要先配置文本模型。",
+    EXPORT_BUSY: "当前导出较多，请稍后重试。",
+    EXPORT_TOO_LARGE: "此合集超过 ZIP 导出大小上限，可分别导出笔记。",
   } as Record<string, string>)[body?.error?.code] ?? body?.error?.message;
   const message = response.status === 404 ? "素材或产物不可访问。" : explanation ?? "请求失败，请重试。";
   throw new ApiError(response.status, message);
@@ -172,15 +187,160 @@ function showSession(value: string, message = "") {
   library.hidden = !token;
   signOut.hidden = !token;
   notice("auth-message", message);
-  openVideo(token ? new URL(location.href).searchParams.get("video") ?? "" : "");
+  collectionSelect.replaceChildren(new Option("选择已有合集", ""));
+  collectionCursor = null;
+  collectionMore.hidden = true;
+  collectionMore.disabled = false;
+  readLocation();
+  if (token) void loadCollectionPage();
 }
 
 function navigate(id: string) {
-  const url = new URL(location.href);
-  url.searchParams.set("video", id);
+  const url = workspaceLink(new URL(location.href), id);
   if (url.href !== location.href) history.pushState(null, "", url);
-  openVideo(id);
+  readLocation();
 }
+
+function readLocation() {
+  const url = new URL(location.href);
+  const evidence = token ? evidenceLocation(url) : undefined;
+  openVideo(token && !evidence ? url.searchParams.get("video") ?? "" : "");
+  void showEvidence(evidence);
+  void loadOverview(token ? url.searchParams.get("collection") ?? "" : "");
+}
+
+async function loadCollectionPage(cursor?: string) {
+  const active = session;
+  collectionMore.disabled = true;
+  try {
+    const query = cursor ? "?cursor=" + encodeURIComponent(cursor) : "";
+    const page = await json<CollectionPage>("/collections" + query, token, {signal: active.signal});
+    if (active.signal.aborted) return;
+    for (const collection of page.items) {
+      const existing = Array.from(collectionSelect.options).find(option => option.value === collection.id);
+      if (existing) existing.textContent = collection.title;
+      else collectionSelect.add(new Option(collection.title, collection.id));
+    }
+    collectionCursor = page.next_cursor;
+    collectionMore.hidden = !collectionCursor;
+    if (!overview && !new URL(location.href).searchParams.has("collection")) {
+      notice("collection-message", collectionSelect.length === 1 ? "暂无合集。" : "");
+    }
+  } catch (error) {
+    if (!active.signal.aborted) notice("collection-message", errorMessage(error), true);
+  } finally {
+    if (!active.signal.aborted) collectionMore.disabled = false;
+  }
+}
+
+async function loadOverview(id: string) {
+  overviewRequest?.abort();
+  const request = new AbortController();
+  overviewRequest = request;
+  overview = undefined;
+  collectionSelect.value = Array.from(collectionSelect.options).some(option => option.value === id) ? id : "";
+  collectionRefresh.hidden = !id;
+  exportCollection.hidden = true;
+  exportCollection.disabled = false;
+  collectionMembers.replaceChildren();
+  notice("collection-message", "");
+  if (!id || !token) return;
+  if (!videoIDPattern.test(id)) {
+    notice("collection-message", "合集 ID 无效。", true);
+    return;
+  }
+  notice("collection-message", "正在读取合集…");
+  try {
+    const data = await json<Overview>("/collections/" + id + "/overview", token, {signal: request.signal});
+    if (request.signal.aborted) return;
+    overview = data;
+    if (collectionSelect.value !== id) {
+      collectionSelect.add(new Option(data.title, id));
+      collectionSelect.value = id;
+    }
+    renderCollection(collectionMembers, data, new URL(location.href));
+    notice("collection-message", data.items.length ? "" : "合集暂无素材。");
+    exportCollection.hidden = false;
+  } catch (error) {
+    if (!request.signal.aborted) notice("collection-message", errorMessage(error), true);
+  }
+}
+
+async function showEvidence(target: EvidenceLocation | undefined) {
+  evidenceRequest?.abort();
+  const request = new AbortController();
+  evidenceRequest = request;
+  evidencePanel.hidden = !target;
+  evidenceVideo.hidden = true;
+  evidenceVideo.removeAttribute("src");
+  evidenceVideo.onloadedmetadata = null;
+  evidenceVideo.load();
+  if (!target) return;
+  notice("evidence-message", "正在读取原视频 " + timeLabel(target.milliseconds) + " …");
+  try {
+    const path = "/videos/" + target.video + "/playback?version_id=" + encodeURIComponent(target.version);
+    const playback = await json<Playback>(path, token, {signal: request.signal});
+    if (request.signal.aborted) return;
+    if (playback.version_id !== target.version) {
+      notice("evidence-message", "无法读取该引用的视频版本。", true);
+      return;
+    }
+    evidenceVideo.onloadedmetadata = () => {
+      evidenceVideo.currentTime = seekTime(target.milliseconds, evidenceVideo.duration);
+    };
+    evidenceVideo.src = playback.url;
+    evidenceVideo.hidden = false;
+    notice("evidence-message", "引用时间 " + timeLabel(target.milliseconds));
+  } catch (error) {
+    if (!request.signal.aborted) notice("evidence-message", errorMessage(error), true);
+  }
+}
+
+async function downloadZIP(path: string, filename: string, bearer: string, signal: AbortSignal) {
+  const response = await apiResponse(path, bearer, {signal});
+  const blob = await response.blob();
+  if (signal.aborted) return;
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+collectionSelect.addEventListener("change", () => {
+  const url = new URL(location.href);
+  if (collectionSelect.value) url.searchParams.set("collection", collectionSelect.value);
+  else url.searchParams.delete("collection");
+  if (url.href !== location.href) history.pushState(null, "", url);
+  void loadOverview(collectionSelect.value);
+});
+collectionMore.addEventListener("click", () => { if (collectionCursor) void loadCollectionPage(collectionCursor); });
+collectionRefresh.addEventListener("click", () => void loadOverview(new URL(location.href).searchParams.get("collection") ?? ""));
+element("evidence-open-video").addEventListener("click", () => {
+  const target = evidenceLocation(new URL(location.href));
+  if (target) navigate(target.video);
+});
+evidenceVideo.addEventListener("error", () => {
+  if (evidenceVideo.hasAttribute("src")) notice("evidence-message", "原视频加载失败。请刷新重试。", true);
+});
+
+exportCollection.addEventListener("click", async () => {
+  const data = overview, active = overviewRequest;
+  if (!data || !active) return;
+  exportCollection.disabled = true;
+  notice("collection-message", "正在打包合集…");
+  try {
+    await downloadZIP("/collections/" + data.id + "/export?revision=" + data.revision,
+      "collection-" + data.id + ".zip", token, active.signal);
+    if (!active.signal.aborted) notice("collection-message", "合集 ZIP 已准备下载。");
+  } catch (error) {
+    if (!active.signal.aborted) notice("collection-message",
+      error instanceof ApiError && error.status === 409 ? "合集已变更，请刷新合集后重试。" : errorMessage(error), true);
+  } finally {
+    if (!active.signal.aborted) exportCollection.disabled = false;
+  }
+});
 
 function openVideo(id: string) {
   if (current?.id === id) {
@@ -882,6 +1042,8 @@ function resetDraft() {
   element("draft-proposal").hidden = true;
   draftForm.reset();
   chatAttach.hidden = true;
+  exportNote.hidden = true;
+  exportNote.disabled = false;
   notice("draft-message", "");
 }
 
@@ -898,6 +1060,7 @@ function setDraft(view: View, note: NoteDraft, chapterID?: string) {
   element("draft-revision").textContent = "修订 " + note.revision;
   element("draft-proposal").hidden = true;
   noteEditor.hidden = false;
+  exportNote.hidden = false;
   noteAnswers.replaceChildren();
   for (const attachment of note.answers) {
     const entry = document.createElement("section");
@@ -914,6 +1077,23 @@ function setDraft(view: View, note: NoteDraft, chapterID?: string) {
   noteAnswers.hidden = note.answers.length === 0;
   updateDraftControls(view);
 }
+
+exportNote.addEventListener("click", async () => {
+  const view = current, note = view?.editor?.note;
+  if (!view || !note) return;
+  exportNote.disabled = true;
+  notice("note-message", "正在打包已保存的笔记…");
+  try {
+    await downloadZIP("/notes/" + note.id + "/export?revision=" + note.revision,
+      "note-" + note.id + ".zip", view.token, view.controller.signal);
+    if (view === current) notice("note-message", "笔记 ZIP 已准备下载。");
+  } catch (error) {
+    if (view === current) notice("note-message",
+      error instanceof ApiError && error.status === 409 ? "笔记已变更，请载入已保存稿后重试。" : errorMessage(error), true);
+  } finally {
+    if (view === current) exportNote.disabled = false;
+  }
+});
 
 function draftDirty(editor: DraftEditor): boolean {
   return draftTitle.value.trim() !== editor.note.title ||
@@ -1186,7 +1366,7 @@ element("sync").addEventListener("click", () => {
 });
 signOut.addEventListener("click", () => showSession(""));
 window.addEventListener("popstate", () => {
-  if (token) openVideo(new URL(location.href).searchParams.get("video") ?? "");
+  if (token) readLocation();
 });
 
 player.addEventListener("loadedmetadata", () => {

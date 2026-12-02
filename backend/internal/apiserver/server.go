@@ -31,6 +31,7 @@ type server struct {
 	ingest        *ingest.Service
 	conversations *conversations.Repository
 	notes         *notes.Repository
+	exportSlots   chan struct{}
 	tasks         *tasks.Repository
 	agentTools    config.AgentToolsConfig
 	log           *slog.Logger
@@ -46,7 +47,7 @@ func New(authService *auth.Service, collectionService *collections.Service, uplo
 	agentTools config.AgentToolsConfig,
 ) http.Handler {
 	s := &server{auth: authService, collections: collectionService, ingest: uploadService,
-		conversations: conversationRepo, notes: noteRepo, tasks: taskRepo, log: logger, agentTools: agentTools}
+		conversations: conversationRepo, notes: noteRepo, exportSlots: make(chan struct{}, 2), tasks: taskRepo, log: logger, agentTools: agentTools}
 	router := gin.New()
 	router.RedirectTrailingSlash = false
 	router.HandleMethodNotAllowed = true
@@ -79,6 +80,10 @@ func New(authService *auth.Service, collectionService *collections.Service, uplo
 	protected.GET("/:collection_id", s.getCollection)
 	protected.PATCH("/:collection_id", s.renameCollection)
 	protected.GET("/:collection_id/items", s.listMembers)
+	protected.GET("/:collection_id/overview", s.collectionOverview)
+	if s.notes != nil && s.ingest != nil {
+		protected.GET("/:collection_id/export", s.exportCollection)
+	}
 	protected.PATCH("/:collection_id/items/order", s.moveMember)
 	protected.PUT("/:collection_id/items/:video_id", s.addMember)
 	protected.DELETE("/:collection_id/items/:video_id", s.removeMember)

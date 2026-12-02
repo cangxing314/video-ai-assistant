@@ -93,6 +93,12 @@
 
 ## 合集与批量导入
 
+`GET /collections/{collection_id}/overview` 返回合集修订以及按位置排列的可访问素材、当前素材版本、已生成的章节要点和笔记修订。尚无笔记时 `note_id` 和 `note_revision` 为 `null`。
+
+`GET /collections/{collection_id}/export` 和 `GET /notes/{note_id}/export` 返回 `application/zip` 下载。可选 `revision` 限定当前合集或笔记修订，过期返回 `409 REVISION_CONFLICT`。合集 ZIP 包含 `README.md` 目录，每篇笔记的 `note.md` 和 `assets/`，以及记录顺序、素材版本、笔记修订、图片路径和 SHA-256 的 `manifest.json`。单篇导出将 `note.md` 和 `assets/` 放在根目录。超过 256 MiB 的未压缩内容返回 `413 EXPORT_TOO_LARGE`。并发导出占满时返回 `503 EXPORT_BUSY`。
+
+Markdown 中的时间链接使用 `PUBLIC_API_URL`，打开工作区后需登录。`GET /videos/{video_id}/playback?version_id=…` 为指定素材版本签发播放授权，播放请求仍检查当前素材归属、账号状态和删除状态。
+
 合集列表按 UUID 分页，成员列表按位置分页。游标绑定当前账号与查询范围，成员游标的合集版本过期时返回 409。
 
 - 合集成员按 position 分页。重命名与移动要求当前 revision，过期返回 409。移动时填写目标成员及其新的后继，后继为 null 表示移到末尾。成员增减和实际重排更新 revision。移出成员只改变合集关系。

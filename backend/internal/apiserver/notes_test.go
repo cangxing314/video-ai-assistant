@@ -259,6 +259,13 @@ func TestNoteAnswerAttachmentKeepsSourceTypesAndPinnedAuthorization(t *testing.T
 		}
 	}
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM note_answer_attachments WHERE note_id = ?", doc.ID)
+	exported := unzipNoteExport(t, request(handler, "GET", path+"/export?revision=2", token, "", nil))
+	markdown := string(exported["note.md"])
+	for _, expected := range []string{"原视频和网页怎么解释？", "视频依据", "模型补充", "网页依据", web.URL, source.version} {
+		if !strings.Contains(markdown, expected) {
+			t.Fatalf("missing exported answer content %q in %q", expected, markdown)
+		}
+	}
 	dbExec(t, db, "UPDATE videos SET deleted_at = UTC_TIMESTAMP(6) WHERE id = ?", video)
 	wantStatus(t, request(handler, "GET", path, token, "", nil), 404)
 }
