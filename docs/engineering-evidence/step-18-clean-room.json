@@ -1,0 +1,28 @@
+[
+  {
+    "check": "workspace and dependencies ready"
+  },
+  {
+    "check": "MP4 import and illustrated note",
+    "note_chapters": 2,
+    "source_frames": 2
+  },
+  {
+    "check": "real Milvus index published",
+    "vector_count": 2
+  },
+  {
+    "check": "Python Agent question and source evidence",
+    "citations": 2
+  },
+  {
+    "check": "edited revision and exported ZIP",
+    "revision": 2,
+    "offline_images": 2
+  },
+  {
+    "check": "real Milvus cleanup and source removal",
+    "state": "succeeded:1:",
+    "vector_count": 0
+  }
+]

@@ -51,10 +51,7 @@ func (s *Service) CaptureFrame(ctx context.Context, owner, video, version string
 	if err != nil {
 		return frames.Frame{}, err
 	}
-	prepared, err := frames.Prepare(ctx, s.files, sample)
-	if err != nil {
-		return frames.Frame{}, err
-	}
+	prepared := frames.Prepare(sample)
 	var frame frames.Frame
 	err = s.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := idempotency.LockOwner(tx, owner); err != nil {
@@ -67,7 +64,10 @@ func (s *Service) CaptureFrame(ctx context.Context, owner, video, version string
 		if current != source {
 			return ErrVersionChanged
 		}
-		frame, err = frames.Publish(ctx, tx.Statement.ConnPool, version, prepared)
+		if err := frames.LockObjects(ctx, tx.Statement.ConnPool, prepared.SHA256); err != nil {
+			return err
+		}
+		frame, err = frames.Publish(ctx, tx.Statement.ConnPool, s.files, version, prepared)
 		return err
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return frame, err

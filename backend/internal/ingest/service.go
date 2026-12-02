@@ -149,7 +149,9 @@ func (s *Service) PutUpload(ctx context.Context, id, signature, contentType stri
 		return err
 	}
 	defer release()
-	return s.files.Stage(ctx, row.StagingObjectKey, body, row.SizeBytes, row.ContentSHA256)
+	return s.files.Stage(ctx, row.StagingObjectKey, body, row.SizeBytes, row.ContentSHA256, func(publish func() error) error {
+		return s.repo.publishStagedUpload(ctx, row, publish)
+	})
 }
 
 func (s *Service) CreateBatch(ctx context.Context, owner, collection, key string, inputs []Selection) (Batch, error) {

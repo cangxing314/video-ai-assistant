@@ -11,7 +11,7 @@ go run ./cmd/api -migrate-only
 go run ./cmd/api
 ```
 
-完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索、截图、图文笔记、问答、任务管理和评测。已有数据库需先运行迁移，应用到 `000020`。页面入口与操作见 [素材工作区](../web/README.md)。
+完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索、截图、图文笔记、问答、任务管理和评测。已有数据库需先运行迁移，应用到 `000021`。页面入口与操作见 [素材工作区](../web/README.md)。
 
 B 站单视频试接入使用 [yt-dlp](https://github.com/yt-dlp/yt-dlp)。将已安装的可执行文件路径填入 `BILIBILI_YTDLP_PATH` 后重启 API，放空时链接导入关闭。选择格式合并需要 FFmpeg。下载和确认最长 90 秒，受现有素材大小和时长配置约束。
 
@@ -31,7 +31,7 @@ Go API 使用独立的评测执行池处理 Python Agent 实验，`EVAL_CONCURRE
 Invoke-RestMethod http://127.0.0.1:8080/health/ready
 ```
 
-Redis 可用后，从 `backend` 启动处理进程。默认运行投递、巡检和入库 Worker。分别启动可使用 `-role dispatch` 与 `-role ingest`。
+Redis 可用后，从 `backend` 启动处理进程。默认运行投递、巡检、删除清理和入库 Worker。分别启动可使用 `-role dispatch` 与 `-role ingest`。
 
 ```powershell
 go run ./cmd/worker
@@ -67,6 +67,8 @@ go run ./cmd/worker
 确认时按导入选项保存版本的 `processing_plan`，并在素材详情返回。只选摘要时，计划包含准备和摘要两个阶段，摘要要求有效文字稿。图文笔记会自动加入章节及画面证据，索引构建和发布只有勾选问答索引时才加入计划。当前队列执行 `ingest_prepare`。字段定义见 [处理计划](../docs/api-contract.md#处理计划)。
 
 API 和入库 Worker 需要读取同一个本地文件目录。确认返回的 `task_ids` 可用于查询、取消和重试。当前 Worker 启动第一个源文件验证阶段，并把验证结果和任务终态一并提交。运行真实投递故障测试时，在 MySQL 测试配置之外设置 `TASK_TEST_REDIS_PORT`，指向独立的本机测试 Redis。
+
+`DELETE /api/v1/videos/{video_id}` 返回 204 后，素材立即停止对外读取。负责删除清理的进程需要同一个 `ASSET_STORAGE_DIR`。已登记构建按写入时的 Milvus 地址清理，旧构建使用 `MILVUS_HOST` 与 `MILVUS_PORT`。可用素材 ID 在 `video_cleanup_jobs` 查询后台尝试及最近错误。
 
 接口路径和数据结构见 [OpenAPI](../contracts/openapi.json)。数据库集成测试使用独立的本机 MySQL 实例。在 `backend` 目录设置 `API_TEST_MYSQL_PORT`，按需设置 `API_TEST_MYSQL_USER` 与 `API_TEST_MYSQL_PASSWORD`，再运行 `go test ./...`。测试账户需能创建并清理随机命名的测试库。
 

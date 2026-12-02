@@ -486,6 +486,9 @@ def main():
     for route in routes:
         operation('/api/v1' + route[0], *route[1:])
     workspace = '/api/v1/videos/{video_id}'
+    paths[workspace]['delete']['description'] = (
+        'Tombstone an owned video and durably queue cleanup. Repeated deletion of the same owned video returns 204.'
+    )
     no_store = {'Cache-Control': {'schema': {'type': 'string', 'const': 'no-store'}}}
     for suffix, name, tag, schema, description in (
         ('/import-batches', 'listImportBatches', 'imports', 'ImportBatchSummaryPage', 'Read recent owned import batches.'),

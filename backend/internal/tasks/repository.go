@@ -13,6 +13,7 @@ import (
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/modelquota"
 	"videoassistant/backend/internal/observability"
+	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/vision"
 )
@@ -82,6 +83,7 @@ type Outcome struct {
 	ASR              *ASRSource
 	Summary          *summary.Draft
 	ChapterFrames    []chapterFrameDraft
+	frameStore       *storage.Local
 	FrameAnalysis    *vision.Result
 }
 

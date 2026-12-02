@@ -162,7 +162,7 @@ func (s *Service) downloadLink(ctx context.Context, owner, id, source string, se
 	if err != nil {
 		return err
 	}
-	if err := s.files.Stage(ctx, row.StagingObjectKey, file, size, hash.Sum(nil)); err != nil {
+	if err := s.files.Stage(ctx, row.StagingObjectKey, file, size, hash.Sum(nil), nil); err != nil {
 		return err
 	}
 	media, err := s.inspect(ctx, row, selection.SourceKind)

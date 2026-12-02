@@ -12,6 +12,11 @@ type transcriptBuildScope struct {
 	buildID, ownerID, versionID string
 }
 
+func (scope transcriptBuildScope) filter() string {
+	return fmt.Sprintf("index_build_id == %q and owner_id == %q and version_id == %q and modality == %q",
+		scope.buildID, scope.ownerID, scope.versionID, transcriptModality)
+}
+
 type milvusSearchHit struct {
 	milvusVector
 	Distance *float64 `json:"distance"`
@@ -27,8 +32,7 @@ func (client *milvusClient) searchTranscriptVectors(ctx context.Context, collect
 	err := client.post(ctx, "entities/search", map[string]any{
 		"collectionName": collection, "data": [][]float32{query}, "annsField": "vector",
 		"limit": limit, "consistencyLevel": "Strong", "searchParams": map[string]string{"metric_type": testMetric},
-		"filter": fmt.Sprintf("index_build_id == %q and owner_id == %q and version_id == %q and modality == %q",
-			scope.buildID, scope.ownerID, scope.versionID, transcriptModality),
+		"filter":       scope.filter(),
 		"outputFields": []string{"vector_id", "segment_id", "owner_id", "version_id", "index_build_id", "modality"},
 	}, &hits)
 	return hits, err

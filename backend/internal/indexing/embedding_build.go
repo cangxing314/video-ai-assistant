@@ -101,6 +101,11 @@ func BuildTranscriptEmbeddingIndex(ctx context.Context, db *sql.DB, endpoint, ow
 	if err != nil {
 		return TranscriptEmbeddingBuild{}, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, vectorWriteTimeout)
+	defer cancel()
+	if err := registerVectorWrite(ctx, db, milvus.base.String(), collection, scope); err != nil {
+		return TranscriptEmbeddingBuild{}, err
+	}
 	if err := milvus.post(ctx, "collections/create", transcriptCollectionSchema(collection, cfg.Dimension), nil); err != nil {
 		return TranscriptEmbeddingBuild{}, err
 	}
@@ -108,6 +113,9 @@ func BuildTranscriptEmbeddingIndex(ctx context.Context, db *sql.DB, endpoint, ow
 		if err := milvus.insertBuildBatch(ctx, collection, scope.buildID, batch); err != nil {
 			return TranscriptEmbeddingBuild{}, err
 		}
+	}
+	if err := completeVectorWrite(ctx, db, scope.buildID); err != nil {
+		return TranscriptEmbeddingBuild{}, err
 	}
 	if err := milvus.verifyEmbeddingBuild(ctx, collection, scope, cfg.Dimension, manifest); err != nil {
 		return TranscriptEmbeddingBuild{}, fmt.Errorf("verify build %s in %s: %w", scope.buildID, collection, err)

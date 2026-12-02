@@ -19,6 +19,7 @@ import (
 	gormlog "gorm.io/gorm/logger"
 
 	"videoassistant/backend/internal/asr"
+	"videoassistant/backend/internal/cleanup"
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/frames"
 	"videoassistant/backend/internal/ingest"
@@ -81,11 +82,11 @@ func run(ctx context.Context, envFile, role string, logger *slog.Logger) error {
 		Addr: cfg.RedisAddress, Password: cfg.RedisPassword, DialTimeout: 2 * time.Second,
 		ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second,
 	}
+	files, err := storage.NewLocal(cfg.StorageDir)
+	if err != nil {
+		return err
+	}
 	if role != "dispatch" {
-		files, err := storage.NewLocal(cfg.StorageDir)
-		if err != nil {
-			return err
-		}
 		var transcriber *asr.Client
 		settings, err := config.LoadASR(envFile)
 		if err == nil {
@@ -122,6 +123,20 @@ func run(ctx context.Context, envFile, role string, logger *slog.Logger) error {
 		<-ctx.Done()
 		return nil
 	}
+	milvus, err := config.LoadMilvusEndpoint(envFile)
+	if err != nil {
+		return err
+	}
+	cleanupContext, stopCleanup := context.WithCancel(ctx)
+	cleanupDone := make(chan struct{})
+	go func() {
+		defer close(cleanupDone)
+		cleanup.NewVideoWorker(db, files, milvus, logger).Run(cleanupContext)
+	}()
+	defer func() {
+		stopCleanup()
+		<-cleanupDone
+	}()
 	broker := tasks.NewBroker(options)
 	defer broker.Close()
 	tasks.RunMaintenance(ctx, repo, broker, logger)

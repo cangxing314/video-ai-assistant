@@ -81,6 +81,23 @@ func lockedUpload(tx *gorm.DB, owner, id string) (uploadRow, error) {
 	return row, found(err)
 }
 
+func (r *Repository) publishStagedUpload(ctx context.Context, row uploadRow, publish func() error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		current, err := lockedUpload(tx, row.OwnerID, row.ID)
+		if err != nil {
+			return err
+		}
+		if current.ConfirmedVideoID != nil {
+			var video struct{ ID string }
+			if err := tx.Table("videos").Select("id").Where("id = ? AND owner_id = ? AND deleted_at IS NULL",
+				*current.ConfirmedVideoID, row.OwnerID).Take(&video).Error; err != nil {
+				return found(err)
+			}
+		}
+		return publish()
+	})
+}
+
 func (r *Repository) createBatch(ctx context.Context, owner, collection string, selections []Selection, request action) (Batch, error) {
 	id, err := r.write(ctx, owner, request, func(tx *gorm.DB) (string, error) {
 		var row struct{ NextPosition uint64 }

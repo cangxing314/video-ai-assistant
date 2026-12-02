@@ -3,6 +3,7 @@ package indexing
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,7 +70,7 @@ func (scope transcriptBuildScope) vectorRow(segmentID string, vector []float32) 
 	}
 }
 
-func WriteTranscriptTestBuild(ctx context.Context, endpoint string, input TranscriptInput) (TestBuild, error) {
+func WriteTranscriptTestBuild(ctx context.Context, db *sql.DB, endpoint string, input TranscriptInput) (TestBuild, error) {
 	client, err := newMilvusClient(endpoint)
 	if err != nil {
 		return TestBuild{}, err
@@ -77,12 +78,28 @@ func WriteTranscriptTestBuild(ctx context.Context, endpoint string, input Transc
 	if err := input.validateTestVectors(); err != nil {
 		return TestBuild{}, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, vectorWriteTimeout)
+	defer cancel()
+	scope := transcriptBuildScope{buildID: uuid.NewString(), ownerID: input.OwnerID, versionID: input.VersionID}
+	if err := registerVectorWrite(ctx, db, client.base.String(), testCollection, scope); err != nil {
+		return TestBuild{}, err
+	}
+	build, err := client.writeTranscriptTestBuild(ctx, input, scope)
+	if err != nil {
+		return TestBuild{}, err
+	}
+	if err := completeVectorWrite(ctx, db, scope.buildID); err != nil {
+		return TestBuild{}, err
+	}
+	return build, nil
+}
+
+func (client *milvusClient) writeTranscriptTestBuild(ctx context.Context, input TranscriptInput, scope transcriptBuildScope) (TestBuild, error) {
 	if err := client.post(ctx, "collections/create", transcriptCollectionSchema(testCollection, testDimension), nil); err != nil {
 		return TestBuild{}, err
 	}
 
-	build := TestBuild{Collection: testCollection, BuildID: uuid.NewString()}
-	scope := transcriptBuildScope{buildID: build.BuildID, ownerID: input.OwnerID, versionID: input.VersionID}
+	build := TestBuild{Collection: testCollection, BuildID: scope.buildID}
 	for batch := range slices.Chunk(input.Segments, testBatchSize) {
 		if err := client.insertBuildBatch(ctx, build.Collection, build.BuildID, scope.testVectorRows(batch)); err != nil {
 			return TestBuild{}, err

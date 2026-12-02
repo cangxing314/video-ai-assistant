@@ -186,6 +186,9 @@ func (r *Repository) moveMember(ctx context.Context, owner, id, videoID string, 
 func (r *Repository) change(ctx context.Context, owner, id string, operation func(*gorm.DB, *collectionRow) (bool, error)) (Collection, error) {
 	var result Collection
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := idempotency.LockOwner(tx, owner); err != nil {
+			return mapNotFound(err)
+		}
 		row, err := loadCollection(tx, owner, id, true)
 		if err != nil {
 			return err

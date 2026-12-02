@@ -16,6 +16,7 @@ func (s *server) registerIngestRoutes(router *gin.Engine, api, collections *gin.
 	router.PUT(ingest.UploadDataPath+"/:upload_id", s.putUpload)
 	api.POST("/videos", s.requireAuth, s.confirmVideo)
 	api.GET("/videos/:video_id", s.requireAuth, s.getVideo)
+	api.DELETE("/videos/:video_id", s.requireAuth, s.deleteVideo)
 	api.GET("/videos/:video_id/transcript", s.requireAuth, s.listTranscript)
 	api.GET("/videos/:video_id/versions/:version_id/evidence/:kind/:evidence_id", s.requireAuth, s.getSourceEvidence)
 	api.GET("/videos/:video_id/summary", s.requireAuth, s.getVideoSummary)
@@ -105,6 +106,18 @@ func (s *server) getVideo(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, result)
+}
+
+func (s *server) deleteVideo(c *gin.Context) {
+	id, ok := pathID(c, "video_id")
+	if !ok {
+		return
+	}
+	if err := s.ingest.DeleteVideo(c.Request.Context(), c.GetString(ownerIDKey), id); err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func (s *server) getVideoSummary(c *gin.Context) {

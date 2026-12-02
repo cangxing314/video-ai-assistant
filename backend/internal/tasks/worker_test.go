@@ -21,7 +21,7 @@ func TestWorkerReadsSRTAfterVerification(t *testing.T) {
 	staging, source := storage.StagingKey(id), storage.SourceKey(id)
 	data := []byte("1\n00:00:00,000 --> 00:00:01,000\n测试字幕")
 	digest := sha256.Sum256(data)
-	if err := files.Stage(t.Context(), staging, bytes.NewReader(data), int64(len(data)), digest[:]); err != nil {
+	if err := files.Stage(t.Context(), staging, bytes.NewReader(data), int64(len(data)), digest[:], nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := files.Seal(t.Context(), staging, source, int64(len(data)), digest[:], func(string) (int64, error) {

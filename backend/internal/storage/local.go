@@ -36,7 +36,7 @@ func NewLocal(root string) (*Local, error) {
 func StagingKey(id string) string { return "staging/" + id }
 func SourceKey(id string) string  { return "sources/" + id }
 
-func (s *Local) Stage(ctx context.Context, key string, body io.Reader, size int64, digest []byte) error {
+func (s *Local) Stage(ctx context.Context, key string, body io.Reader, size int64, digest []byte, finalize func(func() error) error) error {
 	target, err := s.objectPath(key, "staging")
 	if err != nil {
 		return err
@@ -56,6 +56,9 @@ func (s *Local) Stage(ctx context.Context, key string, body io.Reader, size int6
 	}
 	if err := file.Close(); err != nil {
 		return err
+	}
+	if finalize != nil {
+		return finalize(func() error { return publish(file.Name(), target) })
 	}
 	return publish(file.Name(), target)
 }
@@ -127,6 +130,44 @@ func (s *Local) OpenFrame(digest string) (*os.File, error) {
 		return nil, err
 	}
 	return os.Open(path)
+}
+
+func (s *Local) RemoveObject(key string) error {
+	namespace, _, _ := strings.Cut(key, "/")
+	if namespace != "sources" && namespace != "staging" {
+		return errors.New("invalid object namespace")
+	}
+	path, err := s.objectPath(key, namespace)
+	if err != nil {
+		return err
+	}
+	return removeFile(path)
+}
+
+func (s *Local) RemoveFrame(digest string) error {
+	path, _, err := s.framePath(digest)
+	if err != nil {
+		return err
+	}
+	return removeFile(path)
+}
+
+func removeFile(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("object is not a regular file")
+	}
+	err = os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func (s *Local) framePath(digest string) (string, []byte, error) {

@@ -76,15 +76,12 @@ func (w *Worker) processVisualEvidence(ctx context.Context, attempt Attempt) Out
 	for _, item := range selection {
 		entry := chapterFrameDraft{chapterID: item.ChapterID, reason: item.Reason}
 		if item.Sample != nil {
-			prepared, err := frames.Prepare(ctx, w.files, *item.Sample)
-			if err != nil {
-				return Outcome{ErrorCode: "CHAPTER_FRAME_STORAGE_FAILED", Retryable: true}
-			}
+			prepared := frames.Prepare(*item.Sample)
 			entry.image = &prepared
 		}
 		draft = append(draft, entry)
 	}
-	return Outcome{ChapterFrames: draft}
+	return Outcome{ChapterFrames: draft, frameStore: w.files}
 }
 
 func finishVisualEvidence(ctx context.Context, tx *gorm.DB, task taskRow, now time.Time, source sourceRow, outcome Outcome) error {
@@ -109,11 +106,20 @@ func finishVisualEvidence(ctx context.Context, tx *gorm.DB, task taskRow, now ti
 		}
 	}
 	items := make([]frames.ChapterSelection, len(outline))
+	var digests []string
+	for _, pick := range outcome.ChapterFrames {
+		if pick.image != nil {
+			digests = append(digests, pick.image.SHA256)
+		}
+	}
+	if err := frames.LockObjects(ctx, tx.Statement.ConnPool, digests...); err != nil {
+		return err
+	}
 	selected := 0
 	for i, pick := range outcome.ChapterFrames {
 		items[i] = frames.ChapterSelection{ChapterID: pick.chapterID, Reason: pick.reason}
 		if pick.image != nil {
-			frame, err := frames.Publish(ctx, tx.Statement.ConnPool, task.VersionID, *pick.image)
+			frame, err := frames.Publish(ctx, tx.Statement.ConnPool, outcome.frameStore, task.VersionID, *pick.image)
 			if err != nil {
 				return err
 			}

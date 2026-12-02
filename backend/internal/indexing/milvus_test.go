@@ -68,13 +68,13 @@ func TestWriteTranscriptTestBuild(t *testing.T) {
 	defer server.Close()
 
 	input := sampleTranscriptInput(testBatchSize + 1)
-	first, err := WriteTranscriptTestBuild(t.Context(), server.URL, input)
+	first, err := writeFixtureTestBuild(t, server.URL, input)
 	if err != nil || uuid.Validate(first.BuildID) != nil || first.Inserted != len(input.Segments) {
 		t.Fatalf("first build: %+v, %v", first, err)
 	}
 	secondInput := input
 	secondInput.Segments = input.Segments[:1]
-	second, err := WriteTranscriptTestBuild(t.Context(), server.URL+"/", secondInput)
+	second, err := writeFixtureTestBuild(t, server.URL+"/", secondInput)
 	if err != nil || uuid.Validate(second.BuildID) != nil || second.Inserted != 1 || second.BuildID == first.BuildID {
 		t.Fatalf("second build: %+v, %v", second, err)
 	}
@@ -125,7 +125,7 @@ func TestWriteTranscriptTestBuildRejectsFailedBatch(t *testing.T) {
 				fmt.Fprint(w, test.body)
 			}))
 			defer server.Close()
-			build, err := WriteTranscriptTestBuild(t.Context(), server.URL, sampleTranscriptInput(testBatchSize+1))
+			build, err := writeFixtureTestBuild(t, server.URL, sampleTranscriptInput(testBatchSize+1))
 			if err == nil || !strings.Contains(err.Error(), test.want) || !strings.Contains(err.Error(), testCollection) || build != (TestBuild{}) {
 				t.Fatalf("failed batch must return an error and no receipt, got %+v, %v", build, err)
 			}
@@ -144,4 +144,17 @@ func sampleTranscriptInput(count int) TranscriptInput {
 		})
 	}
 	return input
+}
+
+func writeFixtureTestBuild(t *testing.T, endpoint string, input TranscriptInput) (TestBuild, error) {
+	t.Helper()
+	client, err := newMilvusClient(endpoint)
+	if err != nil {
+		return TestBuild{}, err
+	}
+	if err := input.validateTestVectors(); err != nil {
+		return TestBuild{}, err
+	}
+	scope := transcriptBuildScope{buildID: uuid.NewString(), ownerID: input.OwnerID, versionID: input.VersionID}
+	return client.writeTranscriptTestBuild(t.Context(), input, scope)
 }

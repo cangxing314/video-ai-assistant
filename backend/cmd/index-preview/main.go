@@ -154,7 +154,7 @@ func run(ctx context.Context, options previewOptions) error {
 		}
 		return encoder.Encode(verification)
 	case options.milvusURL != "":
-		build, err := indexing.WriteTranscriptTestBuild(ctx, options.milvusURL, input)
+		build, err := indexing.WriteTranscriptTestBuild(ctx, db, options.milvusURL, input)
 		if err != nil {
 			return err
 		}

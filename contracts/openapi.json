@@ -317,7 +317,7 @@
           "assets"
         ],
         "summary": "deleteVideo",
-        "description": "",
+        "description": "Tombstone an owned video and durably queue cleanup. Repeated deletion of the same owned video returns 204.",
         "responses": {
           "204": {
             "description": "Success"

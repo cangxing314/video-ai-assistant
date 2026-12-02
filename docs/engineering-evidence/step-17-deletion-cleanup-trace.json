@@ -1,0 +1,62 @@
+[
+  {
+    "time": "2026-12-02T23:28:15.4004682+08:00",
+    "level": "INFO",
+    "msg": "video tombstone committed and late publication rejected",
+    "request_id": "c4e4fc98-b95a-456f-90d5-b26430422c89",
+    "video_id": "e714d6a9-37ac-446b-98d7-05cbb7aec6d0",
+    "task_id": "fb3cb8b8-b276-4b8d-a4d2-d38c4ee7118e",
+    "event_id": "5720a779-6f5a-460f-8b21-a33fb6d1a587",
+    "attempt_id": "7df88323-8bfd-49e4-aa52-2ad022eff70e"
+  },
+  {
+    "time": "2026-12-02T23:28:15.4082621+08:00",
+    "level": "INFO",
+    "msg": "video cleanup attempt recorded",
+    "request_id": "c4e4fc98-b95a-456f-90d5-b26430422c89",
+    "video_id": "e714d6a9-37ac-446b-98d7-05cbb7aec6d0",
+    "attempt": 1,
+    "status": "pending",
+    "error_code": "SOURCE_CLEANUP_FAILED"
+  },
+  {
+    "time": "2026-12-02T23:28:15.4199578+08:00",
+    "level": "INFO",
+    "msg": "video cleanup attempt recorded",
+    "request_id": "c4e4fc98-b95a-456f-90d5-b26430422c89",
+    "video_id": "e714d6a9-37ac-446b-98d7-05cbb7aec6d0",
+    "attempt": 2,
+    "status": "pending",
+    "error_code": "INDEX_WRITE_PENDING"
+  },
+  {
+    "time": "2026-12-02T23:28:15.4242602+08:00",
+    "level": "INFO",
+    "msg": "video cleanup attempt recorded",
+    "request_id": "c4e4fc98-b95a-456f-90d5-b26430422c89",
+    "video_id": "e714d6a9-37ac-446b-98d7-05cbb7aec6d0",
+    "attempt": 3,
+    "status": "pending",
+    "error_code": "VECTOR_CLEANUP_FAILED"
+  },
+  {
+    "time": "2026-12-02T23:28:15.4296529+08:00",
+    "level": "INFO",
+    "msg": "video cleanup attempt recorded",
+    "request_id": "c4e4fc98-b95a-456f-90d5-b26430422c89",
+    "video_id": "e714d6a9-37ac-446b-98d7-05cbb7aec6d0",
+    "attempt": 4,
+    "status": "succeeded",
+    "error_code": ""
+  },
+  {
+    "time": "2026-12-02T23:28:15.4352385+08:00",
+    "level": "INFO",
+    "msg": "cleanup verified",
+    "request_id": "c4e4fc98-b95a-456f-90d5-b26430422c89",
+    "video_id": "e714d6a9-37ac-446b-98d7-05cbb7aec6d0",
+    "owned_builds_removed": 2,
+    "foreign_builds_preserved": 1,
+    "shared_frames_preserved": 1
+  }
+]

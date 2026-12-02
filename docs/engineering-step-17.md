@@ -45,7 +45,7 @@ go test ./internal/apiserver -count=1 -v -run 'TestEngineering|TestOutboxRecover
 | BQ04 | 强制推进租约到期时间，恢复任务和问答 | 新代次能领取。Go 已核验的问答检查点可复用，篡改包触发重跑。旧代次不能发布。 `TestExpiredWorkerCannotPublishAfterRecoveryOrCancellation`、`TestChatCheckpointRecoveryFencesAnExpiredAttempt` |
 | BQ05 | 执行中取消，旧 Worker 或模型随后返回 | 取消后的产物不发布，问答会话释放，实际发生的旧用量仍能结算。 `TestExpiredWorkerCannotPublishAfterRecoveryOrCancellation`、`TestChatCancelReleasesConversationAndSettlesLateUsage` |
 | BQ06 | 新 Milvus 构建缺少应有的向量，或 Embedding 生成中途失败 | 首次无核验记录时不可发布。后续核验失败保留旧发布指针。 `TestPublishVerifiedTestBuild`、`TestEmbeddingTranscriptBuildPublishAndSearch` |
-| BQ07 | 处理尝试持有租约时软删除视频，再提交结果并重放投递 | 视频和任务 API 返回 404。晚到结果取消且没有发布字幕或验证产物，重放无法领取。物理对象和向量的异步清理重试待实现。 `TestDeletedVideoRejectsLateSourcePublication` |
+| BQ07 | 持有任务或向量写入租约时删除视频，注入本地文件和 Milvus 故障，再重放投递 | 删除标记、合集修订和清理任务原子提交。晚到结果与旧上传授权被拦截。后台重试后移除目标文件和向量，保留仍被其他素材引用的截图和其他素材的向量。 `TestVideoDeletionRetriesCleanupAndFencesLateWriters`、`TestDeletedVideoRejectsLateSourcePublication` |
 | BQ08 | 两个 Worker 竞争最后一个模型并发槽 | 只有一个预占成功，账本唯一键保护结算记录。 `TestModelQuotaSerializesReservationsAndRecoversUnknown` |
 | BQ09 | 模型已返回供应商请求 ID，响应正文中断或租约过期 | 未知用量保留请求身份和估算额度。迟到凭据可完成对账。 `TestSelectedSummaryAndProcessingOptionSupplement`、`TestModelQuotaSerializesReservationsAndRecoversUnknown` |
 | BQ10 | 真实入库队列与问答、评测池并发执行。另行占满后台模型槽 | 入库摘要与评测占满后台上限后，额外后台预占被拒绝，在线问答仍能占用预留槽。再一次在线预占受全局上限拒绝。 `TestEngineeringMixedLoad`、`TestInteractiveModelSlotSurvivesBackgroundSaturation` |
@@ -94,4 +94,10 @@ Worker 以同一投递 ID 领取，记录请求、阶段、尝试和执行代次
 
 CPU 在 2.71 秒窗口内累计采样 310 ms，其中 `runtime.cgocall` 为 160 ms，MySQL 包读取调用栈累计 20 ms。在 Worker 停止并执行 GC 后，Go goroutine 从 29 降到 22，堆分配从约 3.24 MiB 变为 3.97 MiB。保留的 goroutine 大部分停在连接读写、MySQL 连接监视和 Redis 的客户端循环。堆采样中较大的项目包括 Go 运行时分配、MySQL 连接监视和 JSON 编码器。 [Go 剖析摘要](engineering-evidence/step-17-go-profile.txt)
 
-这组数据的范围是短时本机测试与可控依赖。生产吞吐、长时间资源增长、真实模型与 Milvus 的延迟需要在对应环境另行测量。BQ07 中的物理清理和失败重试仍待验证。
+这组数据的范围是短时本机测试与可控依赖。生产吞吐、长时间资源增长、真实模型与 Milvus 的延迟需要在对应环境另行测量。
+
+## 删除清理重试
+
+在 MySQL 和本地文件目录运行 `TestVideoDeletionRetriesCleanupAndFencesLateWriters`，使用 HTTP 夹具模拟 Milvus 插入已发生但返回 503。第一次清理遇到临时上传路径故障，第二次发现活跃写入租约，第三次在尝试删除向量时收到 503。恢复后第四次完成。原文件、临时上传和独占截图均已移除。删除按账号、版本、构建和模态过滤，另一个账号的向量及共享截图仍可读取。复测通过推进测试库中重试时间及写入租约来触发状态流转。 [删除清理 trace](engineering-evidence/step-17-deletion-cleanup-trace.json)
+
+迁移 `000021` 后，新写入的向量在调用 Milvus 前记录所属版本和目标地址。更早版本尚未登记过的试验向量没有可用于定向清理的 MySQL 记录。 [Milvus 删除接口](https://milvus.io/api-reference/restful/v3.0.x/v2/Vector%20(v2)/Delete.md)

@@ -34,20 +34,15 @@ func loadAgentTools(get func(string) string) (AgentToolsConfig, error) {
 	if !agentservice.ValidServiceToken(token) {
 		return AgentToolsConfig{}, errors.New("invalid INTERNAL_SERVICE_TOKEN")
 	}
-	port := withDefault(get("MILVUS_PORT"), "19530")
-	if value, err := strconv.ParseUint(port, 10, 16); err != nil || value == 0 {
-		return AgentToolsConfig{}, errors.New("MILVUS_PORT must be a TCP port")
-	}
-	host := withDefault(get("MILVUS_HOST"), "127.0.0.1")
-	endpoint := url.URL{Scheme: "http", Host: net.JoinHostPort(host, port)}
-	if parsed, err := url.Parse(endpoint.String()); err != nil || parsed.Hostname() != host || parsed.Port() != port || parsed.User != nil {
-		return AgentToolsConfig{}, errors.New("MILVUS_HOST must be a host name or IP address")
+	endpoint, err := milvusEndpoint(get)
+	if err != nil {
+		return AgentToolsConfig{}, err
 	}
 	agentPort := withDefault(get("AGENT_PORT"), "8000")
 	if value, err := strconv.ParseUint(agentPort, 10, 16); err != nil || value == 0 {
 		return AgentToolsConfig{}, errors.New("AGENT_PORT must be a TCP port")
 	}
-	cfg := AgentToolsConfig{Token: token, MilvusEndpoint: endpoint.String(),
+	cfg := AgentToolsConfig{Token: token, MilvusEndpoint: endpoint,
 		AgentBaseURL: withDefault(get("AGENT_BASE_URL"), "http://127.0.0.1:"+agentPort),
 		WebSearchKey: strings.TrimSpace(get("BRAVE_SEARCH_API_KEY"))}
 	if strings.TrimSpace(get("EMBEDDING_BASE_URL")) != "" && strings.TrimSpace(get("EMBEDDING_MODEL_NAME")) != "" {
@@ -58,4 +53,25 @@ func loadAgentTools(get func(string) string) (AgentToolsConfig, error) {
 		cfg.Embedding = &settings
 	}
 	return cfg, nil
+}
+
+func LoadMilvusEndpoint(envFile string) (string, error) {
+	get, err := environmentLookup(envFile)
+	if err != nil {
+		return "", err
+	}
+	return milvusEndpoint(get)
+}
+
+func milvusEndpoint(get func(string) string) (string, error) {
+	port := withDefault(get("MILVUS_PORT"), "19530")
+	if value, err := strconv.ParseUint(port, 10, 16); err != nil || value == 0 {
+		return "", errors.New("MILVUS_PORT must be a TCP port")
+	}
+	host := withDefault(get("MILVUS_HOST"), "127.0.0.1")
+	endpoint := url.URL{Scheme: "http", Host: net.JoinHostPort(host, port)}
+	if parsed, err := url.Parse(endpoint.String()); err != nil || parsed.Hostname() != host || parsed.Port() != port || parsed.User != nil {
+		return "", errors.New("MILVUS_HOST must be a host name or IP address")
+	}
+	return endpoint.String(), nil
 }
