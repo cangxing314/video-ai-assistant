@@ -12,6 +12,7 @@ import (
 
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/modelquota"
+	"videoassistant/backend/internal/observability"
 	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/vision"
 )
@@ -47,6 +48,7 @@ type taskRow struct {
 	ExecutionEpoch uint64
 	RetryCount     uint
 	LeaseExpiresAt *time.Time
+	RequestID      *string
 }
 
 type Delivery struct {
@@ -67,6 +69,7 @@ type Attempt struct {
 	Digest      string
 	Size        int64
 	DurationMS  *int64
+	RequestID   *string
 	// nil 表示旧版本尚未保存轨道清单，空列表表示已确认没有字幕轨。
 	SubtitleTracks []MediaTrack
 }
@@ -136,7 +139,7 @@ func createStage(tx *gorm.DB, owner, version, stage, digest string) (string, err
 	task, event := uuid.NewString(), uuid.NewString()
 	if err := tx.Table("processing_tasks").Create(map[string]any{
 		"id": task, "owner_id": owner, "version_id": version, "stage": stage,
-		"config_sha256": digest, "dispatch_id": event,
+		"config_sha256": digest, "dispatch_id": event, "request_id": observability.RequestID(tx.Statement.Context),
 	}).Error; err != nil {
 		return "", err
 	}
@@ -188,7 +191,7 @@ func (r *Repository) Claim(ctx context.Context, delivery Delivery, lease time.Du
 		}
 		attempt := Attempt{Delivery: delivery, ID: uuid.NewString(), Stage: task.Stage, Epoch: task.ExecutionEpoch + 1,
 			OwnerID: task.OwnerID, VersionID: task.VersionID, SourceKey: source.SourceKey, ContentType: source.ContentType, Digest: source.Digest, Size: source.Size,
-			DurationMS: source.DurationMS}
+			DurationMS: source.DurationMS, RequestID: task.RequestID}
 		if task.Stage == StageSummary || task.Stage == StageFrameAnalysis {
 			attempt.InputKey = task.ConfigSHA256
 		}
@@ -233,6 +236,9 @@ func (r *Repository) Renew(ctx context.Context, attempt Attempt, lease time.Dura
 }
 
 func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcome) error {
+	if attempt.RequestID != nil {
+		ctx = observability.WithRequestID(ctx, *attempt.RequestID)
+	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		ownerActive := true
 		if attempt.Stage == StageSummary || attempt.Stage == StageChapters || attempt.Stage == StageVisualEvidence ||

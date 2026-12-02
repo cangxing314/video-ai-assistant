@@ -146,7 +146,7 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 		})
 		defer checkpoints.Close()
 		execution := conversations.AgentExecution{Checkpoints: checkpoints, Model: planner,
-			Quota: quota, RunModelCalls: limits.RunCalls, EvaluationProfile: evalProfile.ID}
+			Quota: quota, RunModelCalls: limits.RunCalls, EvaluationProfile: evalProfile.ID, Logger: logger}
 		if search := weblookup.NewClient(agentTools.WebSearchKey); search != nil {
 			execution.Web = search
 		}
@@ -168,13 +168,15 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 	if agentClient != nil {
 		workerContext, cancel := context.WithCancel(ctx)
 		var workers sync.WaitGroup
-		workers.Add(1 + cfg.EvaluationConcurrency)
-		go func() {
-			defer workers.Done()
-			conversationRepo.RunAgentWorker(workerContext, agentClient, func(err error) {
-				logger.Error("Agent worker operation failed", "error_type", fmt.Sprintf("%T", err))
-			})
-		}()
+		workers.Add(cfg.InteractiveConcurrency + cfg.EvaluationConcurrency)
+		for range cfg.InteractiveConcurrency {
+			go func() {
+				defer workers.Done()
+				conversationRepo.RunAgentWorker(workerContext, agentClient, func(err error) {
+					logger.Error("Agent worker operation failed", "error_type", fmt.Sprintf("%T", err))
+				})
+			}()
+		}
 		for range cfg.EvaluationConcurrency {
 			go func() {
 				defer workers.Done()

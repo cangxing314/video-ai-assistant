@@ -1,0 +1,94 @@
+[
+  {
+    "time": "2026-12-02T23:04:47.1900801+08:00",
+    "level": "INFO",
+    "msg": "request completed",
+    "request_id": "22e84956-ca01-4ed6-80c7-8b64d43b1226",
+    "method": "POST",
+    "route": "/api/v1/videos",
+    "status": 202,
+    "duration_ms": 11
+  },
+  {
+    "time": "2026-12-02T23:04:47.1906461+08:00",
+    "level": "INFO",
+    "msg": "task and outbox committed",
+    "request_id": "22e84956-ca01-4ed6-80c7-8b64d43b1226",
+    "task_id": "b7123a35-5701-4cc6-b5f4-f66271831f61",
+    "event_id": "fbbc6866-dbf7-45d5-80b9-493656340162",
+    "status": "queued"
+  },
+  {
+    "time": "2026-12-02T23:04:48.9604832+08:00",
+    "level": "INFO",
+    "msg": "redis connection refused",
+    "request_id": "22e84956-ca01-4ed6-80c7-8b64d43b1226",
+    "task_id": "b7123a35-5701-4cc6-b5f4-f66271831f61",
+    "event_id": "fbbc6866-dbf7-45d5-80b9-493656340162",
+    "outbox_status": "pending",
+    "dispatch_attempt": 1
+  },
+  {
+    "time": "2026-12-02T23:04:48.9686085+08:00",
+    "level": "INFO",
+    "msg": "redis received delivery before acknowledgement was lost",
+    "request_id": "22e84956-ca01-4ed6-80c7-8b64d43b1226",
+    "task_id": "b7123a35-5701-4cc6-b5f4-f66271831f61",
+    "event_id": "fbbc6866-dbf7-45d5-80b9-493656340162",
+    "dispatch_attempt": 2
+  },
+  {
+    "time": "2026-12-02T23:04:48.974827+08:00",
+    "level": "INFO",
+    "msg": "replay acknowledged the original delivery",
+    "request_id": "22e84956-ca01-4ed6-80c7-8b64d43b1226",
+    "task_id": "b7123a35-5701-4cc6-b5f4-f66271831f61",
+    "event_id": "fbbc6866-dbf7-45d5-80b9-493656340162",
+    "outbox_status": "dispatched",
+    "dispatch_attempt": 3
+  },
+  {
+    "time": "2026-12-02T23:04:48.982298+08:00",
+    "level": "INFO",
+    "msg": "recovery republished delivery removed from redis",
+    "request_id": "22e84956-ca01-4ed6-80c7-8b64d43b1226",
+    "task_id": "b7123a35-5701-4cc6-b5f4-f66271831f61",
+    "event_id": "fbbc6866-dbf7-45d5-80b9-493656340162",
+    "dispatch_attempt": 4
+  },
+  {
+    "time": "2026-12-02T23:04:48.990537+08:00",
+    "level": "INFO",
+    "msg": "processing attempt started",
+    "request_id": "22e84956-ca01-4ed6-80c7-8b64d43b1226",
+    "task_id": "b7123a35-5701-4cc6-b5f4-f66271831f61",
+    "event_id": "fbbc6866-dbf7-45d5-80b9-493656340162",
+    "stage": "ingest_prepare",
+    "attempt_id": "c9b55d75-6e6d-4b62-ad86-1382c2d8b560",
+    "epoch": 1
+  },
+  {
+    "time": "2026-12-02T23:04:48.9948787+08:00",
+    "level": "INFO",
+    "msg": "attempt recorded",
+    "request_id": "22e84956-ca01-4ed6-80c7-8b64d43b1226",
+    "task_id": "b7123a35-5701-4cc6-b5f4-f66271831f61",
+    "event_id": "fbbc6866-dbf7-45d5-80b9-493656340162",
+    "stage": "ingest_prepare",
+    "attempt_id": "c9b55d75-6e6d-4b62-ad86-1382c2d8b560",
+    "epoch": 1,
+    "worker_error_code": "",
+    "subtitle_cue_count": 1
+  },
+  {
+    "time": "2026-12-02T23:04:49.1234447+08:00",
+    "level": "INFO",
+    "msg": "finished task rejected a duplicate delivery",
+    "request_id": "22e84956-ca01-4ed6-80c7-8b64d43b1226",
+    "task_id": "b7123a35-5701-4cc6-b5f4-f66271831f61",
+    "event_id": "fbbc6866-dbf7-45d5-80b9-493656340162",
+    "attempt_count": 1,
+    "artifact_count": 1,
+    "segment_count": 1
+  }
+]

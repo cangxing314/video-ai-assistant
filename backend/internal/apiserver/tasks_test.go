@@ -1,6 +1,7 @@
 package apiserver
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -26,10 +27,19 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 	if port == "" {
 		t.Skip("requires a disposable Redis instance")
 	}
-	db, files, handler := ingestFixture(t)
+	db, files, _ := ingestFixture(t)
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	handler := testHandler(t, db, &logs, files)
 	repo := tasks.NewRepository(testGORM(t, db))
 	owner, token := registerAndLogin(t, handler, map[string]string{"account": "queue-user", "password": "fixture password"})
-	taskURL, delivery := queuedSubtitle(t, db, handler, token, "text/vtt", "WEBVTT\n\n00:00.000 --> 00:02.000\nQueue caption")
+	logs.Reset()
+	video, requestID := confirmQueuedSubtitle(t, handler, token, "text/vtt", "WEBVTT\n\n00:00.000 --> 00:02.000\nQueue caption")
+	delivery := loadDelivery(t, db, video.TaskIDs[0])
+	taskURL := "/api/v1/tasks/" + delivery.TaskID
+	trace := logger.With("request_id", requestID, "task_id", delivery.TaskID, "event_id", delivery.EventID)
+	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM processing_tasks WHERE id = ? AND request_id = ?", delivery.TaskID, requestID)
+	trace.Info("task and outbox committed", "status", "queued")
 	ctx := t.Context()
 	bound, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -44,6 +54,7 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 	_ = offline.Close()
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM outbox_events WHERE status = 'pending' AND attempt_count = 1")
 	wantTaskStatus(t, handler, taskURL, token, "queued")
+	trace.Info("redis connection refused", "outbox_status", "pending", "dispatch_attempt", 1)
 
 	options := redisOptions("127.0.0.1:" + port)
 	broker := tasks.NewBroker(options)
@@ -56,12 +67,14 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 	if err := broker.Enqueue(ctx, delivery); err != nil {
 		t.Fatal(err)
 	}
+	trace.Info("redis received delivery before acknowledgement was lost", "dispatch_attempt", 2)
 	// Simulate the publisher dying after Redis accepts the message.
 	expireDispatch(t, db, delivery.EventID)
 	if worked, err := tasks.DispatchOne(ctx, repo, broker); !worked || err != nil {
 		t.Fatalf("resend original delivery after lost acknowledgement: %t, %v", worked, err)
 	}
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM outbox_events WHERE status = 'dispatched' AND attempt_count = 3")
+	trace.Info("replay acknowledged the original delivery", "outbox_status", "dispatched", "dispatch_attempt", 3)
 	inspection := asynq.NewInspector(options)
 	t.Cleanup(func() { _ = inspection.Close() })
 	if err := inspection.DeleteTask(tasks.QueueName, delivery.EventID); err != nil {
@@ -74,6 +87,7 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 	if worked, err := tasks.DispatchOne(ctx, repo, broker); !worked || err != nil {
 		t.Fatalf("resend a queued delivery lost by the broker: %t, %v", worked, err)
 	}
+	trace.Info("recovery republished delivery removed from redis", "dispatch_attempt", 4)
 	worker := asynq.NewServer(options, asynq.Config{
 		Queues: map[string]int{tasks.QueueName: 1}, Concurrency: 1, TaskCheckInterval: 50 * time.Millisecond,
 		ShutdownTimeout: time.Second, LogLevel: asynq.ErrorLevel,
@@ -87,7 +101,7 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 		}
 		return result
 	}
-	if err := worker.Start(tasks.NewWorker(repo, files, slog.New(slog.NewTextHandler(io.Discard, nil)), inspect, nil)); err != nil {
+	if err := worker.Start(tasks.NewWorker(repo, files, logger, inspect, nil)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(worker.Shutdown)
@@ -119,6 +133,26 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 	if duplicate, err := repo.Claim(ctx, delivery, time.Minute); duplicate != nil || err != nil {
 		t.Fatalf("a redelivery must not start a completed task: %+v, %v", duplicate, err)
 	}
+	worker.Shutdown()
+	trace.Info("finished task rejected a duplicate delivery", "attempt_count", 1, "artifact_count", 1, "segment_count", 1)
+	var events []json.RawMessage
+	for _, line := range bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n")) {
+		var event struct {
+			Message   string `json:"msg"`
+			RequestID string `json:"request_id"`
+		}
+		if err := json.Unmarshal(line, &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.RequestID == requestID {
+			events = append(events, append(json.RawMessage(nil), line...))
+		}
+	}
+	if len(events) != 9 || !strings.Contains(string(events[6]), "processing attempt started") ||
+		!strings.Contains(string(events[7]), "attempt recorded") {
+		t.Fatalf("incomplete request-to-worker trace: %s", logs.String())
+	}
+	writeEngineeringEvidence(t, "fault-trace.json", events)
 }
 
 func TestWorkerStoresSubtitleSegments(t *testing.T) {
@@ -422,6 +456,13 @@ func queuedSource(t *testing.T, db *sql.DB, handler http.Handler, token, source 
 
 func queuedSubtitle(t *testing.T, db *sql.DB, handler http.Handler, token, mime, source string) (string, tasks.Delivery) {
 	t.Helper()
+	video, _ := confirmQueuedSubtitle(t, handler, token, mime, source)
+	id := video.TaskIDs[0]
+	return "/api/v1/tasks/" + id, loadDelivery(t, db, id)
+}
+
+func confirmQueuedSubtitle(t *testing.T, handler http.Handler, token, mime, source string) (ingest.Video, string) {
+	t.Helper()
 	upload := declareUpload(t, handler, token, "authorize", mime, []byte(source))
 	wantStatus(t, putUpload(t, handler, upload, []byte(source)), 204)
 	reply := request(handler, "POST", "/api/v1/videos", token, "confirm", map[string]string{
@@ -432,8 +473,7 @@ func queuedSubtitle(t *testing.T, db *sql.DB, handler http.Handler, token, mime,
 	if len(video.TaskIDs) != 1 {
 		t.Fatalf("single confirmation did not return the task ID: %+v", video)
 	}
-	id := video.TaskIDs[0]
-	return "/api/v1/tasks/" + id, loadDelivery(t, db, id)
+	return video, reply.Header().Get("X-Request-ID")
 }
 
 func loadDelivery(t *testing.T, db *sql.DB, id string) tasks.Delivery {

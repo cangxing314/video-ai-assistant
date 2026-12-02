@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -144,7 +145,9 @@ func (w *Worker) ProcessTask(ctx context.Context, message *asynq.Task) error {
 	if err != nil || attempt == nil {
 		return err
 	}
-	w.logger.Info("processing attempt started", "task_id", attempt.TaskID, "attempt_id", attempt.ID, "epoch", attempt.Epoch)
+	logger := w.logger.With("request_id", attempt.RequestID, "task_id", attempt.TaskID, "event_id", attempt.EventID,
+		"stage", attempt.Stage, "attempt_id", attempt.ID, "epoch", attempt.Epoch)
+	logger.Info("processing attempt started")
 	work, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stopped := make(chan struct{})
@@ -171,15 +174,14 @@ func (w *Worker) ProcessTask(ctx context.Context, message *asynq.Task) error {
 	defer release()
 	err = w.repo.Finish(finish, *attempt, outcome)
 	if errors.Is(err, ErrLeaseLost) {
-		w.logger.Info("attempt result discarded", "task_id", attempt.TaskID, "attempt_id", attempt.ID, "epoch", attempt.Epoch)
+		logger.Info("attempt result discarded")
 		return nil
 	}
 	if err != nil {
-		w.logger.Error("attempt commit failed", "task_id", attempt.TaskID, "attempt_id", attempt.ID, "epoch", attempt.Epoch,
-			"error", err.Error())
+		logger.Error("attempt commit failed", "error_type", fmt.Sprintf("%T", err))
 		return err
 	}
-	w.logger.Info("attempt recorded", "task_id", attempt.TaskID, "attempt_id", attempt.ID, "epoch", attempt.Epoch,
+	logger.Info("attempt recorded",
 		"worker_error_code", outcome.ErrorCode, "subtitle_cue_count", len(outcome.SubtitleCues))
 	return nil
 }

@@ -11,7 +11,7 @@ go run ./cmd/api -migrate-only
 go run ./cmd/api
 ```
 
-完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索、截图、图文笔记、问答、任务管理和评测。已有数据库需先运行迁移，应用到 `000019`。页面入口与操作见 [素材工作区](../web/README.md)。
+完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索、截图、图文笔记、问答、任务管理和评测。已有数据库需先运行迁移，应用到 `000020`。页面入口与操作见 [素材工作区](../web/README.md)。
 
 B 站单视频试接入使用 [yt-dlp](https://github.com/yt-dlp/yt-dlp)。将已安装的可执行文件路径填入 `BILIBILI_YTDLP_PATH` 后重启 API，放空时链接导入关闭。选择格式合并需要 FFmpeg。下载和确认最长 90 秒，受现有素材大小和时长配置约束。
 
@@ -121,12 +121,16 @@ go run ./cmd/summary-preview -owner $ownerId -version $versionId -expect-input-k
 
 API 和 Worker 使用同一组 `TEXT_MODEL_BASE_URL`、`TEXT_MODEL_NAME` 和可选密钥。导入时勾选摘要后，符合单次输入上限的文字稿入库时会自动派发摘要，结果可从摘要接口读取。已入库的素材可用补选接口复用当前版本的文字稿。更多字段见 [处理计划](../docs/api-contract.md#处理计划)。
 
-摘要 Worker 通过 MySQL 预占额度。使用 `MODEL_MAX_INFLIGHT` 设置全局并发上限，使用 `MODEL_DAILY_TOKENS` 和 `MODEL_USER_DAILY_TOKENS` 设置 UTC 每日 token 额度。响应中断的预占保留供应商请求 ID（如有）和本地调用 ID，按估算量计入预算。在 `backend` 运行以下命令列出待对账用量，并按供应商记录补录实际 token 数。
+入库、在线问答和评测由 `INGEST_CONCURRENCY`、`INTERACTIVE_CONCURRENCY` 和 `EVAL_CONCURRENCY` 分别控制。模型调用通过 MySQL 预占额度。`MODEL_INTERACTIVE_RESERVE` 从全局 `MODEL_MAX_INFLIGHT` 中为在线问答和笔记预留并发槽，默认预留一个。全局只有一个槽时默认预留零个，显式填 `0` 也可关闭预留。`MODEL_DAILY_TOKENS` 和 `MODEL_USER_DAILY_TOKENS` 设置 UTC 每日 token 额度。
+
+响应中断的预占保留供应商请求 ID（如有）和本地调用 ID，按估算量计入预算。在 `backend` 运行以下命令列出待对账用量，并按供应商记录补录实际 token 数。
 
 ```powershell
 go run ./cmd/model-usage
 go run ./cmd/model-usage -reservation $reservationId -actual-tokens $confirmedTokens
 ```
+
+API 的 `X-Request-ID` 随新建的处理任务、问答和评测轮次保存，Worker 日志记录对应任务或轮次及执行代次。历史迁移记录的请求 ID 可以为空。故障注入与性能复测见 [第 17 步工程验收](../docs/engineering-step-17.md)。
 
 ## 预览字幕索引输入
 

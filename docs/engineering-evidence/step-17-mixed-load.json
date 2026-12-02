@@ -1,0 +1,501 @@
+{
+  "after": {
+    "goroutines": 22,
+    "heap_alloc_bytes": 4161840,
+    "heap_objects": 15119
+  },
+  "architecture": "amd64",
+  "before": {
+    "goroutines": 29,
+    "heap_alloc_bytes": 3396560,
+    "heap_objects": 13239
+  },
+  "duration_ms": 2708,
+  "go": "go1.27.4",
+  "gomaxprocs": 28,
+  "groups": {
+    "chat": {
+      "error_codes": {},
+      "execution": {
+        "samples": 8,
+        "p50_ms": 162.318,
+        "p95_ms": 223.134
+      },
+      "non_success_rate": 0,
+      "queue": {
+        "samples": 8,
+        "p50_ms": 837.252,
+        "p95_ms": 1150.09
+      },
+      "states": {
+        "succeeded": 8
+      }
+    },
+    "evaluation": {
+      "error_codes": {},
+      "execution": {
+        "samples": 8,
+        "p50_ms": 153.29,
+        "p95_ms": 220.969
+      },
+      "non_success_rate": 0,
+      "queue": {
+        "samples": 8,
+        "p50_ms": 1013.287,
+        "p95_ms": 1628.019
+      },
+      "states": {
+        "succeeded": 8
+      }
+    },
+    "ingest_prepare": {
+      "error_codes": {},
+      "execution": {
+        "samples": 10,
+        "p50_ms": 2.541,
+        "p95_ms": 7.403
+      },
+      "non_success_rate": 0,
+      "queue": {
+        "samples": 10,
+        "p50_ms": 1001.814,
+        "p95_ms": 1033.374
+      },
+      "states": {
+        "succeeded": 10
+      }
+    },
+    "summary": {
+      "error_codes": {},
+      "execution": {
+        "samples": 10,
+        "p50_ms": 126.922,
+        "p95_ms": 131.611
+      },
+      "non_success_rate": 0,
+      "queue": {
+        "samples": 10,
+        "p50_ms": 1226.777,
+        "p95_ms": 1473.981
+      },
+      "states": {
+        "succeeded": 10
+      }
+    }
+  },
+  "interactive_reserve": 2,
+  "model_inflight": 5,
+  "model_reservation_to_settlement": {
+    "samples": 26,
+    "p50_ms": 122.285,
+    "p95_ms": 123.965
+  },
+  "mysql": "8.0.43",
+  "os": "windows",
+  "provider_delay_ms": 120,
+  "provider_peak_inflight": 3,
+  "redis": "8.2.11",
+  "samples": [
+    {
+      "id": "335b5772-1443-4b79-b785-1420bee1a220",
+      "request_id": "74d0ed5c-4b66-4048-b8d0-f2c09a812685",
+      "kind": "chat",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:32.81662Z",
+      "finished_at": "2026-12-02T15:03:33.039754Z",
+      "queue_ms": 494.435,
+      "execution_ms": 223.134
+    },
+    {
+      "id": "2068929f-8c50-4948-891f-e110d6732b78",
+      "request_id": "27412884-648b-4d6c-b39e-eb9f9a208196",
+      "kind": "chat",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:32.816769Z",
+      "finished_at": "2026-12-02T15:03:33.038953Z",
+      "queue_ms": 454.001,
+      "execution_ms": 222.184
+    },
+    {
+      "id": "6ebc10fb-d0e8-480b-a435-940b97cc1cb3",
+      "request_id": "2d6f242a-df89-4a63-9f10-25f697012274",
+      "kind": "evaluation",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:32.817959Z",
+      "finished_at": "2026-12-02T15:03:33.038928Z",
+      "queue_ms": 464.225,
+      "execution_ms": 220.969
+    },
+    {
+      "id": "77f63c8a-348c-40eb-8b5a-a20dd5e1023f",
+      "request_id": "2d6f242a-df89-4a63-9f10-25f697012274",
+      "kind": "evaluation",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.040284Z",
+      "finished_at": "2026-12-02T15:03:33.204977Z",
+      "queue_ms": 685.179,
+      "execution_ms": 164.693
+    },
+    {
+      "id": "9afd3d57-c2ab-4809-9409-566778e8db0c",
+      "request_id": "099dbe57-a714-4915-9c26-1af885d52002",
+      "kind": "chat",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.040412Z",
+      "finished_at": "2026-12-02T15:03:33.20273Z",
+      "queue_ms": 674.898,
+      "execution_ms": 162.318
+    },
+    {
+      "id": "de932878-f5c0-40a3-88c3-49e5026ca8d0",
+      "request_id": "59419353-7389-4302-872c-9c1ccd1a4389",
+      "kind": "chat",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.205245Z",
+      "finished_at": "2026-12-02T15:03:33.369765Z",
+      "queue_ms": 837.252,
+      "execution_ms": 164.52
+    },
+    {
+      "id": "3d4181f8-a04a-4742-bf06-3e420c9b5293",
+      "request_id": "2d6f242a-df89-4a63-9f10-25f697012274",
+      "kind": "evaluation",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.206923Z",
+      "finished_at": "2026-12-02T15:03:33.368423Z",
+      "queue_ms": 850.925,
+      "execution_ms": 161.5
+    },
+    {
+      "id": "cd9af0ca-e162-4e45-bfd0-81d694729ec3",
+      "request_id": "b60e6a1b-259e-4b58-8423-c8584cf5bf71",
+      "kind": "chat",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.316244Z",
+      "finished_at": "2026-12-02T15:03:33.473013Z",
+      "queue_ms": 945.817,
+      "execution_ms": 156.769
+    },
+    {
+      "id": "e52f1e43-468d-4c15-a07e-64962e7e24be",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "ingest_prepare",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.360639Z",
+      "finished_at": "2026-12-02T15:03:33.362074Z",
+      "queue_ms": 1003.24,
+      "execution_ms": 1.435
+    },
+    {
+      "id": "24b5e33f-03ad-4d37-b1bf-41e08331f063",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "ingest_prepare",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.36083Z",
+      "finished_at": "2026-12-02T15:03:33.368233Z",
+      "queue_ms": 1033.374,
+      "execution_ms": 7.403
+    },
+    {
+      "id": "4d28320a-2c96-4e7b-b6a7-823bd54ab8fe",
+      "request_id": "2d6f242a-df89-4a63-9f10-25f697012274",
+      "kind": "evaluation",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.370108Z",
+      "finished_at": "2026-12-02T15:03:33.523398Z",
+      "queue_ms": 1013.287,
+      "execution_ms": 153.29
+    },
+    {
+      "id": "ea1f3f26-69c6-49a5-9715-1c60fd9a779b",
+      "request_id": "305e8cbb-8aa2-4565-95f7-ce2de1b54d7d",
+      "kind": "chat",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.372007Z",
+      "finished_at": "2026-12-02T15:03:33.528229Z",
+      "queue_ms": 998.767,
+      "execution_ms": 156.222
+    },
+    {
+      "id": "7bfb422a-97c2-4f16-80ef-a55eddd37fea",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "ingest_prepare",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.373097Z",
+      "finished_at": "2026-12-02T15:03:33.3758Z",
+      "queue_ms": 1008.631,
+      "execution_ms": 2.703
+    },
+    {
+      "id": "4b428aa9-f363-43cb-bc5e-c13e09268b45",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "ingest_prepare",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.378938Z",
+      "finished_at": "2026-12-02T15:03:33.381479Z",
+      "queue_ms": 1006.425,
+      "execution_ms": 2.541
+    },
+    {
+      "id": "4bdc2b3d-4739-4e2f-a939-165770a125e8",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "ingest_prepare",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.383878Z",
+      "finished_at": "2026-12-02T15:03:33.387041Z",
+      "queue_ms": 1003.17,
+      "execution_ms": 3.163
+    },
+    {
+      "id": "f72b6a26-539c-4900-8124-89d0c13deca7",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "ingest_prepare",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.390045Z",
+      "finished_at": "2026-12-02T15:03:33.392006Z",
+      "queue_ms": 1001.814,
+      "execution_ms": 1.961
+    },
+    {
+      "id": "afb4e039-7815-4db3-bf6e-96008a952b24",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "ingest_prepare",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.395042Z",
+      "finished_at": "2026-12-02T15:03:33.397517Z",
+      "queue_ms": 999.782,
+      "execution_ms": 2.475
+    },
+    {
+      "id": "c7506773-43e2-45c0-b255-d9f45831bddb",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "ingest_prepare",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.400439Z",
+      "finished_at": "2026-12-02T15:03:33.403957Z",
+      "queue_ms": 998.815,
+      "execution_ms": 3.518
+    },
+    {
+      "id": "6397e5b2-f327-480b-82ed-42351721f5b3",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "ingest_prepare",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.406632Z",
+      "finished_at": "2026-12-02T15:03:33.410095Z",
+      "queue_ms": 996.594,
+      "execution_ms": 3.463
+    },
+    {
+      "id": "22ffe716-d6e9-41ef-bf76-1a705bb22082",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "ingest_prepare",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.414389Z",
+      "finished_at": "2026-12-02T15:03:33.416291Z",
+      "queue_ms": 995.64,
+      "execution_ms": 1.902
+    },
+    {
+      "id": "ca0ffe61-3c76-4485-852d-6a9b9596a1c5",
+      "request_id": "7850ffe5-3a1a-4c61-bb11-f60930ccfe0e",
+      "kind": "chat",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.475832Z",
+      "finished_at": "2026-12-02T15:03:33.628768Z",
+      "queue_ms": 1099.939,
+      "execution_ms": 152.936
+    },
+    {
+      "id": "c1af7ea6-a9c0-4e29-8481-c6dcf91448bd",
+      "request_id": "2d6f242a-df89-4a63-9f10-25f697012274",
+      "kind": "evaluation",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.524903Z",
+      "finished_at": "2026-12-02T15:03:33.682467Z",
+      "queue_ms": 1167.019,
+      "execution_ms": 157.564
+    },
+    {
+      "id": "bee08655-9a31-47c7-8655-bd11d8fb67e8",
+      "request_id": "76edffc9-b8e2-47d2-82e4-1ff88390d1aa",
+      "kind": "chat",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.529443Z",
+      "finished_at": "2026-12-02T15:03:33.693744Z",
+      "queue_ms": 1150.09,
+      "execution_ms": 164.301
+    },
+    {
+      "id": "2a6bb7ca-b548-4c3c-ba3d-d28cba08bfa6",
+      "request_id": "2d6f242a-df89-4a63-9f10-25f697012274",
+      "kind": "evaluation",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.684438Z",
+      "finished_at": "2026-12-02T15:03:33.836397Z",
+      "queue_ms": 1325.688,
+      "execution_ms": 151.959
+    },
+    {
+      "id": "5e521c90-5f4e-4504-af2b-834739e3e75a",
+      "request_id": "2d6f242a-df89-4a63-9f10-25f697012274",
+      "kind": "evaluation",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.837679Z",
+      "finished_at": "2026-12-02T15:03:33.987291Z",
+      "queue_ms": 1478.124,
+      "execution_ms": 149.612
+    },
+    {
+      "id": "33d8e94a-6c6f-4581-bcf0-52ed471288de",
+      "request_id": "2d6f242a-df89-4a63-9f10-25f697012274",
+      "kind": "evaluation",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:33.988575Z",
+      "finished_at": "2026-12-02T15:03:34.141551Z",
+      "queue_ms": 1628.019,
+      "execution_ms": 152.976
+    },
+    {
+      "id": "70956595-936d-4cf8-82c2-8fa1797a29e8",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "summary",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:34.348838Z",
+      "finished_at": "2026-12-02T15:03:34.476509Z",
+      "queue_ms": 975.283,
+      "execution_ms": 127.671
+    },
+    {
+      "id": "9749997f-8e21-49a5-ab5c-8394ce257fe7",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "summary",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:34.348998Z",
+      "finished_at": "2026-12-02T15:03:34.480609Z",
+      "queue_ms": 982.184,
+      "execution_ms": 131.611
+    },
+    {
+      "id": "8c292a3d-f592-42b7-af75-659490f9659d",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "summary",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:34.485981Z",
+      "finished_at": "2026-12-02T15:03:34.6124Z",
+      "queue_ms": 1106.482,
+      "execution_ms": 126.419
+    },
+    {
+      "id": "942e3241-08b3-45da-855f-0adbbb719095",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "summary",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:34.48837Z",
+      "finished_at": "2026-12-02T15:03:34.615821Z",
+      "queue_ms": 1103.356,
+      "execution_ms": 127.451
+    },
+    {
+      "id": "8e926087-4007-4a3f-ad16-c5353d71d024",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "summary",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:34.618881Z",
+      "finished_at": "2026-12-02T15:03:34.745803Z",
+      "queue_ms": 1228.082,
+      "execution_ms": 126.922
+    },
+    {
+      "id": "96978a5c-e074-4f72-8230-084d8f263b6c",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "summary",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:34.622909Z",
+      "finished_at": "2026-12-02T15:03:34.748969Z",
+      "queue_ms": 1226.777,
+      "execution_ms": 126.06
+    },
+    {
+      "id": "10703ecf-4be1-4fef-9714-75d51bac05dc",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "summary",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:34.753005Z",
+      "finished_at": "2026-12-02T15:03:34.881521Z",
+      "queue_ms": 1351.765,
+      "execution_ms": 128.516
+    },
+    {
+      "id": "ae26f15f-6d25-48a3-a577-eddd0b2149e0",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "summary",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:34.75689Z",
+      "finished_at": "2026-12-02T15:03:34.884767Z",
+      "queue_ms": 1348.585,
+      "execution_ms": 127.877
+    },
+    {
+      "id": "e4464fe4-b87c-46d9-bc26-2f16c03399e8",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "summary",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:34.888764Z",
+      "finished_at": "2026-12-02T15:03:35.014473Z",
+      "queue_ms": 1473.981,
+      "execution_ms": 125.709
+    },
+    {
+      "id": "f7fba82d-bf36-4c59-8953-d40cf6f44f40",
+      "request_id": "eb3c4565-762c-4f64-99f0-ef38f68c4c77",
+      "kind": "summary",
+      "status": "succeeded",
+      "attempts": 1,
+      "started_at": "2026-12-02T15:03:34.89079Z",
+      "finished_at": "2026-12-02T15:03:35.017241Z",
+      "queue_ms": 1470.215,
+      "execution_ms": 126.451
+    }
+  ],
+  "workers": {
+    "chat": 2,
+    "evaluation": 1,
+    "ingest": 2
+  }
+}

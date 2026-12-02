@@ -17,6 +17,9 @@ import (
 
 const linkDownloadTimeout = 90 * time.Second
 
+// Include time to record or read the upload outcome after the download deadline.
+const LinkImportRequestTimeout = linkDownloadTimeout + 10*time.Second
+
 type LinkFailure string
 
 func (e LinkFailure) Error() string { return string(e) }

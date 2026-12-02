@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -27,6 +28,7 @@ type AgentExecution struct {
 	Quota             *modelquota.Ledger
 	RunModelCalls     int64
 	EvaluationProfile string
+	Logger            *slog.Logger
 }
 
 const maxAcceptedCheckpointBytes = 4 << 20

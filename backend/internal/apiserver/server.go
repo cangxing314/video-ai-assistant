@@ -23,6 +23,7 @@ import (
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/notes"
+	"videoassistant/backend/internal/observability"
 	"videoassistant/backend/internal/tasks"
 )
 
@@ -141,12 +142,16 @@ func (s *server) requestContext(c *gin.Context) {
 		timeout = 3 * time.Minute
 	case "/api/v1/notes/:note_id/proposals":
 		timeout = 20 * time.Second
+	case "/api/v1/link-imports":
+		if c.Request.Method == http.MethodPost {
+			timeout = ingest.LinkImportRequestTimeout
+		}
 	}
 	_ = http.NewResponseController(c.Writer).SetReadDeadline(start.Add(timeout))
 	_ = http.NewResponseController(c.Writer).SetWriteDeadline(start.Add(timeout + 5*time.Second))
 	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 	defer cancel()
-	c.Request = c.Request.WithContext(ctx)
+	c.Request = c.Request.WithContext(observability.WithRequestID(ctx, id))
 	defer func() {
 		if recover() != nil {
 			if !c.Writer.Written() {

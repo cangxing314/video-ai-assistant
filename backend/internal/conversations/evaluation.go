@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"videoassistant/backend/internal/indexing"
+	"videoassistant/backend/internal/observability"
 	"videoassistant/backend/internal/videos"
 )
 
@@ -74,6 +75,7 @@ func QueueEvaluationRun(tx *gorm.DB, owner string, asset RetrievalMember, option
 	err = tx.Table("runs").Create(map[string]any{
 		"id": id, "owner_id": owner, "conversation_id": conversation, "version_id": asset.VersionID,
 		"kind": "evaluation", "graph_revision": options.Graph, "input_snapshot": string(snapshot), "limits": string(limits),
+		"request_id": observability.RequestID(tx.Statement.Context),
 	}).Error
 	return id, err
 }

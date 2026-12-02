@@ -1,0 +1,26 @@
+{
+  "matching_tasks": 40,
+  "other_owner_tasks": 12001,
+  "owner_tasks": 6001,
+  "page_limit": 20,
+  "queries_per_page": 1,
+  "sql": "SELECT t.*, v.id AS video_id, v.title AS video_title FROM processing_tasks AS t JOIN video_versions AS vv ON vv.id = t.version_id JOIN videos AS v ON v.id = vv.video_id AND v.owner_id = t.owner_id AND v.deleted_at IS NULL JOIN users AS u ON u.id = t.owner_id AND u.status = 'active' WHERE t.owner_id = ? AND t.status = ? ORDER BY t.created_at DESC, t.id DESC LIMIT ?",
+  "with_status_index": {
+    "explain_analyze": "-\u003e Limit: 21 row(s)  (actual time=0.0987..0.101 rows=21 loops=1)\n    -\u003e Sort: t.created_at DESC, t.id DESC, limit input to 21 row(s) per chunk  (actual time=0.0982..0.1 rows=21 loops=1)\n        -\u003e Stream results  (cost=7.47 rows=20) (actual time=0.0236..0.0811 rows=40 loops=1)\n            -\u003e Nested loop inner join  (cost=7.47 rows=20) (actual time=0.0208..0.063 rows=40 loops=1)\n                -\u003e Nested loop inner join  (cost=0.475 rows=0.5) (actual time=0.0084..0.0094 rows=1 loops=1)\n                    -\u003e Filter: (v.deleted_at is null)  (cost=0.3 rows=0.5) (actual time=0.0061..0.0065 rows=1 loops=1)\n                        -\u003e Index lookup on v using uk_videos_owner_id (owner_id='ec3aafd3-f168-4982-ac9a-7c0d1a1eab9b')  (cost=0.3 rows=1) (actual time=0.0057..0.006 rows=1 loops=1)\n                    -\u003e Covering index lookup on vv using uk_video_revision (video_id=v.id)  (cost=0.45 rows=1) (actual time=0.002..0.0025 rows=1 loops=1)\n                -\u003e Filter: (t.version_id = vv.id)  (cost=18 rows=40) (actual time=0.0117..0.0516 rows=40 loops=1)\n                    -\u003e Index lookup on t using idx_tasks_owner_status_recent (owner_id='ec3aafd3-f168-4982-ac9a-7c0d1a1eab9b', status='failed')  (cost=18 rows=40) (actual time=0.0115..0.049 rows=40 loops=1)\n",
+    "latency": {
+      "samples": 30,
+      "p50_ms": 0.565,
+      "p95_ms": 1.007
+    },
+    "rows_returned": 21
+  },
+  "without_status_index": {
+    "explain_analyze": "-\u003e Limit: 21 row(s)  (actual time=6.83..6.84 rows=21 loops=1)\n    -\u003e Sort: t.created_at DESC, t.id DESC, limit input to 21 row(s) per chunk  (actual time=6.83..6.84 rows=21 loops=1)\n        -\u003e Stream results  (cost=574 rows=1964) (actual time=0.303..6.81 rows=40 loops=1)\n            -\u003e Nested loop inner join  (cost=574 rows=1964) (actual time=0.299..6.78 rows=40 loops=1)\n                -\u003e Nested loop inner join  (cost=0.475 rows=0.5) (actual time=0.0086..0.0121 rows=1 loops=1)\n                    -\u003e Filter: (v.deleted_at is null)  (cost=0.3 rows=0.5) (actual time=0.006..0.0074 rows=1 loops=1)\n                        -\u003e Index lookup on v using uk_videos_owner_id (owner_id='ec3aafd3-f168-4982-ac9a-7c0d1a1eab9b')  (cost=0.3 rows=1) (actual time=0.0055..0.0069 rows=1 loops=1)\n                    -\u003e Covering index lookup on vv using uk_video_revision (video_id=v.id)  (cost=0.45 rows=1) (actual time=0.0022..0.0039 rows=1 loops=1)\n                -\u003e Filter: ((t.version_id = vv.id) and (t.owner_id = 'ec3aafd3-f168-4982-ac9a-7c0d1a1eab9b'))  (cost=1148 rows=3929) (actual time=0.29..6.77 rows=40 loops=1)\n                    -\u003e Index lookup on t using idx_task_retry (status='failed')  (cost=1148 rows=7858) (actual time=0.274..6.62 rows=4040 loops=1)\n",
+    "latency": {
+      "samples": 30,
+      "p50_ms": 4.515,
+      "p95_ms": 5.888
+    },
+    "rows_returned": 21
+  }
+}

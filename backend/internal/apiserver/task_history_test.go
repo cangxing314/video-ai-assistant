@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"videoassistant/backend/internal/collections"
 	"videoassistant/backend/internal/config"
@@ -134,7 +135,11 @@ func TestBilibiliHistoryKeepsErrorsAndEnqueuesVerifiedMP4(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls atomic.Int64
-	downloader := linkDownloadFunc(func(_ context.Context, source, target string, _, _ int64) (string, error) {
+	downloader := linkDownloadFunc(func(ctx context.Context, source, target string, _, _ int64) (string, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) < ingest.LinkImportRequestTimeout-11*time.Second {
+			t.Error("download did not receive its full request budget")
+		}
 		calls.Add(1)
 		switch source {
 		case "https://www.bilibili.com/video/av123?p=1":

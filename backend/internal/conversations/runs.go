@@ -17,6 +17,7 @@ import (
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/indexing"
+	"videoassistant/backend/internal/observability"
 )
 
 var (
@@ -153,7 +154,7 @@ func (r *Repository) PrepareRun(ctx context.Context, owner, conversation, key st
 		if err := tx.Table("runs").Create(map[string]any{
 			"id": result.ID, "owner_id": owner, "conversation_id": conversation, "version_id": version,
 			"kind": result.Kind, "status": result.Status, "graph_revision": input.GraphRevision,
-			"input_snapshot": string(snapshot), "limits": string(limits),
+			"input_snapshot": string(snapshot), "limits": string(limits), "request_id": observability.RequestID(tx.Statement.Context),
 		}).Error; err != nil {
 			return err
 		}

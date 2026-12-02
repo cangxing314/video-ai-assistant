@@ -317,7 +317,7 @@ func TestChatCheckpointRecoveryFencesAnExpiredAttempt(t *testing.T) {
 	f := newChatExecutionFixture(t)
 	var graphCalls atomic.Int32
 	client := f.fakeAgent(t, &graphCalls)
-	for _, scenario := range []struct{ name, recovery string }{{"accepted", "restored"}, {"corrupt", "restarted"}} {
+	for _, scenario := range []struct{ name, recovery string }{{"accepted", "restored"}, {"corrupt", "restarted"}, {"revoked", "restarted"}} {
 		t.Run(scenario.name, func(t *testing.T) {
 			entered, release := make(chan struct{}, 1), make(chan struct{})
 			t.Cleanup(func() {
@@ -357,10 +357,24 @@ func TestChatCheckpointRecoveryFencesAnExpiredAttempt(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if scenario.name == "revoked" {
+				if _, err := cache.Get(t.Context(), key).Result(); err != nil {
+					t.Fatalf("the revoked source fixture needs a valid cached checkpoint: %v", err)
+				}
+				dbExec(t, f.db, "UPDATE videos SET deleted_at = UTC_TIMESTAMP(6) WHERE id = ?", f.video)
+			}
 			dbExec(t, f.db, "UPDATE runs SET lease_expires_at = TIMESTAMPADD(SECOND, -1, UTC_TIMESTAMP(6)) WHERE id = ?", run)
 			runOneChat(t, repo, client)
 			close(release)
 			awaitChatWorker(t, workerErr)
+			if scenario.name == "revoked" {
+				assertSQLCount(t, f.db, 1, "SELECT COUNT(*) FROM runs WHERE id = ? AND execution_epoch = 2 AND status = 'failed'", run)
+				assertSQLCount(t, f.db, 1, `SELECT COUNT(*) FROM run_events WHERE run_id = ? AND execution_epoch = 2
+					AND event_type = 'run.retrying' AND payload->>'$.checkpoint' = 'restarted'`, run)
+				assertSQLCount(t, f.db, 0, "SELECT COUNT(*) FROM generated_outputs WHERE run_id = ?", run)
+				assertSQLCount(t, f.db, 0, "SELECT COUNT(*) FROM web_sources WHERE run_id = ?", run)
+				return
+			}
 			view := f.view(t, run)
 			if view.Status != "succeeded" || view.Result == nil || view.Result.ExecutionEpoch != 2 ||
 				view.Result.Additions == nil || len(view.Result.Additions.WebSources) != 1 {

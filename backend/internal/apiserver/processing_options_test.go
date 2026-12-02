@@ -16,6 +16,7 @@ import (
 	"github.com/hibiken/asynq"
 
 	"videoassistant/backend/internal/config"
+	"videoassistant/backend/internal/conversations"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/modelquota"
 	"videoassistant/backend/internal/summary"
@@ -223,4 +224,53 @@ func TestModelQuotaSerializesReservationsAndRecoversUnknown(t *testing.T) {
 	}
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM usage_events WHERE status='unknown' AND tokens=7")
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM usage_events WHERE status='settled' AND tokens=2")
+}
+
+func TestInteractiveModelSlotSurvivesBackgroundSaturation(t *testing.T) {
+	f := newChatExecutionFixture(t)
+	ctx := t.Context()
+	chat := f.ask(t, "online", nil)
+	opened := request(f.handler, "POST", "/api/v1/videos/"+f.video+"/conversations", f.token, "quota-eval",
+		map[string]string{"version_id": f.version})
+	wantStatus(t, opened, 201)
+	evaluationFixture := f
+	evaluationFixture.conversation = readResponse[conversations.Conversation](t, opened).ID
+	evaluation := evaluationFixture.ask(t, "background", nil)
+	dbExec(t, f.db, "UPDATE runs SET kind = 'evaluation' WHERE id = ?", evaluation)
+	for _, id := range []string{chat, evaluation} {
+		dbExec(t, f.db, `UPDATE runs SET status = 'running', execution_epoch = 1,
+			lease_expires_at = TIMESTAMPADD(SECOND, 60, UTC_TIMESTAMP(6)) WHERE id = ?`, id)
+		dbExec(t, f.db, `INSERT INTO run_attempts (run_id, execution_epoch, graph_revision)
+			SELECT id, execution_epoch, graph_revision FROM runs WHERE id = ?`, id)
+	}
+	repo := tasks.NewRepository(testGORM(t, f.db))
+	newBackgroundTask := func(key string) *tasks.Attempt {
+		delivery := tasks.Delivery{TaskID: uuid.NewString(), EventID: uuid.NewString()}
+		dbExec(t, f.db, `INSERT INTO processing_tasks (id, owner_id, version_id, stage, config_sha256, dispatch_id)
+			VALUES (?, ?, ?, ?, ?, ?)`, delivery.TaskID, f.owner, f.version, tasks.StageSummary, key, delivery.EventID)
+		return claim(t, repo, delivery)
+	}
+	ledger := modelquota.New(f.db, config.ModelQuotaConfig{
+		Inflight: 3, InteractiveReserve: 1, DailyTokens: 1000, UserDailyTokens: 1000, RunCalls: 12,
+	})
+	background := newBackgroundTask("background-first")
+	if _, err := ledger.ForAttempt(f.owner, background.TaskID, background.ID, background.Epoch).Reserve(ctx, "fixture", 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ledger.ForRun(f.owner, evaluation, "evaluation:embedding", 1).Reserve(ctx, "fixture", 5); err != nil {
+		t.Fatal(err)
+	}
+	blocked := newBackgroundTask("background-blocked")
+	_, taskErr := ledger.ForAttempt(f.owner, blocked.TaskID, blocked.ID, blocked.Epoch).Reserve(ctx, "fixture", 5)
+	_, evalErr := ledger.ForRun(f.owner, evaluation, "evaluation:another", 1).Reserve(ctx, "fixture", 5)
+	if !errors.Is(taskErr, modelquota.ErrQuotaExceeded) || !errors.Is(evalErr, modelquota.ErrQuotaExceeded) {
+		t.Fatalf("background used the interactive slot: task %v, evaluation %v", taskErr, evalErr)
+	}
+	if _, err := ledger.ForRun(f.owner, chat, "online:embedding", 1).Reserve(ctx, "fixture", 5); err != nil {
+		t.Fatalf("online run could not reserve its slot: %v", err)
+	}
+	if _, err := ledger.ForRun(f.owner, chat, "online:another", 1).Reserve(ctx, "fixture", 5); !errors.Is(err, modelquota.ErrQuotaExceeded) {
+		t.Fatalf("online run exceeded the global limit: %v", err)
+	}
+	assertSQLCount(t, f.db, 3, "SELECT COUNT(*) FROM model_call_reservations WHERE status = 'reserved'")
 }

@@ -1,0 +1,97 @@
+# 第 17 步工程验收
+
+本报告覆盖 [BQ01–BQ14](engineering-quality.md#2-后端故障测试矩阵)。复测使用独立的本机 MySQL 和 Redis。Go 集成测试通过公开 API 确认一批字幕、提交问答和启动评测，由 Asynq Worker 与 Python Agent 执行。模型和 Milvus HTTP 端点使用本地夹具。
+
+## 复现
+
+激活项目工具链，并将以下环境变量指向专用的 MySQL、Redis 和项目 Python 虚拟环境。MySQL 测试账号需要创建和删除临时数据库的权限。测试为每个案例建立单独的 MySQL 数据库，并在结束时清理。Redis 用于队列和检查点，应使用独立实例。
+
+| 变量 | 值 |
+| --- | --- |
+| `API_TEST_MYSQL_PORT` | 临时 MySQL 的本机端口 |
+| `API_TEST_MYSQL_USER`、`API_TEST_MYSQL_PASSWORD` | 临时实例的账号和密码 |
+| `TASK_TEST_REDIS_PORT` | 临时 Redis 的本机端口 |
+| `AGENT_TEST_PYTHON` | 项目虚拟环境中的 Python 绝对路径 |
+| `ENGINEERING_REPORT_DIR` | 报告输出目录。应使用绝对路径 |
+
+在仓库根目录运行。
+
+```powershell
+. ./scripts/activate.ps1
+$env:AGENT_TEST_PYTHON = (Resolve-Path .venv/Scripts/python.exe).Path
+$env:ENGINEERING_REPORT_DIR = Join-Path (Get-Location) '.local/engineering-step-17'
+$env:GIN_MODE = 'release'
+Push-Location backend
+go test ./... -count=1 -timeout=15m
+go tool pprof -top (Join-Path $env:ENGINEERING_REPORT_DIR 'cpu.pprof')
+go tool pprof -top -inuse_space (Join-Path $env:ENGINEERING_REPORT_DIR 'heap.pprof')
+go tool pprof -top (Join-Path $env:ENGINEERING_REPORT_DIR 'goroutine.pprof')
+Pop-Location
+```
+
+只重跑性能测量与投递故障时，在 `backend` 运行。
+
+```powershell
+go test ./internal/apiserver -count=1 -v -run 'TestEngineering|TestOutboxRecoversRedisFailureAndLostAcknowledgement|TestInteractiveModelSlotSurvivesBackgroundSaturation'
+```
+
+## 故障矩阵
+
+| ID | 故障或竞争 | 断言与复现用例 |
+| --- | --- | --- |
+| BQ01 | 并发用同一个幂等键，或在事务末尾注入写入失败 | 两次调用返回同一轮次，改内容冲突。Outbox 写入失败时视频、版本和任务一起回滚。 `TestPrepareRunIsAtomicAndIdempotentForSingleVideo`、`TestSingleConfirmationRollsBackWhenOutboxWriteFails` |
+| BQ02 | MySQL 已提交，Redis 连接被拒绝 | Outbox 回到待投递状态，用户仍查到排队。连接恢复后补投成功。 `TestOutboxRecoversRedisFailureAndLostAcknowledgement` |
+| BQ03 | Redis 入队后模拟丢失确认，再模拟消息丢失 | 同一投递 ID 重发并恢复，最终一个成功尝试、一个验证产物和一条字幕。完成后的重复投递领取为空。 `TestOutboxRecoversRedisFailureAndLostAcknowledgement` |
+| BQ04 | 强制推进租约到期时间，恢复任务和问答 | 新代次能领取。Go 已核验的问答检查点可复用，篡改包触发重跑。旧代次不能发布。 `TestExpiredWorkerCannotPublishAfterRecoveryOrCancellation`、`TestChatCheckpointRecoveryFencesAnExpiredAttempt` |
+| BQ05 | 执行中取消，旧 Worker 或模型随后返回 | 取消后的产物不发布，问答会话释放，实际发生的旧用量仍能结算。 `TestExpiredWorkerCannotPublishAfterRecoveryOrCancellation`、`TestChatCancelReleasesConversationAndSettlesLateUsage` |
+| BQ06 | 新 Milvus 构建缺少应有的向量，或 Embedding 生成中途失败 | 首次无核验记录时不可发布。后续核验失败保留旧发布指针。 `TestPublishVerifiedTestBuild`、`TestEmbeddingTranscriptBuildPublishAndSearch` |
+| BQ07 | 处理尝试持有租约时软删除视频，再提交结果并重放投递 | 视频和任务 API 返回 404。晚到结果取消且没有发布字幕或验证产物，重放无法领取。物理对象和向量的异步清理重试待实现。 `TestDeletedVideoRejectsLateSourcePublication` |
+| BQ08 | 两个 Worker 竞争最后一个模型并发槽 | 只有一个预占成功，账本唯一键保护结算记录。 `TestModelQuotaSerializesReservationsAndRecoversUnknown` |
+| BQ09 | 模型已返回供应商请求 ID，响应正文中断或租约过期 | 未知用量保留请求身份和估算额度。迟到凭据可完成对账。 `TestSelectedSummaryAndProcessingOptionSupplement`、`TestModelQuotaSerializesReservationsAndRecoversUnknown` |
+| BQ10 | 真实入库队列与问答、评测池并发执行。另行占满后台模型槽 | 入库摘要与评测占满后台上限后，额外后台预占被拒绝，在线问答仍能占用预留槽。再一次在线预占受全局上限拒绝。 `TestEngineeringMixedLoad`、`TestInteractiveModelSlotSurvivesBackgroundSaturation` |
+| BQ11 | Redis 中保留有效检查点，恢复前删除素材。检索期间移出合集 | 恢复时按当前访问权限核验，旧缓存、旧结果和来源无法发布。检索返回前重新核验成员。 `TestChatCheckpointRecoveryFencesAnExpiredAttempt/revoked`、`TestSearchManifestTranscriptUsesFrozenBuildAndRechecksAccess` |
+| BQ12 | 先生成 AI 提案，再从另一个标签页保存人工修订 | 过期提案返回冲突，人工稿和非目标章节保留。 `TestNoteDraftRevisionAndChapterProposalAreIsolated`、`TestNoteRewriteRetainsStalePreviewAndMetersModel` |
+| BQ13 | 断开 SSE 并关闭原 HTTP 服务，后台继续，重启服务并拿旧游标重连 | 版本及持久化序号稳定，重放补齐遗漏事件，最终状态和章节可读取。 `TestVideoProgressAndChaptersSurviveDisconnect` |
+| BQ14 | 固定查询数据规模，采集有界混合负载的运行剖析 | 执行计划、任务样本和剖析结果见下文。 `TestEngineeringTaskHistoryQuery`、`TestEngineeringMixedLoad` |
+
+## 投递故障的定位
+
+按 `request_id` 查到确认请求及 MySQL 中的初始任务。该任务的 `task_id` 和 `event_id` 连接 Outbox 待投递、Redis 恢复后的确认丢失，以及恢复扫描重新发布这三段。进程退出通过在 Redis 接收后中止确认并使租约到期模拟。Redis 断连通过访问已关闭的本机端口触发。
+
+Worker 以同一投递 ID 领取，记录请求、阶段、尝试和执行代次。重复投递最后由 MySQL 拒绝领取。记录中的事件是实际 JSON 日志和测试检查点，末尾的次数来自数据库断言。 [完整投递故障 trace](engineering-evidence/step-17-fault-trace.json)
+
+## 混合负载
+
+2026-12-02 在 Windows 11 26100（amd64）运行。Go 1.27.4，`GOMAXPROCS=28`，MySQL 8.0.43，Redis 8.2.11，Python 3.14.6。测试同时提交 1 个十项字幕批次、8 个在线问答和 1 个八例单 Agent 评测。入库、在线问答和评测 Worker 并发分别为 2、2、1。模型账本全局上限 5，其中 2 个槽为在线请求预留。摘要和查询向量夹具每次等待 120 ms。
+
+从首批并发提交到记录全部终态用时 2.708 秒。36 个阶段或轮次全部成功，10 个提交请求均返回 202。下表按最近秩计算分位数，单位为毫秒。排队从该阶段或轮次的创建时间算到领取时间，执行从领取算到记录终态。摘要阶段在字幕入库成功后单独计时。
+
+| 阶段或轮次 | 样本 | 排队 P50 / P95 | 执行 P50 / P95 | 错误率 |
+| --- | ---: | ---: | ---: | ---: |
+| 字幕入库 | 10 | 1,001.814 / 1,033.374 | 2.541 / 7.403 | 0 / 10 |
+| 摘要 | 10 | 1,226.777 / 1,473.981 | 126.922 / 131.611 | 0 / 10 |
+| 在线问答 | 8 | 837.252 / 1,150.090 | 162.318 / 223.134 | 0 / 8 |
+| 评测 | 8 | 1,013.287 / 1,628.019 | 153.290 / 220.969 | 0 / 8 |
+
+26 次模型调用全部结算，从预占到结算的 P50 / P95 为 122.285 / 123.965 ms，夹具峰值并发 3。另一个故障测试将模型上限设为 3，先由摘要和评测分别占满两个后台槽。额外的摘要和评测请求均得到 `ErrQuotaExceeded`，第一个在线请求获准，第二个在线请求遇到全局上限。 [混合负载与逐项样本](engineering-evidence/step-17-mixed-load.json)
+
+## 查询对照
+
+同一 MySQL 实例有 18,002 条任务。被查询账号有 6,001 条，其中 40 条失败。另一账号有 12,001 条，其中 4,000 条失败。取当前账号最近 20 条失败任务，额外取 1 条判断下一页。两种计划返回相同顺序的 21 条记录。API 执行一次分页查询。
+
+基线在同一 SQL 上用 `IGNORE INDEX` 排除新增索引。各预热一次后计时 30 次。计时包含 Go 扫描结果及本机数据库连接往返。
+
+| 计划 | 任务索引迭代行数 | P50（ms） | P95（ms） |
+| --- | ---: | ---: | ---: |
+| 排除新索引，以状态读取所有失败任务后按账号过滤 | 4,040 | 4.515 | 5.888 |
+| 默认计划使用 `idx_tasks_owner_status_recent`，在索引查询时限定账号和状态 | 40 | 0.565 | 1.007 |
+
+该数据分布下两种计划均保留排序。主要节省来自读取失败任务时先限定账号。 [实际 SQL 和 MySQL 执行计划](engineering-evidence/step-17-task-history-query.json)
+
+## Go 性能定位
+
+排队 P95 在 1.03–1.63 秒之间，执行 P95 在 7–223 ms 之间。结合逐项时间，字幕入库在 Outbox 下一轮扫描后开始，摘要从依赖完成到再次领取也经历一次扫描周期。当前实现每秒扫描一次 Outbox，问答和评测每 500 ms 轮询空队列。此场景下队列等待对用户可见时间的影响大于执行。
+
+CPU 在 2.71 秒窗口内累计采样 310 ms，其中 `runtime.cgocall` 为 160 ms，MySQL 包读取调用栈累计 20 ms。在 Worker 停止并执行 GC 后，Go goroutine 从 29 降到 22，堆分配从约 3.24 MiB 变为 3.97 MiB。保留的 goroutine 大部分停在连接读写、MySQL 连接监视和 Redis 的客户端循环。堆采样中较大的项目包括 Go 运行时分配、MySQL 连接监视和 JSON 编码器。 [Go 剖析摘要](engineering-evidence/step-17-go-profile.txt)
+
+这组数据的范围是短时本机测试与可控依赖。生产吞吐、长时间资源增长、真实模型与 Milvus 的延迟需要在对应环境另行测量。BQ07 中的物理清理和失败重试仍待验证。

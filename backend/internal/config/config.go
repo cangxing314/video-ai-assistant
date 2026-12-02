@@ -15,20 +15,21 @@ import (
 )
 
 type Config struct {
-	Address               string
-	MySQL                 *mysql.Config
-	SigningKey            []byte
-	PublicURL             string
-	StorageDir            string
-	ProbeBinary           string
-	FFmpegBinary          string
-	BilibiliDownloader    string
-	MaxVideoBytes         int64
-	MaxVideoDurationMS    int64
-	RedisAddress          string
-	RedisPassword         string
-	IngestConcurrency     int
-	EvaluationConcurrency int
+	Address                string
+	MySQL                  *mysql.Config
+	SigningKey             []byte
+	PublicURL              string
+	StorageDir             string
+	ProbeBinary            string
+	FFmpegBinary           string
+	BilibiliDownloader     string
+	MaxVideoBytes          int64
+	MaxVideoDurationMS     int64
+	RedisAddress           string
+	RedisPassword          string
+	IngestConcurrency      int
+	InteractiveConcurrency int
+	EvaluationConcurrency  int
 }
 
 func Load(envFile string, migrationOnly bool) (Config, error) {
@@ -103,25 +104,30 @@ func loadConfig(get func(string) string, migrationOnly bool) (Config, error) {
 	if err != nil || ingestConcurrency < 1 || ingestConcurrency > 32 {
 		return Config{}, errors.New("INGEST_CONCURRENCY must be between 1 and 32")
 	}
+	interactiveConcurrency, err := strconv.Atoi(withDefault(get("INTERACTIVE_CONCURRENCY"), "2"))
+	if err != nil || interactiveConcurrency < 1 || interactiveConcurrency > 32 {
+		return Config{}, errors.New("INTERACTIVE_CONCURRENCY must be between 1 and 32")
+	}
 	evaluationConcurrency, err := strconv.Atoi(withDefault(get("EVAL_CONCURRENCY"), "1"))
 	if err != nil || evaluationConcurrency < 1 || evaluationConcurrency > 32 {
 		return Config{}, errors.New("EVAL_CONCURRENCY must be between 1 and 32")
 	}
 	return Config{
-		Address:               net.JoinHostPort(withDefault(get("API_HOST"), "127.0.0.1"), apiPort),
-		MySQL:                 database,
-		SigningKey:            signingKey,
-		PublicURL:             publicURL,
-		StorageDir:            withDefault(get("ASSET_STORAGE_DIR"), "../.local/assets"),
-		ProbeBinary:           withDefault(get("FFPROBE_PATH"), "ffprobe"),
-		FFmpegBinary:          withDefault(get("FFMPEG_PATH"), "ffmpeg"),
-		BilibiliDownloader:    strings.TrimSpace(get("BILIBILI_YTDLP_PATH")),
-		MaxVideoBytes:         maxBytes,
-		MaxVideoDurationMS:    maxDuration,
-		RedisAddress:          net.JoinHostPort(withDefault(get("REDIS_HOST"), "127.0.0.1"), redisPort),
-		RedisPassword:         get("REDIS_PASSWORD"),
-		IngestConcurrency:     ingestConcurrency,
-		EvaluationConcurrency: evaluationConcurrency,
+		Address:                net.JoinHostPort(withDefault(get("API_HOST"), "127.0.0.1"), apiPort),
+		MySQL:                  database,
+		SigningKey:             signingKey,
+		PublicURL:              publicURL,
+		StorageDir:             withDefault(get("ASSET_STORAGE_DIR"), "../.local/assets"),
+		ProbeBinary:            withDefault(get("FFPROBE_PATH"), "ffprobe"),
+		FFmpegBinary:           withDefault(get("FFMPEG_PATH"), "ffmpeg"),
+		BilibiliDownloader:     strings.TrimSpace(get("BILIBILI_YTDLP_PATH")),
+		MaxVideoBytes:          maxBytes,
+		MaxVideoDurationMS:     maxDuration,
+		RedisAddress:           net.JoinHostPort(withDefault(get("REDIS_HOST"), "127.0.0.1"), redisPort),
+		RedisPassword:          get("REDIS_PASSWORD"),
+		IngestConcurrency:      ingestConcurrency,
+		InteractiveConcurrency: interactiveConcurrency,
+		EvaluationConcurrency:  evaluationConcurrency,
 	}, nil
 }
 

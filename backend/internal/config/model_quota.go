@@ -7,6 +7,7 @@ import (
 
 type ModelQuotaConfig struct {
 	Inflight, DailyTokens, UserDailyTokens, RunCalls int64
+	InteractiveReserve                               int64
 }
 
 func LoadModelQuota(envFile string) (ModelQuotaConfig, error) {
@@ -29,6 +30,11 @@ func LoadModelQuota(envFile string) (ModelQuotaConfig, error) {
 			return ModelQuotaConfig{}, fmt.Errorf("%s must be a positive integer", setting.key)
 		}
 		*setting.target = value
+	}
+	reserve := strconv.FormatInt(min(1, cfg.Inflight-1), 10)
+	cfg.InteractiveReserve, err = strconv.ParseInt(withDefault(get("MODEL_INTERACTIVE_RESERVE"), reserve), 10, 63)
+	if err != nil || cfg.InteractiveReserve < 0 || cfg.InteractiveReserve >= cfg.Inflight {
+		return ModelQuotaConfig{}, fmt.Errorf("MODEL_INTERACTIVE_RESERVE must be at least 0 and less than MODEL_MAX_INFLIGHT")
 	}
 	return cfg, nil
 }

@@ -1,0 +1,48 @@
+File: apiserver.test.exe
+Type: cpu
+Time: 2026-12-02 23:03:32 CST
+Duration: 2.71s, Total samples = 310ms (11.45%)
+Showing nodes accounting for 250ms, 80.65% of 310ms total
+Showing top 10 nodes out of 247
+      flat  flat%   sum%        cum   cum%
+     160ms 51.61% 51.61%      160ms 51.61%  runtime.cgocall
+      10ms  3.23% 54.84%       10ms  3.23%  database/sql.(*driverConn).expired
+      10ms  3.23% 58.06%       10ms  3.23%  github.com/go-sql-driver/mysql.(*binaryRows).readRow
+      10ms  3.23% 61.29%       20ms  6.45%  github.com/go-sql-driver/mysql.(*mysqlConn).readPacket
+      10ms  3.23% 64.52%       10ms  3.23%  gorm.io/gorm/callbacks.ConvertSliceOfMapToValuesForCreate
+      10ms  3.23% 67.74%       10ms  3.23%  runtime.(*mspan).refillAllocCache
+      10ms  3.23% 70.97%       30ms  9.68%  runtime.findRunnable
+      10ms  3.23% 74.19%       10ms  3.23%  runtime.full (inline)
+      10ms  3.23% 77.42%       10ms  3.23%  runtime.mapaccess2_faststr
+      10ms  3.23% 80.65%       10ms  3.23%  runtime.nextFreeFast
+
+File: apiserver.test.exe
+Type: inuse_space
+Time: 2026-12-02 23:03:35 CST
+Showing nodes accounting for 9307.51kB, 78.43% of 11868.04kB total
+Showing top 8 nodes out of 130
+      flat  flat%   sum%        cum   cum%
+ 3090.37kB 26.04% 26.04%  3090.37kB 26.04%  runtime.mallocgc
+ 2560.27kB 21.57% 47.61%  2560.27kB 21.57%  github.com/go-sql-driver/mysql.(*mysqlConn).startWatcher.func1
+ 1024.04kB  8.63% 56.24%  1024.04kB  8.63%  encoding/json/v2.makeStructArshaler
+  553.04kB  4.66% 60.90%   553.04kB  4.66%  github.com/redis/go-redis/v9/maintnotifications.newHandoffWorkerManager
+  528.17kB  4.45% 65.35%   528.17kB  4.45%  bufio.NewReaderSize
+  525.43kB  4.43% 69.78%   525.43kB  4.43%  github.com/go-playground/validator/v10.map.init.7
+  513.31kB  4.33% 74.10%   513.31kB  4.33%  google.golang.org/protobuf/internal/filedesc.(*Message).unmarshalFull
+  512.88kB  4.32% 78.43%   512.88kB  4.32%  net/http/internal/testcert.init
+
+File: apiserver.test.exe
+Type: goroutine
+Time: 2026-12-02 23:03:35 CST
+Showing nodes accounting for 22, 100% of 22 total
+Showing top 9 nodes out of 43
+      flat  flat%   sum%        cum   cum%
+        21 95.45% 95.45%         21 95.45%  runtime.gopark
+         1  4.55%   100%          1  4.55%  runtime.goroutineProfileWithLabels
+         0     0%   100%          6 27.27%  bufio.(*Reader).Peek
+         0     0%   100%          6 27.27%  bufio.(*Reader).fill
+         0     0%   100%          2  9.09%  database/sql.(*DB).connectionOpener
+         0     0%   100%          3 13.64%  github.com/go-sql-driver/mysql.(*mysqlConn).startWatcher.func1
+         0     0%   100%          2  9.09%  github.com/redis/go-redis/v9/maintnotifications.(*CircuitBreakerManager).cleanupLoop
+         0     0%   100%          2  9.09%  internal/poll.(*FD).Accept
+         0     0%   100%          6 27.27%  internal/poll.(*FD).Read

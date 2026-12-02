@@ -85,7 +85,7 @@ func (m *Meter) Reserve(ctx context.Context, model string, estimate int64) (stri
 		if pending {
 			return ErrPendingUsage
 		}
-		if err := m.checkAvailable(ctx, tx, estimate); err != nil {
+		if err := m.checkAvailable(ctx, tx, estimate, true); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO model_call_reservations
@@ -99,7 +99,8 @@ func (m *Meter) Reserve(ctx context.Context, model string, estimate int64) (stri
 
 func (m *Meter) reserveRun(ctx context.Context, tx *sql.Tx, model string, estimate int64) error {
 	var maxCalls int64
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(r.limits, '$.model_calls')) AS UNSIGNED), ?) FROM runs r
+	var kind string
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(r.limits, '$.model_calls')) AS UNSIGNED), ?), r.kind FROM runs r
 		JOIN run_attempts a ON a.run_id = r.id AND a.execution_epoch = r.execution_epoch AND a.status = 'running'
 		LEFT JOIN conversations c ON c.id = r.conversation_id AND c.owner_id = r.owner_id AND c.active_run_id = r.id
 		LEFT JOIN note_proposals p ON r.kind = 'note' AND p.id = r.id AND p.status = 'generating'
@@ -110,7 +111,7 @@ func (m *Meter) reserveRun(ctx context.Context, tx *sql.Tx, model string, estima
 		WHERE r.id = ? AND r.owner_id = ? AND r.execution_epoch = ?
 		AND ((r.kind IN ('chat','evaluation') AND c.id IS NOT NULL) OR (r.kind = 'note' AND v.id IS NOT NULL))
 		AND r.status = 'running' AND r.cancel_requested = FALSE AND r.lease_expires_at > UTC_TIMESTAMP(6) FOR UPDATE`,
-		m.ledger.limits.RunCalls, m.runID, m.ownerID, m.epoch).Scan(&maxCalls)
+		m.ledger.limits.RunCalls, m.runID, m.ownerID, m.epoch).Scan(&maxCalls, &kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrAttemptLost
 	}
@@ -129,7 +130,7 @@ func (m *Meter) reserveRun(ctx context.Context, tx *sql.Tx, model string, estima
 	if calls >= maxCalls {
 		return ErrQuotaExceeded
 	}
-	if err := m.checkAvailable(ctx, tx, estimate); err != nil {
+	if err := m.checkAvailable(ctx, tx, estimate, kind == "evaluation"); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO model_call_reservations
@@ -139,19 +140,23 @@ func (m *Meter) reserveRun(ctx context.Context, tx *sql.Tx, model string, estima
 	return err
 }
 
-func (m *Meter) checkAvailable(ctx context.Context, tx *sql.Tx, estimate int64) error {
-	var inflight, global, user int64
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM model_call_reservations
-		WHERE status IN ('reserved','unknown') AND deadline_at > UTC_TIMESTAMP(6)`).Scan(&inflight); err != nil {
+func (m *Meter) checkAvailable(ctx context.Context, tx *sql.Tx, estimate int64, background bool) error {
+	var inflight, backgroundInflight, global, user int64
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(m.task_id IS NOT NULL OR COALESCE(r.kind = 'evaluation', FALSE)), 0)
+		FROM model_call_reservations m LEFT JOIN runs r ON r.id = m.run_id
+		WHERE m.status IN ('reserved','unknown') AND m.deadline_at > UTC_TIMESTAMP(6)`).Scan(&inflight, &backgroundInflight); err != nil {
 		return err
+	}
+	limits := m.ledger.limits
+	if inflight >= limits.Inflight || (background && backgroundInflight >= limits.Inflight-limits.InteractiveReserve) {
+		return ErrQuotaExceeded
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_tokens,estimated_tokens)),0),
 		COALESCE(SUM(IF(owner_id = ?,COALESCE(actual_tokens,estimated_tokens),0)),0)
 		FROM model_call_reservations WHERE reserved_at >= UTC_DATE()`, m.ownerID).Scan(&global, &user); err != nil {
 		return err
 	}
-	limits := m.ledger.limits
-	if inflight >= limits.Inflight || estimate > limits.DailyTokens-global || estimate > limits.UserDailyTokens-user {
+	if estimate > limits.DailyTokens-global || estimate > limits.UserDailyTokens-user {
 		return ErrQuotaExceeded
 	}
 	return nil

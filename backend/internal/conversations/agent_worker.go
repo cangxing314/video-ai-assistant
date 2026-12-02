@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 type agentClaim struct {
 	ID, OwnerID, ConversationID, GraphRevision string
 	Kind                                       string
+	RequestID                                  *string
 	ExecutionEpoch, NextEventSeq               uint64
 }
 
@@ -33,7 +35,7 @@ func (r *Repository) RunNextEvaluation(ctx context.Context, client *agentservice
 func (r *Repository) runNextAgent(ctx context.Context, client *agentservice.Client, kind string) (bool, error) {
 	claim := agentClaim{Kind: kind}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		err := tx.Table("runs AS r").Select("r.id, r.owner_id, r.conversation_id, r.graph_revision, r.execution_epoch, r.next_event_seq, r.kind").
+		err := tx.Table("runs AS r").Select("r.id, r.owner_id, r.conversation_id, r.graph_revision, r.execution_epoch, r.next_event_seq, r.kind, r.request_id").
 			Joins("JOIN conversations AS c ON c.id = r.conversation_id AND c.active_run_id = r.id AND c.owner_id = r.owner_id").
 			Where("r.kind = ? AND r.cancel_requested = FALSE AND (r.status = 'queued' OR (r.status = 'running' AND r.lease_expires_at <= UTC_TIMESTAMP(6)))", kind).
 			Order("r.created_at, r.id").Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Take(&claim).Error
@@ -67,10 +69,20 @@ func (r *Repository) runNextAgent(ctx context.Context, client *agentservice.Clie
 		return false, err
 	}
 
+	logger := r.execution.Logger
+	if logger != nil {
+		logger = logger.With("request_id", claim.RequestID, "run_id", claim.ID, "kind", claim.Kind,
+			"graph_revision", claim.GraphRevision, "epoch", claim.ExecutionEpoch)
+		logger.Info("agent attempt started")
+	}
+	started := time.Now()
 	attemptCtx, stop := r.watchAgentExecution(ctx, claim)
 	defer stop()
 	result, executionErr := r.executeAgentAttempt(attemptCtx, claim, client)
 	if ctx.Err() != nil || errors.Is(executionErr, ErrRunExecutionChanged) {
+		if logger != nil {
+			logger.Info("agent attempt interrupted", "duration_ms", time.Since(started).Milliseconds())
+		}
 		return true, ctx.Err()
 	}
 	if executionErr != nil {
@@ -82,7 +94,14 @@ func (r *Repository) runNextAgent(ctx context.Context, client *agentservice.Clie
 		}
 	}
 	if errors.Is(err, ErrRunExecutionChanged) {
+		if logger != nil {
+			logger.Info("agent result discarded", "duration_ms", time.Since(started).Milliseconds())
+		}
 		return true, nil
+	}
+	if logger != nil {
+		logger.Info("agent attempt ended", "duration_ms", time.Since(started).Milliseconds(),
+			"execution_error_type", fmt.Sprintf("%T", executionErr), "commit_error_type", fmt.Sprintf("%T", err))
 	}
 	return true, err
 }
