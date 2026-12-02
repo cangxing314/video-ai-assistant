@@ -24,6 +24,7 @@ func (r *Repository) AgentRunRequest(ctx context.Context, owner, runID string) (
 			RunID: run.ID, ExecutionEpoch: run.ExecutionEpoch, GraphRevision: run.GraphRevision,
 			Question: snapshot.Question, ScopeManifestRef: run.ID, SearchLimits: agentservice.SearchLimits(limits),
 			PlaybackMS: snapshot.PlaybackMS, PlaybackVideoID: snapshot.PlaybackVideoID, WebEnabled: snapshot.WebEnabled,
+			VisualEnabled: snapshot.VisualEnabled,
 		}
 		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})

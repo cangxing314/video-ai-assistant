@@ -17,16 +17,25 @@ import (
 
 type agentClaim struct {
 	ID, OwnerID, ConversationID, GraphRevision string
+	Kind                                       string
 	ExecutionEpoch, NextEventSeq               uint64
 }
 
 // RunNextAgent claims one durable queued or expired chat run and processes one attempt.
 func (r *Repository) RunNextAgent(ctx context.Context, client *agentservice.Client) (bool, error) {
-	var claim agentClaim
+	return r.runNextAgent(ctx, client, "chat")
+}
+
+func (r *Repository) RunNextEvaluation(ctx context.Context, client *agentservice.Client) (bool, error) {
+	return r.runNextAgent(ctx, client, "evaluation")
+}
+
+func (r *Repository) runNextAgent(ctx context.Context, client *agentservice.Client, kind string) (bool, error) {
+	claim := agentClaim{Kind: kind}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		err := tx.Table("runs AS r").Select("r.id, r.owner_id, r.conversation_id, r.graph_revision, r.execution_epoch, r.next_event_seq").
+		err := tx.Table("runs AS r").Select("r.id, r.owner_id, r.conversation_id, r.graph_revision, r.execution_epoch, r.next_event_seq, r.kind").
 			Joins("JOIN conversations AS c ON c.id = r.conversation_id AND c.active_run_id = r.id AND c.owner_id = r.owner_id").
-			Where("r.kind = 'chat' AND r.cancel_requested = FALSE AND (r.status = 'queued' OR (r.status = 'running' AND r.lease_expires_at <= UTC_TIMESTAMP(6)))").
+			Where("r.kind = ? AND r.cancel_requested = FALSE AND (r.status = 'queued' OR (r.status = 'running' AND r.lease_expires_at <= UTC_TIMESTAMP(6)))", kind).
 			Order("r.created_at, r.id").Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Take(&claim).Error
 		if err != nil {
 			return err
@@ -65,11 +74,11 @@ func (r *Repository) RunNextAgent(ctx context.Context, client *agentservice.Clie
 		return true, ctx.Err()
 	}
 	if executionErr != nil {
-		err = r.finishAgentRun(ctx, claim, nil)
+		err = r.finishAgentRun(ctx, claim, nil, executionErr)
 	} else {
-		err = r.finishAgentRun(ctx, claim, &result)
+		err = r.finishAgentRun(ctx, claim, &result, nil)
 		if errors.Is(err, agentservice.ErrInvalidRunResult) || errors.Is(err, ErrNotFound) {
-			err = r.finishAgentRun(ctx, claim, nil)
+			err = r.finishAgentRun(ctx, claim, nil, err)
 		}
 	}
 	if errors.Is(err, ErrRunExecutionChanged) {
@@ -78,7 +87,7 @@ func (r *Repository) RunNextAgent(ctx context.Context, client *agentservice.Clie
 	return true, err
 }
 
-func (r *Repository) finishAgentRun(ctx context.Context, claim agentClaim, result *agentservice.TextFactResult) error {
+func (r *Repository) finishAgentRun(ctx context.Context, claim agentClaim, result *agentservice.TextFactResult, cause error) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var run struct{ NextEventSeq uint64 }
 		err := tx.Table("runs").Select("next_event_seq").
@@ -103,6 +112,16 @@ func (r *Repository) finishAgentRun(ctx context.Context, claim agentClaim, resul
 			return err
 		}
 		status, event, payload := "failed", "run.failed", `{"code":"AGENT_EXECUTION_FAILED"}`
+		if claim.Kind == "evaluation" {
+			switch {
+			case errors.Is(cause, context.DeadlineExceeded):
+				status, payload = "timed_out", `{"code":"EVALUATION_TIMEOUT"}`
+			case errors.Is(cause, ErrEvaluationRuntimeChanged):
+				payload = `{"code":"EVALUATION_RUNTIME_CHANGED"}`
+			case errors.Is(cause, ErrNotFound):
+				payload = `{"code":"EVALUATION_MATERIAL_UNAVAILABLE"}`
+			}
+		}
 		if result != nil {
 			current, snapshot, limits, err := readRunSnapshot(tx, claim.OwnerID, claim.ID)
 			if err != nil {
@@ -132,7 +151,10 @@ func (r *Repository) finishAgentRun(ctx context.Context, claim agentClaim, resul
 			}
 			if result.Collaboration != nil {
 				for _, report := range result.Collaboration.Roles {
-					if report.Role == "visual" && report.Status != "completed" {
+					visualIncomplete := report.Role == "visual" && report.Status != "completed"
+					singleIncomplete := result.GraphRevision == agentservice.EvalSingleRevision &&
+						report.TaskID == "organize" && report.Limitation != nil && *report.Limitation == "frame_observations_incomplete"
+					if visualIncomplete || singleIncomplete {
 						status, event = "partially_succeeded", "run.partially_completed"
 						break
 					}
@@ -246,10 +268,18 @@ func appendAgentEvent(tx *gorm.DB, id string, epoch, seq uint64, event, payload 
 
 // RunAgentWorker polls persisted work. An expired lease can be reclaimed after shutdown.
 func (r *Repository) RunAgentWorker(ctx context.Context, client *agentservice.Client, onError func(error)) {
+	r.runAgentWorker(ctx, client, "chat", onError)
+}
+
+func (r *Repository) RunEvaluationWorker(ctx context.Context, client *agentservice.Client, onError func(error)) {
+	r.runAgentWorker(ctx, client, "evaluation", onError)
+}
+
+func (r *Repository) runAgentWorker(ctx context.Context, client *agentservice.Client, kind string, onError func(error)) {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		worked, err := r.RunNextAgent(ctx, client)
+		worked, err := r.runNextAgent(ctx, client, kind)
 		if err != nil && ctx.Err() == nil {
 			onError(err)
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 
 	"gorm.io/gorm"
@@ -40,6 +41,9 @@ func (r *Repository) ReadAgentFrameObservations(ctx context.Context, runID strin
 		if err != nil {
 			return err
 		}
+		if snapshot.VisualEnabled != nil && !*snapshot.VisualEnabled {
+			return ErrNotFound
+		}
 		manifest := snapshot.Manifest
 		access, err := readManifestMemberAccess(tx, owner, manifest)
 		if err != nil {
@@ -54,6 +58,9 @@ func (r *Repository) ReadAgentFrameObservations(ctx context.Context, runID strin
 			}
 			found = true
 			query := observationQuery(tx, owner, *member.VersionID)
+			if member.FrameAnalyses != nil {
+				query = query.Where("a.task_id IN ?", *member.FrameAnalyses)
+			}
 			if window.StartMS != nil {
 				query = query.Where("f.timestamp_us BETWEEN ? AND ?", *window.StartMS*1000, *window.EndMS*1000)
 			}
@@ -115,6 +122,9 @@ func verifyAgentCollaboration(tx *gorm.DB, owner string, manifest RetrievalManif
 			frame.AnalysisID == "" || frame.EvidenceURL != "/api/v1/runs/"+result.RunID+"/videos/"+frame.VideoID+"/evidence/frame/"+frame.FrameID {
 			return agentservice.ErrInvalidRunResult
 		}
+		if member.FrameAnalyses != nil && !slices.Contains(*member.FrameAnalyses, frame.AnalysisID) {
+			return agentservice.ErrInvalidRunResult
+		}
 		if _, duplicate := frames[frame.AnalysisID]; duplicate {
 			return agentservice.ErrInvalidRunResult
 		}
@@ -168,7 +178,11 @@ func verifyAgentCollaboration(tx *gorm.DB, owner string, manifest RetrievalManif
 		}
 		tasks[role.TaskID] = true
 	}
-	if !tasks["coordinate"] || !tasks["research"] || !tasks["organize"] || tasks["visual-follow-up"] != (report.FollowUpRounds == 1) {
+	if result.GraphRevision == agentservice.EvalSingleRevision {
+		if len(tasks) != 1 || !tasks["organize"] {
+			return agentservice.ErrInvalidRunResult
+		}
+	} else if !tasks["coordinate"] || !tasks["research"] || !tasks["organize"] || tasks["visual-follow-up"] != (report.FollowUpRounds == 1) {
 		return agentservice.ErrInvalidRunResult
 	}
 	return nil

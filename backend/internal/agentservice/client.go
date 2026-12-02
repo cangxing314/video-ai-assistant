@@ -29,6 +29,7 @@ type RunRequest struct {
 	PlaybackMS       *int64       `json:"playback_ms,omitempty"`
 	PlaybackVideoID  string       `json:"playback_video_id,omitempty"`
 	WebEnabled       bool         `json:"web_enabled,omitempty"`
+	VisualEnabled    *bool        `json:"visual_enabled,omitempty"`
 }
 
 type Client struct {

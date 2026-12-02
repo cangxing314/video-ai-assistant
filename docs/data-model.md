@@ -92,6 +92,8 @@ active_version_id、active_run_id等环状指针避免循环外键，由Go事务
 
 - `link_imports` 保存用户、规范化的 B 站链接、下载期限、导入状态和错误码。确认素材、写入入库任务与 Outbox、更新链接成功状态在同一事务完成。下载超过期限的孤立记录在查询时显示为中断。
 
+- 评测用例保存顺序、评分条件、冻结素材版本和证据清单。实验保存数据集摘要、路线、检索与模型预算及运行配置摘要。`eval_results.run_id` 关联 `kind = 'evaluation'` 的运行，复用执行代次、事件、用量和引用校验。人工评分按结果、评分器、方式、指标唯一保存。
+
 - 证据：evidences/evidence_links统一字幕、截图、OCR和视觉描述，记录原始来源、父链、版本、时间与实际观察范围；生成笔记不是原视频的原始证据。
 - 笔记：结构化NoteDocument与Markdown分开，块包含evidence_ids和source_grounded/supplementary_explanation/user_edit属性；生成基线与人工稿通过revision关联。
 - 配置：config_revisions及阶段/run的有效配置快照，冻结模型、提示词、检索、模板、图和评分器版本，排除密钥。

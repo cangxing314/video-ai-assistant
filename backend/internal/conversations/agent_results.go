@@ -35,7 +35,7 @@ func ReadAnswerForNote(ctx context.Context, tx *gorm.DB, owner, runID, video, ve
 	if err != nil {
 		return "", nil, err
 	}
-	if run.Status != "succeeded" && run.Status != "partially_succeeded" {
+	if run.Kind != "chat" || (run.Status != "succeeded" && run.Status != "partially_succeeded") {
 		return "", nil, ErrNotFound
 	}
 	access, err := readManifestMemberAccess(tx, owner, snapshot.Manifest)
@@ -71,7 +71,7 @@ func (r *Repository) GetAgentRun(ctx context.Context, owner, id string) (AgentRu
 		if _, err := readManifestMemberAccess(tx, owner, snapshot.Manifest); err != nil {
 			return err
 		}
-		view = AgentRunView{ID: run.ID, Kind: "chat", Status: run.Status, WebEnabled: snapshot.WebEnabled,
+		view = AgentRunView{ID: run.ID, Kind: run.Kind, Status: run.Status, WebEnabled: snapshot.WebEnabled,
 			Usage: make(map[string]AgentUsage), Evidence: make([]map[string]any, 0)}
 		var usage []struct {
 			Category string

@@ -27,6 +27,7 @@ type RetrievalMember struct {
 	Position        uint64                          `json:"position"`
 	MembershipID    string                          `json:"membership_id,omitempty"`
 	TranscriptIndex *indexing.TranscriptPublication `json:"transcript_index"`
+	FrameAnalyses   *[]string                       `json:"frame_analyses,omitempty"`
 }
 
 type retrievalMemberRow struct {

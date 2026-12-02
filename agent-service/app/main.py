@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.collaboration import COLLABORATION_REVISION, build_collaboration_graph
+from app.collaboration import COLLABORATION_REVISION, EVAL_FIXED_REVISION, EVAL_SINGLE_REVISION, build_collaboration_graph
 from app.schemas import CollaborativeResult, RunHandoff, RunValidationReceipt, TextFactAnswerResult, TextFactResult
 from app.service_token import service_token
 from app.text_fact import TEXT_FACT_ANSWER_REVISION, TEXT_FACT_REVISION, build_text_fact_graph
@@ -41,6 +41,8 @@ def create_app(token: str | None = None, *, tools: GoToolsClient | None = None) 
         TEXT_FACT_REVISION: evidence_graph,
         TEXT_FACT_ANSWER_REVISION: build_text_fact_graph(tools, with_answer=True),
         COLLABORATION_REVISION: build_collaboration_graph(tools, evidence_graph),
+        EVAL_SINGLE_REVISION: build_collaboration_graph(tools, evidence_graph, mode="single"),
+        EVAL_FIXED_REVISION: build_collaboration_graph(tools, evidence_graph, mode="fixed"),
     }
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)

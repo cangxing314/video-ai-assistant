@@ -6,6 +6,9 @@
     "provenance": "synthetic_fixture",
     "has_video": false,
     "description": "自编的合成字幕，仅供链路与评测格式验证；并非真实用户数据或完整知识正确性基准。"
-  }
+  },
+  "library-interview": {"kind":"subtitle","path":"evaluation/fixtures/library-interview.srt","duration_ms":40000,"provenance":"synthetic_fixture","has_video":false,"description":"图书馆改造访谈（合成字幕）"},
+  "meter-demonstration": {"kind":"subtitle","path":"evaluation/fixtures/meter-demonstration.srt","duration_ms":40000,"provenance":"synthetic_fixture","has_video":false,"description":"量具读数演示（合成字幕）"},
+  "market-chart": {"kind":"subtitle","path":"evaluation/fixtures/market-chart.srt","duration_ms":40000,"provenance":"synthetic_fixture","has_video":false,"description":"英文图表讲解（合成字幕）"}
 }
 

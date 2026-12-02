@@ -4,6 +4,7 @@ import {chatActive, chatSections, type ChatRun} from "./chat.js";
 import {noteSelection, replaceDraftChapters, type NoteDraft, type NoteProposal} from "./note-editor.js";
 import {evidenceLocation, renderCollection, workspaceLink, type Collection, type CollectionPage, type EvidenceLocation, type Overview} from "./collection-workspace.js";
 import {createTaskCenter, type Batch, type UploadGrant} from "./task-center.js";
+import {createEvaluationPage} from "./evaluation.js";
 
 type Product = {status: string; reason?: string};
 type Video = {
@@ -110,6 +111,9 @@ const mediaWorkspace = element("media-workspace");
 const taskPanel = element("task-center");
 const mediaNav = element<HTMLAnchorElement>("media-nav");
 const tasksNav = element<HTMLAnchorElement>("tasks-nav");
+const evaluationNav = element<HTMLAnchorElement>("evaluation-nav");
+const evaluationPanel = element("evaluation-page");
+const evaluationPage = createEvaluationPage({json, request: apiResponse, error: errorMessage, download: downloadFile});
 const taskCenter = createTaskCenter({json, upload: transferUpload, error: errorMessage, openBatch: navigateTasks});
 
 const tokenKey = "video-assistant.token";
@@ -166,6 +170,8 @@ async function apiResponse(path: string, bearer: string, init: RequestInit): Pro
     NOTE_MODEL_UNAVAILABLE: "此提案需要先配置文本模型。",
     EXPORT_BUSY: "当前导出较多，请稍后重试。",
     EXPORT_TOO_LARGE: "此合集超过 ZIP 导出大小上限，可分别导出笔记。",
+    EVALUATION_UNAVAILABLE: "请先配置 Agent 服务。",
+    EVALUATION_INCOMPARABLE: "请选用同一用例集版本、划分及评分器的实验。",
   } as Record<string, string>)[body?.error?.code] ?? body?.error?.message;
   const message = response.status === 404 ? "素材或产物不可访问。" : explanation ?? "请求失败，请重试。";
   throw new ApiError(response.status, message);
@@ -218,11 +224,21 @@ function navigate(id: string) {
 function readLocation() {
   const url = new URL(location.href);
   const showTasks = Boolean(token && url.searchParams.get("view") === "tasks");
-  mediaWorkspace.hidden = showTasks;
+  const showEvaluation = Boolean(token && url.searchParams.get("view") === "evaluation");
+  mediaWorkspace.hidden = showTasks || showEvaluation;
   taskPanel.hidden = !showTasks;
-  mediaNav.toggleAttribute("aria-current", !showTasks);
-  tasksNav.toggleAttribute("aria-current", showTasks);
-  (showTasks ? tasksNav : mediaNav).setAttribute("aria-current", "page");
+  evaluationPanel.hidden = !showEvaluation;
+  for (const link of [mediaNav, tasksNav, evaluationNav]) link.removeAttribute("aria-current");
+  (showEvaluation ? evaluationNav : showTasks ? tasksNav : mediaNav).setAttribute("aria-current", "page");
+  if (showEvaluation) {
+    taskCenter.close();
+    openVideo("");
+    void showEvidence(undefined);
+    void loadOverview("");
+    evaluationPage.show(token);
+    return;
+  }
+  evaluationPage.close();
   if (showTasks) {
     openVideo("");
     void showEvidence(undefined);
@@ -253,6 +269,16 @@ tasksNav.addEventListener("click", event => {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
   navigateTasks();
+});
+evaluationNav.addEventListener("click", event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  const url = new URL(location.href);
+  url.searchParams.set("view", "evaluation");
+  url.searchParams.delete("batch");
+  url.hash = "";
+  if (url.href !== location.href) history.pushState(null, "", url);
+  readLocation();
 });
 mediaNav.addEventListener("click", event => {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -351,7 +377,7 @@ async function showEvidence(target: EvidenceLocation | undefined) {
   }
 }
 
-async function downloadZIP(path: string, filename: string, bearer: string, signal: AbortSignal) {
+async function downloadFile(path: string, filename: string, bearer: string, signal: AbortSignal) {
   const response = await apiResponse(path, bearer, {signal});
   const blob = await response.blob();
   if (signal.aborted) return;
@@ -411,7 +437,7 @@ exportCollection.addEventListener("click", async () => {
   exportCollection.disabled = true;
   notice("collection-message", "正在打包合集…");
   try {
-    await downloadZIP("/collections/" + data.id + "/export?revision=" + data.revision,
+    await downloadFile("/collections/" + data.id + "/export?revision=" + data.revision,
       "collection-" + data.id + ".zip", token, active.signal);
     if (!active.signal.aborted) notice("collection-message", "合集 ZIP 已准备下载。");
   } catch (error) {
@@ -1164,7 +1190,7 @@ exportNote.addEventListener("click", async () => {
   exportNote.disabled = true;
   notice("note-message", "正在打包已保存的笔记…");
   try {
-    await downloadZIP("/notes/" + note.id + "/export?revision=" + note.revision,
+    await downloadFile("/notes/" + note.id + "/export?revision=" + note.revision,
       "note-" + note.id + ".zip", view.token, view.controller.signal);
     if (view === current) notice("note-message", "笔记 ZIP 已准备下载。");
   } catch (error) {

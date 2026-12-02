@@ -23,6 +23,7 @@ class RunHandoff(BaseModel):
     playback_ms: int | None = Field(default=None, strict=True, ge=0)
     playback_video_id: UUID | None = None
     web_enabled: bool = Field(default=False, strict=True)
+    visual_enabled: bool = Field(default=True, strict=True)
 
     @field_validator("graph_revision", "question")
     @classmethod

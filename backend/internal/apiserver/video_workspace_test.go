@@ -35,6 +35,7 @@ func TestWorkspaceServesOnlyPublicAssets(t *testing.T) {
 		"dist/protocol.js":             {Data: []byte("export {}")},
 		"dist/collection-workspace.js": {Data: []byte("export {}")},
 		"dist/task-center.js":          {Data: []byte("export {}")},
+		"dist/evaluation.js":           {Data: []byte("export {}")},
 		"private.txt":                  {Data: []byte("private")},
 	}
 	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +55,7 @@ func TestWorkspaceServesOnlyPublicAssets(t *testing.T) {
 	wantStatus(t, request(handler, "GET", "/workspace/protocol.js", "", "", nil), 200)
 	wantStatus(t, request(handler, "GET", "/workspace/collection-workspace.js", "", "", nil), 200)
 	wantStatus(t, request(handler, "GET", "/workspace/task-center.js", "", "", nil), 200)
+	wantStatus(t, request(handler, "GET", "/workspace/evaluation.js", "", "", nil), 200)
 	wantStatus(t, request(handler, "GET", "/workspace/private.txt", "", "", nil), 404)
 	wantStatus(t, request(handler, "GET", "/api/v1/status", "", "", nil), 204)
 }

@@ -58,7 +58,13 @@ func (s *server) agentFrameObservations(c *gin.Context) {
 		}
 	}
 	window.VideoID, window.ExcludeFrameID = input.VideoID, input.ExcludeFrameID
+	done, err := s.conversations.StartEvaluationTool(c.Request.Context(), run, input.ExecutionEpoch, input.StepKey, "frames")
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
 	items, err := s.conversations.ReadAgentFrameObservations(c.Request.Context(), run, input.ExecutionEpoch, window)
+	done(err)
 	if err != nil {
 		s.serviceError(c, err)
 		return
@@ -98,8 +104,14 @@ func (s *server) searchAgentTranscript(c *gin.Context) {
 		invalid(c, err.Error())
 		return
 	}
+	done, err := s.conversations.StartEvaluationTool(c.Request.Context(), run, input.ExecutionEpoch, input.StepKey, "transcript")
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
 	result, err := s.conversations.SearchAgentTranscript(c.Request.Context(), run, input.ExecutionEpoch, input.Query,
 		s.agentTools.MilvusEndpoint, s.agentTools.Embedding)
+	done(err)
 	if err != nil {
 		s.serviceError(c, err)
 		return

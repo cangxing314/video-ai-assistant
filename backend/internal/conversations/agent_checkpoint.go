@@ -23,9 +23,10 @@ type AgentExecution struct {
 	Web         interface {
 		Lookup(context.Context, string, func(context.Context) error) ([]weblookup.Page, string, error)
 	}
-	Model         *summary.Client
-	Quota         *modelquota.Ledger
-	RunModelCalls int64
+	Model             *summary.Client
+	Quota             *modelquota.Ledger
+	RunModelCalls     int64
+	EvaluationProfile string
 }
 
 const maxAcceptedCheckpointBytes = 4 << 20
@@ -35,6 +36,15 @@ func checkpointKey(claim agentClaim, epoch uint64, digest string) string {
 }
 
 func (r *Repository) executeAgentAttempt(ctx context.Context, claim agentClaim, client *agentservice.Client) (agentservice.TextFactResult, error) {
+	if claim.Kind == "evaluation" {
+		_, snapshot, _, err := readRunSnapshot(r.db.WithContext(ctx), claim.OwnerID, claim.ID)
+		if err != nil {
+			return agentservice.TextFactResult{}, err
+		}
+		if snapshot.EvaluationProfile == "" || snapshot.EvaluationProfile != r.execution.EvaluationProfile {
+			return agentservice.TextFactResult{}, ErrEvaluationRuntimeChanged
+		}
+	}
 	result, restored := r.restoreAgentCheckpoint(ctx, claim)
 	if claim.ExecutionEpoch > 1 {
 		payload := `{"checkpoint":"restarted"}`

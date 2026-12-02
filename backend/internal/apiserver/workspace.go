@@ -17,6 +17,7 @@ func WithWorkspace(api http.Handler, files fs.FS) http.Handler {
 		"/workspace/note-editor.js":          "dist/note-editor.js",
 		"/workspace/collection-workspace.js": "dist/collection-workspace.js",
 		"/workspace/task-center.js":          "dist/task-center.js",
+		"/workspace/evaluation.js":           "dist/evaluation.js",
 	} {
 		router.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-cache")

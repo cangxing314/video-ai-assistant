@@ -317,10 +317,33 @@ schemas = {
         'error_code': TEXT, 'applied_revision': REVISION,
     }, ['id', 'note_id', 'kind', 'chapter_id', 'base_revision', 'status', 'start_offset', 'end_offset',
         'original_markdown', 'replacement_markdown', 'source_type']),
-    'DatasetImport': obj({'name': TEXT, 'cases': {'type': 'array', 'minItems': 1, 'maxItems': 1000, 'items': {'type': 'object'}}}, ['name', 'cases']),
-    'DatasetVersion': obj({'dataset_id': ID, 'version_id': ID, 'revision': {'type': 'integer', 'minimum': 1}, 'case_count': {'type': 'integer', 'minimum': 1}}, ['dataset_id', 'version_id', 'revision', 'case_count']),
-    'ExperimentCreate': obj({'dataset_version_id': ID, 'agent_mode': {'enum': ['single', 'multi']}, 'visual_enabled': {'type': 'boolean'}, 'model_config_id': TEXT, 'retrieval_config_id': TEXT, 'graph_revision': TEXT, 'scorer_revision': TEXT}, ['dataset_version_id', 'agent_mode', 'visual_enabled', 'model_config_id', 'retrieval_config_id', 'graph_revision', 'scorer_revision']),
-    'Experiment': obj({'id': ID, 'dataset_version_id': ID, 'status': TEXT, 'counts': {'type': 'object'}, 'config_snapshot': {'type': 'object'}, 'results': {'type': 'array', 'items': {'type': 'object'}}}, ['id', 'dataset_version_id', 'status', 'counts', 'config_snapshot']),
+    'DatasetImport': obj({
+        'name': {'type': 'string', 'minLength': 1, 'maxLength': 191},
+        'assets': {'type': 'object', 'additionalProperties': ID},
+        'cases': {'type': 'array', 'minItems': 1, 'maxItems': 1000, 'items': ref('EvaluationCase')},
+    }, ['name', 'cases']),
+    'DatasetVersion': obj({
+        'dataset_id': ID, 'version_id': ID, 'name': TEXT, 'revision': REVISION, 'case_count': REVISION,
+        'sha256': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}, 'created_at': {'type': 'string', 'format': 'date-time'},
+    }, ['dataset_id', 'version_id', 'name', 'revision', 'case_count', 'sha256', 'created_at']),
+    'ExperimentCreate': obj({
+        'dataset_version_id': ID, 'agent_mode': {'enum': ['single', 'fixed', 'multi']},
+        'split': {'enum': ['development', 'holdout', 'all'], 'default': 'development'},
+        'visual_enabled': {'type': 'boolean', 'default': False}, 'web_enabled': {'type': 'boolean', 'default': False},
+    }, ['dataset_version_id', 'agent_mode']),
+    'Experiment': obj({
+        'id': ID, 'dataset_version_id': ID, 'created_at': {'type': 'string', 'format': 'date-time'},
+        'status': {'enum': ['queued', 'running', 'succeeded', 'cancelled', 'completed_with_failures']},
+        'counts': {'type': 'object', 'additionalProperties': {'type': 'integer', 'minimum': 0}},
+        'config_snapshot': {'type': 'object'},
+    }, ['id', 'dataset_version_id', 'created_at', 'status', 'counts', 'config_snapshot']),
+    'EvaluationHumanScore': obj({
+        'correct': {'type': 'boolean'}, 'evidence_supported': {'type': 'boolean'},
+        'notes': {'type': 'string', 'maxLength': 4000},
+    }, ['correct', 'evidence_supported']),
+    'EvaluationProfile': obj({
+        'enabled': {'type': 'boolean'}, 'runtime': {'type': 'object'},
+    }, ['enabled', 'runtime']),
 }
 schemas['ImportItem']['oneOf'] = [
     {'properties': {
@@ -383,7 +406,28 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='check the committed contract without writing it')
     args = parser.parse_args()
-    schemas.update({'VideoPage': page('Video'), 'VersionPage': page('Version'), 'MessagePage': page('Message'), 'ExperimentPage': page('Experiment')})
+    schemas.update({'VideoPage': page('Video'), 'VersionPage': page('Version'), 'MessagePage': page('Message'),
+                    'ExperimentPage': page('Experiment'), 'EvaluationDatasetPage': page('DatasetVersion')})
+    eval_case = json.loads((ROOT / 'contracts/eval-case.schema.json').read_text('utf-8'))
+    eval_case.pop('$schema')
+    schemas['EvaluationCase'] = eval_case
+    schemas['EvaluationReport'] = obj({
+        **schemas['Experiment']['properties'],
+        'results': {'type': 'array', 'items': {
+            'type': 'object',
+            'required': ['id', 'run_id', 'case', 'material', 'status', 'error_code', 'queue_ms', 'execution_ms', 'attempts'],
+            'properties': {'id': ID, 'run_id': ID, 'case': ref('EvaluationCase'), 'material': {'type': 'object'},
+                           'status': TEXT, 'error_code': {'type': ['string', 'null']},
+                           'queue_ms': {'type': ['integer', 'null'], 'minimum': 0},
+                           'execution_ms': {'type': ['integer', 'null'], 'minimum': 0},
+                           'attempts': {'type': 'array', 'items': {'type': 'object'}}},
+        }},
+        'metrics': {'type': 'object', 'required': ['total', 'reviewed', 'coverage_scored', 'tool_calls', 'model_calls']},
+    }, [*schemas['Experiment']['required'], 'results', 'metrics'])
+    schemas['EvaluationComparison'] = obj({
+        'reports': {'type': 'array', 'minItems': 2, 'maxItems': 4, 'items': ref('EvaluationReport')},
+        'controlled': {'type': 'boolean'}, 'differences': {'type': 'array', 'items': TEXT},
+    }, ['reports', 'controlled', 'differences'])
     schemas.update({'CollectionPage': page('Collection'), 'CollectionItemPage': page('CollectionItem')})
     schemas['ImportBatchSummaryPage'] = page('ImportBatchSummary')
     schemas['LinkImportPage'] = obj({
@@ -431,10 +475,13 @@ def main():
         ('/notes/{note_id}/proposals/{proposal_id}/apply', 'post', 'applyNoteProposal', 'notes', 'Note', 'NoteRevision'),
         ('/notes/{note_id}/answers/{run_id}', 'put', 'attachNoteAnswer', 'notes', 'Note', 'NoteRevision'),
         ('/eval/datasets/import', 'post', 'importDataset', 'evaluation', 'DatasetVersion', 'DatasetImport', 201, True),
+        ('/eval/datasets', 'get', 'listEvaluationDatasets', 'evaluation', 'EvaluationDatasetPage'),
+        ('/eval/profile', 'get', 'getEvaluationProfile', 'evaluation', 'EvaluationProfile'),
         ('/eval/experiments', 'post', 'createExperiment', 'evaluation', 'Experiment', 'ExperimentCreate', 202, True),
         ('/eval/experiments', 'get', 'listExperiments', 'evaluation', 'ExperimentPage'),
-        ('/eval/experiments/{experiment_id}', 'get', 'getExperiment', 'evaluation', 'Experiment'),
+        ('/eval/experiments/{experiment_id}', 'get', 'getExperiment', 'evaluation', 'EvaluationReport'),
         ('/eval/experiments/{experiment_id}/cancel', 'post', 'cancelExperiment', 'evaluation', 'Experiment', None, 202),
+        ('/eval/experiments/{experiment_id}/results/{result_id}/review', 'put', 'reviewEvaluationResult', 'evaluation', None, 'EvaluationHumanScore', 204),
     ]
     for route in routes:
         operation('/api/v1' + route[0], *route[1:])
@@ -737,9 +784,18 @@ def main():
         })
         for status, description in ('409', 'Revision changed.'), ('413', 'Archive size limit exceeded.'), ('503', 'Export capacity is busy.'):
             export['responses'][status] = {'description': description, 'content': {'application/json': {'schema': ref('Error')}}}
-    comparison = operation('/api/v1/eval/compare', 'get', 'compareExperiments', 'evaluation', description='Only compare runs with the same dataset/material/scorer snapshots; show other config differences explicitly.')
+    comparison = operation('/api/v1/eval/compare', 'get', 'compareExperiments', 'evaluation', 'EvaluationComparison',
+                           description='Compare runs with the same dataset version, split and scorer; show controlled-variable differences.')
     comparison['parameters'] = [{'name': 'experiment_ids', 'in': 'query', 'required': True, 'style': 'form', 'explode': False, 'schema': {'type': 'array', 'minItems': 2, 'maxItems': 4, 'items': ID}}]
-    comparison['responses']['200']['content'] = {'application/json': {'schema': {'type': 'object'}}}
+    for path, entries in paths.items():
+        if path.startswith('/api/v1/eval/'):
+            for entry in entries.values():
+                for parameter in entry.get('parameters', []):
+                    if parameter['name'] == 'cursor':
+                        parameter['schema'] = ID
+                for status, response in entry['responses'].items():
+                    if status.startswith('2'):
+                        response['headers'] = no_store
     document = {'openapi': '3.1.0', 'info': {'title': 'Video Assistant API', 'version': '0.2.3', 'description': 'Public interface contract for the video assistant.'}, 'servers': [{'url': 'http://localhost:8080'}], 'security': [{'BearerAuth': []}], 'paths': paths, 'components': {'securitySchemes': {'BearerAuth': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT'}}, 'schemas': schemas}}
     output = ROOT / 'contracts/openapi.json'
     rendered = json.dumps(document, ensure_ascii=False, indent=2) + '\n'

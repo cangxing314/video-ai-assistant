@@ -15,6 +15,8 @@ from app.tools import GoToolError, GoToolsClient
 
 
 COLLABORATION_REVISION = "collaborative-qa-v1"
+EVAL_SINGLE_REVISION = "evaluation-single-v1"
+EVAL_FIXED_REVISION = "evaluation-fixed-v1"
 TIME = re.compile(r"(?<![\d:])(\d{1,4}):([0-5]\d)(?![\d:])")
 VISUAL = re.compile(r"画面|图表|截图|屏幕|图像|视觉|\b(?:frame|chart|diagram|screen|visual)\b", re.IGNORECASE)
 VIDEO_ONLY = re.compile(r"原话|字幕|视频.{0,4}(?:说了|讲了|提到)|\b(?:in the video|transcript|verbatim)\b", re.IGNORECASE)
@@ -111,12 +113,13 @@ def compare_observations(evidence: list[TranscriptCitation], frames: list[FrameO
     return conflicts
 
 
-def build_collaboration_graph(tools: GoToolsClient, evidence_graph):
+def build_collaboration_graph(tools: GoToolsClient, evidence_graph, *, mode="dynamic"):
     def coordinate(state: CollaborationState):
         question = state["run"].question
         tasks = (RoleTask("research", "search-transcript"),)
-        if VISUAL.search(question):
-            tasks += (RoleTask("visual", "frame-observations", () if visual_window(state["run"]) else ("research",)),)
+        if state["run"].visual_enabled and (mode == "fixed" or VISUAL.search(question)):
+            parallel = mode == "dynamic" and visual_window(state["run"])
+            tasks += (RoleTask("visual", "frame-observations", () if parallel else ("research",)),)
         return {"batches": execution_batches(tasks)}
 
     async def collect(state: CollaborationState):
@@ -176,8 +179,8 @@ def build_collaboration_graph(tools: GoToolsClient, evidence_graph):
         reports = list(state["reports"])
         evidence = state["text"].evidence
         conflicts = compare_observations(evidence, frames)
-        if not conflicts:
-            return {"conflicts": [], "follow_up_rounds": 0}
+        if not conflicts or mode == "fixed":
+            return {"conflicts": conflicts, "follow_up_rounds": 0}
         first = next(frame for frame in frames if frame.analysis_id == conflicts[0].frame_analysis_id)
         at_ms = first.timestamp_us // 1000
         try:
@@ -214,13 +217,16 @@ def build_collaboration_graph(tools: GoToolsClient, evidence_graph):
         answer = assemble_answer({"run": run, "result": text})["result"].answer
         if frames:
             answer.message += " 本轮已保留可回查的画面观察。"
-        if any(report.role == "visual" and report.status != "completed" for report in state["reports"]):
+        incomplete_visual = any(report.role == "visual" and report.status != "completed" for report in state["reports"])
+        if incomplete_visual:
             answer.message += " 部分画面证据未能核验。"
         if state["conflicts"]:
             answer.message += " 字幕与画面观察存在差异，保留两边证据。"
-        reports = [*state["reports"], RoleReport(
-            role="organizer", task_id="organize", dependencies=[report.task_id for report in state["reports"]],
+        prior = [] if mode == "single" else state["reports"]
+        reports = [*prior, RoleReport(
+            role="organizer", task_id="organize", dependencies=[report.task_id for report in prior],
             status="completed" if text.evidence or frames else "insufficient",
+            limitation="frame_observations_incomplete" if mode == "single" and incomplete_visual else None,
             evidence_ids=[citation.evidence_id for citation in text.evidence] + [frame.frame_id for frame in frames],
         )]
         return {"result": CollaborativeResult(
@@ -237,6 +243,16 @@ def build_collaboration_graph(tools: GoToolsClient, evidence_graph):
         )}
 
     builder = StateGraph(CollaborationState)
+    if mode == "single":
+        async def single_agent(state: CollaborationState):
+            planned = {**state, **coordinate(state)}
+            collected = {**planned, **await collect(planned)}
+            return organize({**collected, **await review(collected)})
+
+        builder.add_node(single_agent)
+        builder.add_edge(START, "single_agent")
+        builder.add_edge("single_agent", END)
+        return builder.compile()
     for node in (coordinate, collect, review, organize):
         builder.add_node(node)
     builder.add_edge(START, "coordinate")

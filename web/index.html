@@ -15,6 +15,7 @@
       <nav id="workspace-nav" class="actions" aria-label="工作区导航" hidden>
         <a id="media-nav" href="/">素材</a>
         <a id="tasks-nav" href="/?view=tasks">任务管理</a>
+        <a id="evaluation-nav" href="/?view=evaluation">评测</a>
       </nav>
       <button id="sign-out" class="secondary" type="button" hidden>退出登录</button>
     </div>
@@ -36,6 +37,62 @@
     </section>
 
     <section id="library" hidden>
+      <section id="evaluation-page" hidden>
+        <div class="workspace-heading">
+          <h1>评测</h1>
+          <button id="evaluation-refresh" class="secondary" type="button">刷新结果</button>
+        </div>
+        <p id="evaluation-message" class="notice" role="status"></p>
+        <div class="task-grid">
+          <section class="card panel" aria-labelledby="dataset-heading">
+            <h2 id="dataset-heading">导入用例集</h2>
+            <form id="evaluation-import">
+              <label for="evaluation-dataset-name">名称</label>
+              <input id="evaluation-dataset-name" name="name" maxlength="191" required>
+              <label for="evaluation-case-file">JSONL 用例文件</label>
+              <input id="evaluation-case-file" name="cases" type="file" accept=".jsonl,application/json" required>
+              <label for="evaluation-materials">素材映射</label>
+              <textarea id="evaluation-materials" name="materials" rows="3" placeholder="每行填写：素材别名=素材 ID"></textarea>
+              <button type="submit">导入</button>
+            </form>
+          </section>
+          <section class="card panel" aria-labelledby="experiment-heading">
+            <h2 id="experiment-heading">创建实验</h2>
+            <form id="evaluation-create">
+              <label for="evaluation-dataset">用例集版本</label>
+              <select id="evaluation-dataset" name="dataset" required></select>
+              <label for="evaluation-split">用例范围</label>
+              <select id="evaluation-split" name="split">
+                <option value="development">开发集</option>
+                <option value="holdout">留出集</option>
+                <option value="all">全部用例</option>
+              </select>
+              <label for="evaluation-mode">执行路线</label>
+              <select id="evaluation-mode" name="mode">
+                <option value="all">三路对照</option>
+                <option value="single">单 Agent</option>
+                <option value="fixed">固定流程</option>
+                <option value="multi">动态协作</option>
+              </select>
+              <fieldset>
+                <legend>工具开关</legend>
+                <label><input name="visual" type="checkbox" checked> 画面</label>
+                <label><input id="evaluation-web" name="web" type="checkbox"> 联网</label>
+              </fieldset>
+              <button type="submit">排队运行</button>
+              <p id="evaluation-availability" class="meta"></p>
+            </form>
+          </section>
+        </div>
+        <section class="card panel task-links" aria-labelledby="reports-heading">
+          <div class="panel-heading">
+            <h2 id="reports-heading">实验记录</h2>
+            <button id="evaluation-compare" class="secondary" type="button" disabled>对照选中实验</button>
+          </div>
+          <ul id="evaluation-experiments" class="task-list"></ul>
+        </section>
+        <section id="evaluation-report" class="card panel task-links" aria-label="逐例报告" hidden></section>
+      </section>
       <section id="task-center" hidden>
         <div class="workspace-heading">
           <h1>任务管理</h1>

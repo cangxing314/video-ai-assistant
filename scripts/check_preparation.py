@@ -42,17 +42,23 @@ def main():
     validator = Draft202012Validator(case_schema, format_checker=checker)
     assets = json.loads((ROOT / 'evaluation/fixtures/assets.json').read_text('utf-8'))
     seen = set()
-    for raw in (ROOT / 'evaluation/datasets/preparation-smoke.jsonl').read_text('utf-8').splitlines():
-        if not raw.strip():
-            continue
-        case = json.loads(raw)
-        validator.validate(case)
-        assert case['case_id'] not in seen, 'Duplicate case'
-        seen.add(case['case_id'])
-        asset = assets[case['input']['asset_ref']]
-        assert (ROOT / asset['path']).is_file(), 'Missing fixture'
-        for span in case['expected'].get('reference_ranges', []):
-            assert 0 <= span['start_ms'] < span['end_ms'] <= asset['duration_ms'], 'Invalid reference span'
+    for dataset in sorted((ROOT / 'evaluation/datasets').glob('*.jsonl')):
+        assigned = {}
+        for raw in dataset.read_text('utf-8').splitlines():
+            if not raw.strip():
+                continue
+            case = json.loads(raw)
+            validator.validate(case)
+            assert case['case_id'] not in seen, 'Duplicate case'
+            seen.add(case['case_id'])
+            ref = case['input']['asset_ref']
+            asset = assets[ref]
+            assert (ROOT / asset['path']).is_file(), 'Missing fixture'
+            if dataset.name != 'preparation-smoke.jsonl':
+                split = assigned.setdefault(ref, case['split'])
+                assert split == case['split'], 'Fixture is in both dataset splits'
+            for span in case['expected'].get('reference_ranges', []):
+                assert 0 <= span['start_ms'] < span['end_ms'] <= asset['duration_ms'], 'Invalid reference span'
     compose = yaml.safe_load((ROOT / 'deploy/compose.yaml').read_text('utf-8'))
     for name, service in compose['services'].items():
         for binding in service.get('ports', []):

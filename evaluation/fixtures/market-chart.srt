@@ -1,0 +1,31 @@
+1
+00:00:00,000 --> 00:00:05,000
+The chart begins in January and shows a monthly series.
+
+2
+00:00:05,000 --> 00:00:10,000
+January records eighty visits.
+
+3
+00:00:10,000 --> 00:00:15,000
+February reaches one hundred visits.
+
+4
+00:00:15,000 --> 00:00:20,000
+March is missing due to a recording gap.
+
+5
+00:00:20,000 --> 00:00:25,000
+April records one hundred and ten visits.
+
+6
+00:00:25,000 --> 00:00:30,000
+The vertical axis uses visits as the unit.
+
+7
+00:00:30,000 --> 00:00:35,000
+The planned target is the dashed line.
+
+8
+00:00:35,000 --> 00:00:40,000
+The recordings will be checked again next Friday.

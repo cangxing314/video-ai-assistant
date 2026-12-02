@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	"videoassistant/backend/internal/collections"
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/conversations"
+	"videoassistant/backend/internal/evaluation"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/modelquota"
 	"videoassistant/backend/internal/notes"
@@ -136,6 +138,7 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 		}
 		quota = modelquota.New(sqlDB, limits)
 	}
+	evalProfile := evaluation.NewProfile(agentTools, planner, limits)
 	if agentClient != nil {
 		checkpoints := redis.NewClient(&redis.Options{
 			Addr: cfg.RedisAddress, Password: cfg.RedisPassword, MaxRetries: -1, ContextTimeoutEnabled: true,
@@ -143,14 +146,14 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 		})
 		defer checkpoints.Close()
 		execution := conversations.AgentExecution{Checkpoints: checkpoints, Model: planner,
-			Quota: quota, RunModelCalls: limits.RunCalls}
+			Quota: quota, RunModelCalls: limits.RunCalls, EvaluationProfile: evalProfile.ID}
 		if search := weblookup.NewClient(agentTools.WebSearchKey); search != nil {
 			execution.Web = search
 		}
 		conversationRepo.WithAgentExecution(execution)
 	}
 	handler := apiserver.New(authService, collectionService, uploadService, conversationRepo, notes.New(db, planner, quota),
-		tasks.NewRepository(db), sqlDB.PingContext, logger, agentTools)
+		tasks.NewRepository(db), sqlDB.PingContext, logger, agentTools, evaluation.New(db, evalProfile, agentClient != nil))
 	api := &http.Server{
 		Addr: cfg.Address, Handler: apiserver.WithWorkspace(handler, os.DirFS(webDir)),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Minute,
@@ -164,16 +167,25 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 	logger.Info("api listening", "address", listener.Addr().String())
 	if agentClient != nil {
 		workerContext, cancel := context.WithCancel(ctx)
-		done := make(chan struct{})
+		var workers sync.WaitGroup
+		workers.Add(1 + cfg.EvaluationConcurrency)
 		go func() {
-			defer close(done)
+			defer workers.Done()
 			conversationRepo.RunAgentWorker(workerContext, agentClient, func(err error) {
 				logger.Error("Agent worker operation failed", "error_type", fmt.Sprintf("%T", err))
 			})
 		}()
+		for range cfg.EvaluationConcurrency {
+			go func() {
+				defer workers.Done()
+				conversationRepo.RunEvaluationWorker(workerContext, agentClient, func(err error) {
+					logger.Error("Evaluation worker operation failed", "error_type", fmt.Sprintf("%T", err))
+				})
+			}()
+		}
 		defer func() {
 			cancel()
-			<-done
+			workers.Wait()
 		}()
 	}
 	go func() {

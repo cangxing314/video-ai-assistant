@@ -7,7 +7,7 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 
-from app.collaboration import COLLABORATION_REVISION, RoleTask, execution_batches
+from app.collaboration import COLLABORATION_REVISION, EVAL_FIXED_REVISION, EVAL_SINGLE_REVISION, RoleTask, execution_batches
 from app.main import create_app, run_until_disconnect
 from app.tools import GoToolsClient
 
@@ -53,17 +53,45 @@ class CollaborationTests(unittest.TestCase):
                        "hits": [{"segment_id": self.cue, "start_ms": 750, "end_ms": 1250, "content": "产量：10%", "score": 0.9}]},
         }]}
 
-    def execute(self, question, adapter, web_enabled=False):
+    def execute(self, question, adapter, web_enabled=False, *, revision=COLLABORATION_REVISION, visual_enabled=True):
         run = str(uuid4())
         tools = GoToolsClient("http://127.0.0.1:8080", "fixture-token", transport=httpx.MockTransport(adapter))
         with TestClient(create_app("fixture-token", tools=tools)) as client:
             response = client.post("/internal/v1/runs/execute", headers={"Authorization": "Bearer fixture-token"}, json={
-                "run_id": run, "scope_manifest_ref": run, "execution_epoch": 1, "graph_revision": COLLABORATION_REVISION,
+                "run_id": run, "scope_manifest_ref": run, "execution_epoch": 1, "graph_revision": revision,
                 "question": question, "search_limits": {"member_limit": 2, "hits_per_member": 4},
                 "web_enabled": web_enabled,
+                "visual_enabled": visual_enabled,
             })
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
+
+    def test_benchmark_baselines_share_tools_and_respect_visual_off(self):
+        calls = []
+
+        def respond(request):
+            step = json.loads(request.content)["step_key"]
+            calls.append(step)
+            if step == "research:fact-transcript":
+                return httpx.Response(200, json=self.transcripts)
+            if step == "visual:conflict-follow-up":
+                return httpx.Response(200, json={"items": []})
+            return httpx.Response(200, json={"items": [self.frame]})
+
+        question = "比较 0:01 的画面和字幕"
+        fixed = self.execute(question, respond, revision=EVAL_FIXED_REVISION)
+        self.assertEqual(calls, ["research:fact-transcript", "visual:frames"])
+        self.assertEqual(fixed["collaboration"]["follow_up_rounds"], 0)
+        calls.clear()
+        single = self.execute(question, respond, revision=EVAL_SINGLE_REVISION)
+        self.assertEqual(calls, ["research:fact-transcript", "visual:frames", "visual:conflict-follow-up"])
+        self.assertEqual([role["role"] for role in single["collaboration"]["roles"]], ["organizer"])
+        for revision in (EVAL_FIXED_REVISION, EVAL_SINGLE_REVISION, COLLABORATION_REVISION):
+            with self.subTest(revision=revision):
+                calls.clear()
+                value = self.execute(question, respond, revision=revision, visual_enabled=False)
+                self.assertEqual(calls, ["research:fact-transcript"])
+                self.assertEqual(value["collaboration"]["frames"], [])
 
     def test_independent_roles_run_in_parallel_and_follow_up_once_on_conflict(self):
         started = set()

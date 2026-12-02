@@ -108,7 +108,7 @@ func (m *Meter) reserveRun(ctx context.Context, tx *sql.Tx, model string, estima
 		LEFT JOIN video_versions vv ON vv.id = b.version_id
 		LEFT JOIN videos v ON v.id = vv.video_id AND v.owner_id = r.owner_id AND v.deleted_at IS NULL
 		WHERE r.id = ? AND r.owner_id = ? AND r.execution_epoch = ?
-		AND ((r.kind = 'chat' AND c.id IS NOT NULL) OR (r.kind = 'note' AND v.id IS NOT NULL))
+		AND ((r.kind IN ('chat','evaluation') AND c.id IS NOT NULL) OR (r.kind = 'note' AND v.id IS NOT NULL))
 		AND r.status = 'running' AND r.cancel_requested = FALSE AND r.lease_expires_at > UTC_TIMESTAMP(6) FOR UPDATE`,
 		m.ledger.limits.RunCalls, m.runID, m.ownerID, m.epoch).Scan(&maxCalls)
 	if errors.Is(err, sql.ErrNoRows) {

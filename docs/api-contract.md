@@ -113,6 +113,14 @@ Markdown 中的时间链接使用 `PUBLIC_API_URL`，打开工作区后需登录
 - `GET /tasks/{task_id}/attempts` 返回尝试序号、开始和完成时间、状态和错误码。`GET /uploads/{upload_id}` 读取未确认且未过期的原上传授权，补传时仍校验原大小和 SHA-256。
 - `POST /link-imports` 携带 `Idempotency-Key`、B 站单视频 `url` 和 `processing_options`。同键同输入返回原导入记录。结果可为 `downloading`、`succeeded` 或 `failed`。`GET /link-imports` 返回本人记录及下载器启用状态。下载失败记录可区分平台登录、访问限制、网络、超时和媒体无效。
 
+## 评测
+
+- `POST /eval/datasets/import` 导入用例数组，并可提交 `assets` 将用例别名映射到当前用户素材 ID。导入固定素材版本、字幕构建和已完成画面分析，拒绝同一素材跨开发集和留出集。`GET /eval/datasets` 读取数据集版本。
+- `POST /eval/experiments` 选择路线 `single`、`fixed` 或 `multi`，选择用例范围、画面与联网开关，返回已排队的实验。导入和创建均使用 `Idempotency-Key`。`GET /eval/profile` 返回当前评测运行配置和启用状态。
+- `GET /eval/experiments/{experiment_id}` 返回保存的运行配置、逐例证据、自动诊断、用量、尝试和人工评分。`POST /eval/experiments/{experiment_id}/cancel` 停止未完成用例，保留已完成结果及已发生用量。
+- `PUT /eval/experiments/{experiment_id}/results/{result_id}/review` 保存人工正确性、引用支持度和备注。`GET /eval/experiments/{experiment_id}/export` 导出包含失败用例的 CSV。
+- `GET /eval/compare` 接收逗号分隔的 2 至 4 个实验 ID。数据集版本、划分和评分器须一致。报告逐例保留失败、超时和取消，并列出路线、运行配置及画面、联网开关差异。
+
 ## 回查原始视频证据
 
 `GET /videos/{video_id}/versions/{version_id}/evidence/{kind}/{evidence_id}` 按素材 ID、当前版本 ID、证据类型和稳定证据 ID 读取原始证据。响应包含素材标题及内容的 SHA-256。字幕使用 `kind=transcript`，返回保存的原文和原时间轴的 `start_ms`、`end_ms`。截图使用 `kind=frame`，返回实际帧时间 `timestamp_us`、宽高和受 Bearer 保护的 JPEG 地址。

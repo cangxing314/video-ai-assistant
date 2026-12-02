@@ -115,7 +115,7 @@ func activeRunOwner(db *gorm.DB, runID string, epoch uint64) (string, error) {
 			(r.lease_expires_at IS NULL OR r.lease_expires_at > UTC_TIMESTAMP(6)) AS lease_current`).
 		Joins("JOIN conversations AS c ON c.id = r.conversation_id AND c.owner_id = r.owner_id").
 		Joins("JOIN users AS u ON u.id = r.owner_id AND u.status = 'active'").
-		Where("r.id = ? AND r.kind = 'chat'", runID).Take(&run).Error
+		Where("r.id = ? AND r.kind IN ('chat','evaluation')", runID).Take(&run).Error
 	if err != nil {
 		return "", notFound(err)
 	}

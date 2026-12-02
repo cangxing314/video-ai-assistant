@@ -14,6 +14,8 @@ const (
 	TextFactRevision       = "text-fact-v1"
 	TextFactAnswerRevision = "text-fact-v2"
 	CollaborationRevision  = "collaborative-qa-v1"
+	EvalSingleRevision     = "evaluation-single-v1"
+	EvalFixedRevision      = "evaluation-fixed-v1"
 )
 
 var ErrInvalidRunResult = errors.New("Agent returned an invalid text fact result")
@@ -73,7 +75,7 @@ type AnswerExcerpt struct {
 // ExecuteTextFact invokes the Python graph and validates the response structure and identity.
 func (c *Client) ExecuteTextFact(ctx context.Context, handoff RunRequest) (TextFactResult, error) {
 	if handoff.ExecutionEpoch == 0 || (handoff.GraphRevision != TextFactRevision && handoff.GraphRevision != TextFactAnswerRevision &&
-		handoff.GraphRevision != CollaborationRevision) {
+		!usesObservationReport(handoff.GraphRevision)) {
 		return TextFactResult{}, errors.New("text fact execution requires a positive epoch and supported graph revision")
 	}
 	body, err := c.postRun(ctx, "execute", handoff, 40*time.Second, 64<<20)
@@ -97,7 +99,7 @@ func (result TextFactResult) matches(handoff RunRequest) bool {
 		result.Coverage.ConversationID == "" || result.Coverage.Members == nil || result.Coverage.InaccessibleMemberCount < 0 || result.Evidence == nil {
 		return false
 	}
-	if (result.GraphRevision == CollaborationRevision) != (result.Collaboration != nil) {
+	if usesObservationReport(result.GraphRevision) != (result.Collaboration != nil) {
 		return false
 	}
 	hasEvidence := len(result.Evidence) != 0 || result.Collaboration != nil && len(result.Collaboration.Frames) != 0
@@ -131,4 +133,8 @@ func (result TextFactResult) matches(handoff RunRequest) bool {
 		}
 	}
 	return true
+}
+
+func usesObservationReport(revision string) bool {
+	return revision == CollaborationRevision || revision == EvalSingleRevision || revision == EvalFixedRevision
 }

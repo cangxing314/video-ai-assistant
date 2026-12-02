@@ -48,14 +48,17 @@ type PreparedRun struct {
 	ExecutionEpoch uint64 `json:"execution_epoch"`
 	GraphRevision  string `json:"graph_revision"`
 	Status         string `json:"status"`
+	Kind           string `json:"-"`
 }
 
 type runSnapshot struct {
-	Question        string            `json:"question"`
-	Manifest        RetrievalManifest `json:"retrieval_manifest"`
-	PlaybackMS      *int64            `json:"playback_ms,omitempty"`
-	PlaybackVideoID string            `json:"playback_video_id,omitempty"`
-	WebEnabled      bool              `json:"web_enabled"`
+	Question          string            `json:"question"`
+	Manifest          RetrievalManifest `json:"retrieval_manifest"`
+	PlaybackMS        *int64            `json:"playback_ms,omitempty"`
+	PlaybackVideoID   string            `json:"playback_video_id,omitempty"`
+	WebEnabled        bool              `json:"web_enabled"`
+	VisualEnabled     *bool             `json:"visual_enabled,omitempty"`
+	EvaluationProfile string            `json:"evaluation_profile,omitempty"`
 }
 
 type runLimits struct {
@@ -146,10 +149,10 @@ func (r *Repository) PrepareRun(ctx context.Context, owner, conversation, key st
 		if manifest.ScopeType == "video" {
 			version = manifest.Members[0].VersionID
 		}
-		result = PreparedRun{ID: uuid.NewString(), ConversationID: conversation, GraphRevision: input.GraphRevision, Status: "queued"}
+		result = PreparedRun{ID: uuid.NewString(), ConversationID: conversation, GraphRevision: input.GraphRevision, Status: "queued", Kind: "chat"}
 		if err := tx.Table("runs").Create(map[string]any{
 			"id": result.ID, "owner_id": owner, "conversation_id": conversation, "version_id": version,
-			"kind": "chat", "status": result.Status, "graph_revision": input.GraphRevision,
+			"kind": result.Kind, "status": result.Status, "graph_revision": input.GraphRevision,
 			"input_snapshot": string(snapshot), "limits": string(limits),
 		}).Error; err != nil {
 			return err
@@ -183,11 +186,11 @@ func readRunSnapshot(db *gorm.DB, owner, id string) (PreparedRun, runSnapshot, R
 		Limits             []byte
 	}
 	err := db.Table("runs AS r").
-		Select(`r.id, r.conversation_id, r.execution_epoch, r.graph_revision, r.status, r.version_id,
+		Select(`r.id, r.conversation_id, r.execution_epoch, r.graph_revision, r.status, r.kind, r.version_id,
 			r.input_snapshot, r.limits, c.scope_type, c.collection_id, c.collection_revision`).
 		Joins("JOIN conversations AS c ON c.id = r.conversation_id AND c.owner_id = r.owner_id").
 		Joins("JOIN users AS u ON u.id = r.owner_id AND u.status = 'active'").
-		Where("r.id = ? AND r.owner_id = ? AND r.kind = 'chat'", id, owner).Take(&row).Error
+		Where("r.id = ? AND r.owner_id = ? AND r.kind IN ('chat','evaluation')", id, owner).Take(&row).Error
 	if err != nil {
 		return PreparedRun{}, runSnapshot{}, RunSearchLimits{}, notFound(err)
 	}

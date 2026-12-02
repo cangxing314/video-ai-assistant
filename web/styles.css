@@ -69,6 +69,13 @@ video { object-fit: contain; }
 .task-error { color: var(--danger, #b42318); font-size: .88rem; }
 #batch-details { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: .9rem; }
 #workspace-nav a[aria-current="page"] { font-weight: 700; }
+.evaluation-table { overflow-x: auto; }
+.evaluation-table table { border-collapse: collapse; width: 100%; text-align: left; }
+.evaluation-table :is(th, td) { border-bottom: 1px solid var(--line); padding: .55rem; vertical-align: top; }
+.evaluation-results { display: grid; gap: .75rem; padding: 0; list-style: none; }
+.evaluation-results details { border: 1px solid var(--line); border-radius: .5rem; padding: .65rem; }
+.evaluation-results p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.evaluation-results form { max-width: 37rem; margin-top: .7rem; }
 @media (max-width: 760px) { .task-grid { grid-template-columns: minmax(0, 1fr); } }
 .collection-workspace { margin-top: 1rem; }
 .collection-workspace .field-row { margin-top: .25rem; flex-wrap: wrap; }

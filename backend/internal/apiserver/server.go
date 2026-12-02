@@ -19,6 +19,7 @@ import (
 	"videoassistant/backend/internal/collections"
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/conversations"
+	"videoassistant/backend/internal/evaluation"
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/notes"
@@ -30,6 +31,7 @@ type server struct {
 	collections   *collections.Service
 	ingest        *ingest.Service
 	conversations *conversations.Repository
+	evaluation    *evaluation.Repository
 	notes         *notes.Repository
 	exportSlots   chan struct{}
 	tasks         *tasks.Repository
@@ -44,10 +46,13 @@ const (
 
 func New(authService *auth.Service, collectionService *collections.Service, uploadService *ingest.Service,
 	conversationRepo *conversations.Repository, noteRepo *notes.Repository, taskRepo *tasks.Repository, ready func(context.Context) error, logger *slog.Logger,
-	agentTools config.AgentToolsConfig,
+	agentTools config.AgentToolsConfig, reports ...*evaluation.Repository,
 ) http.Handler {
 	s := &server{auth: authService, collections: collectionService, ingest: uploadService,
 		conversations: conversationRepo, notes: noteRepo, exportSlots: make(chan struct{}, 2), tasks: taskRepo, log: logger, agentTools: agentTools}
+	if len(reports) > 0 {
+		s.evaluation = reports[0]
+	}
 	router := gin.New()
 	router.RedirectTrailingSlash = false
 	router.HandleMethodNotAllowed = true
@@ -104,6 +109,7 @@ func New(authService *auth.Service, collectionService *collections.Service, uplo
 	api.GET("/runs/:run_id/videos/:video_id/evidence/:kind/:evidence_id", s.requireAuth, s.getRunEvidence)
 	api.GET("/runs/:run_id/videos/:video_id/frames/:frame_id/image", s.requireAuth, s.runFrameImage)
 	s.registerNotes(api)
+	s.registerEvaluation(api)
 	taskRoutes := api.Group("/tasks/:task_id", s.requireAuth)
 	api.GET("/tasks", s.requireAuth, s.listTaskHistory)
 	taskRoutes.GET("", s.getTask)
@@ -205,10 +211,11 @@ func (s *server) serviceError(c *gin.Context, err error) {
 	var revision collections.RevisionConflict
 	var noteRevision notes.RevisionConflict
 	var badInput ingest.InvalidInput
+	var evalInput evaluation.InvalidInput
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials), errors.Is(err, idempotency.ErrInvalidKey),
 		errors.Is(err, conversations.ErrInvalidRunInput), errors.Is(err, notes.ErrInvalidInput), errors.Is(err, notes.ErrInvalidChapters),
-		errors.Is(err, collections.ErrInvalidTitle), errors.Is(err, collections.ErrInvalidCursor), errors.As(err, &badInput):
+		errors.Is(err, collections.ErrInvalidTitle), errors.Is(err, collections.ErrInvalidCursor), errors.As(err, &badInput), errors.As(err, &evalInput):
 		invalid(c, err.Error())
 	case errors.Is(err, auth.ErrUnauthenticated):
 		c.Header("WWW-Authenticate", "Bearer")
@@ -236,6 +243,10 @@ func (s *server) serviceError(c *gin.Context, err error) {
 		problem(c, http.StatusConflict, "PROPOSAL_NOT_READY", err.Error(), nil)
 	case errors.Is(err, notes.ErrModelUnavailable):
 		problem(c, http.StatusServiceUnavailable, "NOTE_MODEL_UNAVAILABLE", err.Error(), nil)
+	case errors.Is(err, evaluation.ErrUnavailable):
+		problem(c, http.StatusServiceUnavailable, "EVALUATION_UNAVAILABLE", err.Error(), nil)
+	case errors.Is(err, evaluation.ErrIncomparable):
+		problem(c, http.StatusConflict, "EVALUATION_INCOMPARABLE", err.Error(), nil)
 	case errors.Is(err, ingest.ErrVersionChanged), errors.Is(err, conversations.ErrVersionChanged):
 		problem(c, http.StatusConflict, "VERSION_CHANGED", err.Error(), nil)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

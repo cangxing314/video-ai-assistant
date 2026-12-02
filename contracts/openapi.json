@@ -1696,6 +1696,14 @@
                   "$ref": "#/components/schemas/DatasetVersion"
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
             }
           },
           "default": {
@@ -1734,6 +1742,106 @@
         }
       }
     },
+    "/api/v1/eval/datasets": {
+      "get": {
+        "operationId": "listEvaluationDatasets",
+        "tags": [
+          "evaluation"
+        ],
+        "summary": "listEvaluationDatasets",
+        "description": "",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationDatasetPage"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/eval/profile": {
+      "get": {
+        "operationId": "getEvaluationProfile",
+        "tags": [
+          "evaluation"
+        ],
+        "summary": "getEvaluationProfile",
+        "description": "",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationProfile"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/eval/experiments": {
       "post": {
         "operationId": "createExperiment",
@@ -1749,6 +1857,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Experiment"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
                 }
               }
             }
@@ -1804,6 +1920,14 @@
                   "$ref": "#/components/schemas/ExperimentPage"
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
             }
           },
           "default": {
@@ -1822,7 +1946,8 @@
             "name": "cursor",
             "in": "query",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "uuid"
             }
           },
           {
@@ -1852,7 +1977,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Experiment"
+                  "$ref": "#/components/schemas/EvaluationReport"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
                 }
               }
             }
@@ -1898,6 +2031,14 @@
                   "$ref": "#/components/schemas/Experiment"
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
             }
           },
           "default": {
@@ -1922,6 +2063,69 @@
             }
           }
         ]
+      }
+    },
+    "/api/v1/eval/experiments/{experiment_id}/results/{result_id}/review": {
+      "put": {
+        "operationId": "reviewEvaluationResult",
+        "tags": [
+          "evaluation"
+        ],
+        "summary": "reviewEvaluationResult",
+        "description": "",
+        "responses": {
+          "204": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "experiment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "result_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluationHumanScore"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/import-batches": {
@@ -5228,6 +5432,14 @@
                   "format": "binary"
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
             }
           },
           "default": {
@@ -5357,14 +5569,22 @@
           "evaluation"
         ],
         "summary": "compareExperiments",
-        "description": "Only compare runs with the same dataset/material/scorer snapshots; show other config differences explicitly.",
+        "description": "Compare runs with the same dataset version, split and scorer; show controlled-variable differences.",
         "responses": {
           "200": {
             "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/EvaluationComparison"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
                 }
               }
             }
@@ -8127,14 +8347,22 @@
         "properties": {
           "name": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 191
+          },
+          "assets": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
           },
           "cases": {
             "type": "array",
             "minItems": 1,
             "maxItems": 1000,
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/EvaluationCase"
             }
           }
         },
@@ -8155,6 +8383,10 @@
             "type": "string",
             "format": "uuid"
           },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
           "revision": {
             "type": "integer",
             "minimum": 1
@@ -8162,13 +8394,24 @@
           "case_count": {
             "type": "integer",
             "minimum": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
           "dataset_id",
           "version_id",
+          "name",
           "revision",
-          "case_count"
+          "case_count",
+          "sha256",
+          "created_at"
         ],
         "additionalProperties": false
       },
@@ -8182,37 +8425,30 @@
           "agent_mode": {
             "enum": [
               "single",
+              "fixed",
               "multi"
             ]
           },
+          "split": {
+            "enum": [
+              "development",
+              "holdout",
+              "all"
+            ],
+            "default": "development"
+          },
           "visual_enabled": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
-          "model_config_id": {
-            "type": "string",
-            "minLength": 1
-          },
-          "retrieval_config_id": {
-            "type": "string",
-            "minLength": 1
-          },
-          "graph_revision": {
-            "type": "string",
-            "minLength": 1
-          },
-          "scorer_revision": {
-            "type": "string",
-            "minLength": 1
+          "web_enabled": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [
           "dataset_version_id",
-          "agent_mode",
-          "visual_enabled",
-          "model_config_id",
-          "retrieval_config_id",
-          "graph_revision",
-          "scorer_revision"
+          "agent_mode"
         ],
         "additionalProperties": false
       },
@@ -8227,29 +8463,73 @@
             "type": "string",
             "format": "uuid"
           },
-          "status": {
+          "created_at": {
             "type": "string",
-            "minLength": 1
+            "format": "date-time"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "cancelled",
+              "completed_with_failures"
+            ]
           },
           "counts": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
           },
           "config_snapshot": {
             "type": "object"
-          },
-          "results": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            }
           }
         },
         "required": [
           "id",
           "dataset_version_id",
+          "created_at",
           "status",
           "counts",
           "config_snapshot"
+        ],
+        "additionalProperties": false
+      },
+      "EvaluationHumanScore": {
+        "type": "object",
+        "properties": {
+          "correct": {
+            "type": "boolean"
+          },
+          "evidence_supported": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "correct",
+          "evidence_supported"
+        ],
+        "additionalProperties": false
+      },
+      "EvaluationProfile": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "runtime": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "enabled",
+          "runtime"
         ],
         "additionalProperties": false
       },
@@ -8338,6 +8618,303 @@
         "required": [
           "items",
           "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "EvaluationDatasetPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DatasetVersion"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "EvaluationCase": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "case_id",
+          "category",
+          "split",
+          "input",
+          "expected",
+          "provenance"
+        ],
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "category": {
+            "enum": [
+              "summary",
+              "chapters",
+              "qa",
+              "visual",
+              "note",
+              "insufficient_evidence"
+            ]
+          },
+          "split": {
+            "enum": [
+              "development",
+              "holdout"
+            ]
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset_ref",
+              "instruction"
+            ],
+            "properties": {
+              "asset_ref": {
+                "type": "string",
+                "minLength": 1
+              },
+              "instruction": {
+                "type": "string",
+                "minLength": 1
+              },
+              "conversation": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "role",
+                    "content"
+                  ],
+                  "properties": {
+                    "role": {
+                      "enum": [
+                        "user",
+                        "assistant"
+                      ]
+                    },
+                    "content": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "expected": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "keywords": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "must_abstain": {
+                "type": "boolean"
+              },
+              "must_explain_missing_video": {
+                "type": "boolean"
+              },
+              "reference_ranges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "start_ms",
+                    "end_ms"
+                  ],
+                  "properties": {
+                    "start_ms": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "end_ms": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "rubric": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "rubric"
+            ]
+          },
+          "provenance": {
+            "enum": [
+              "synthetic_fixture",
+              "human_verified"
+            ]
+          }
+        }
+      },
+      "EvaluationReport": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dataset_version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "cancelled",
+              "completed_with_failures"
+            ]
+          },
+          "counts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "config_snapshot": {
+            "type": "object"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "run_id",
+                "case",
+                "material",
+                "status",
+                "error_code",
+                "queue_ms",
+                "execution_ms",
+                "attempts"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "run_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "case": {
+                  "$ref": "#/components/schemas/EvaluationCase"
+                },
+                "material": {
+                  "type": "object"
+                },
+                "status": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "error_code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "queue_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "execution_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "attempts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "required": [
+              "total",
+              "reviewed",
+              "coverage_scored",
+              "tool_calls",
+              "model_calls"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "dataset_version_id",
+          "created_at",
+          "status",
+          "counts",
+          "config_snapshot",
+          "results",
+          "metrics"
+        ],
+        "additionalProperties": false
+      },
+      "EvaluationComparison": {
+        "type": "object",
+        "properties": {
+          "reports": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 4,
+            "items": {
+              "$ref": "#/components/schemas/EvaluationReport"
+            }
+          },
+          "controlled": {
+            "type": "boolean"
+          },
+          "differences": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "required": [
+          "reports",
+          "controlled",
+          "differences"
         ],
         "additionalProperties": false
       },
