@@ -11,7 +11,9 @@ go run ./cmd/api -migrate-only
 go run ./cmd/api
 ```
 
-完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索、截图、图文笔记和单素材问答。已有数据库需先运行迁移，应用到 `000017`。页面入口与操作见 [素材工作区](../web/README.md)。
+完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索、截图、图文笔记、问答和任务管理。已有数据库需先运行迁移，应用到 `000018`。页面入口与操作见 [素材工作区](../web/README.md)。
+
+B 站单视频试接入使用 [yt-dlp](https://github.com/yt-dlp/yt-dlp)。将已安装的可执行文件路径填入 `BILIBILI_YTDLP_PATH` 后重启 API，放空时链接导入关闭。选择格式合并需要 FFmpeg。下载和确认最长 90 秒，受现有素材大小和时长配置约束。
 
 配置 `INTERNAL_SERVICE_TOKEN` 后，Go API 会处理持久化的问答轮次。Agent 地址默认根据 `AGENT_PORT` 指向本机，也可通过 `AGENT_BASE_URL` 指定。Python 侧使用同一凭证并通过 `GO_TOOLS_BASE_URL` 指回 Go。启动方式见 [Agent 服务](../agent-service/README.md)。
 

@@ -50,6 +50,30 @@ class ImportContractTests(unittest.TestCase):
         validator = validator_for(request_schema('/videos', 'post'))
         validator.validate({key: self.first[key] for key in ('upload_id', 'title', 'source_kind')})
 
+    def test_bilibili_link_import_contract_has_retry_identity_and_saved_failure(self):
+        path = '/api/v1/link-imports'
+        operation = SPEC['paths'][path]['post']
+        self.assertIn('Idempotency-Key', {parameter['name'] for parameter in operation['parameters']})
+        request = validator_for(request_schema('/link-imports', 'post'))
+        source = 'https://www.bilibili.com/video/BV13x41117TL?p=1'
+        request.validate({'url': source, 'processing_options': ['chapters']})
+        with self.assertRaises(ValidationError):
+            request.validate({'url': 'https://unrelated.example/video/av123', 'processing_options': ['chapters']})
+        page = SPEC['paths'][path]['get']['responses']['200']['content']['application/json']['schema']
+        validator_for(page).validate({'enabled': True, 'next_cursor': None, 'items': [{
+            'id': str(uuid4()), 'source_url': source, 'status': 'failed', 'title': None, 'video_id': None,
+            'error_code': 'LINK_LOGIN_REQUIRED', 'created_at': '2026-11-26T00:00:00Z',
+        }]})
+
+    def test_task_history_filters_and_returns_saved_attempts(self):
+        operation = SPEC['paths']['/api/v1/tasks']['get']
+        self.assertEqual({p['name'] for p in operation['parameters']}, {'batch_id', 'version_id', 'status', 'cursor', 'limit'})
+        attempts = SPEC['paths']['/api/v1/tasks/{task_id}/attempts']['get']['responses']['200']
+        validator_for(attempts['content']['application/json']['schema']).validate({'items': [{
+            'attempt_no': 1, 'status': 'failed', 'error_code': 'SOURCE_MISSING',
+            'started_at': '2026-11-26T00:00:00Z', 'finished_at': '2026-11-26T00:00:01Z',
+        }]})
+
     def test_video_response_reports_transcript_availability(self):
         operation = SPEC['paths']['/api/v1/videos/{video_id}']['get']
         schema = operation['responses']['200']['content']['application/json']['schema']

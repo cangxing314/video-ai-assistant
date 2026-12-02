@@ -120,9 +120,10 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 	}
 	uploadService := ingest.NewService(ingest.NewRepository(db).WithSummaryPlanner(planner), fileStore, ingest.Config{
 		PublicURL: cfg.PublicURL, ProbeBinary: cfg.ProbeBinary, SigningKey: cfg.SigningKey,
-		FFmpegBinary: cfg.FFmpegBinary,
-		VisionClient: visionClient,
-		MaxBytes:     cfg.MaxVideoBytes, MaxDurationMS: cfg.MaxVideoDurationMS,
+		FFmpegBinary:   cfg.FFmpegBinary,
+		VisionClient:   visionClient,
+		LinkDownloader: ingest.NewBilibiliDownloader(cfg.BilibiliDownloader, cfg.FFmpegBinary),
+		MaxBytes:       cfg.MaxVideoBytes, MaxDurationMS: cfg.MaxVideoDurationMS,
 	})
 	gin.SetMode(gin.ReleaseMode)
 	conversationRepo := conversations.NewRepository(db)

@@ -302,7 +302,7 @@ func testHandlerWithModels(t *testing.T, sqlDB *sql.DB, output io.Writer, files 
 }
 
 func testHandlerWithServices(t *testing.T, sqlDB *sql.DB, output io.Writer, files *storage.Local, client *summary.Client, visual *vision.Client,
-	agentTools config.AgentToolsConfig,
+	agentTools config.AgentToolsConfig, downloaders ...ingest.LinkDownloader,
 ) http.Handler {
 	t.Helper()
 	db := testGORM(t, sqlDB)
@@ -313,9 +313,13 @@ func testHandlerWithServices(t *testing.T, sqlDB *sql.DB, output io.Writer, file
 	}
 	var importService *ingest.Service
 	if files != nil {
+		var downloader ingest.LinkDownloader
+		if len(downloaders) > 0 {
+			downloader = downloaders[0]
+		}
 		importService = ingest.NewService(ingest.NewRepository(db).WithSummaryPlanner(client), files, ingest.Config{
 			PublicURL: "http://127.0.0.1:8080", SigningKey: key, ProbeBinary: "ffprobe", VisionClient: visual,
-			MaxBytes: 524288000, MaxDurationMS: 1800000,
+			MaxBytes: 524288000, MaxDurationMS: 1800000, LinkDownloader: downloader,
 		})
 	}
 	return New(authService, collections.NewService(collections.NewRepository(db), key), importService, conversations.NewRepository(db),

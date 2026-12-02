@@ -12,6 +12,10 @@
   <header class="topbar">
     <div class="shell topbar-inner">
       <a class="brand" href="/"><span class="brand-icon" aria-hidden="true"></span> 视频助手</a>
+      <nav id="workspace-nav" class="actions" aria-label="工作区导航" hidden>
+        <a id="media-nav" href="/">素材</a>
+        <a id="tasks-nav" href="/?view=tasks">任务管理</a>
+      </nav>
       <button id="sign-out" class="secondary" type="button" hidden>退出登录</button>
     </div>
   </header>
@@ -32,6 +36,56 @@
     </section>
 
     <section id="library" hidden>
+      <section id="task-center" hidden>
+        <div class="workspace-heading">
+          <h1>任务管理</h1>
+          <button id="history-refresh" class="secondary" type="button">刷新</button>
+        </div>
+        <p id="history-message" class="notice" role="status"></p>
+        <div class="task-grid">
+          <section class="card panel" aria-labelledby="batches-heading">
+            <h2 id="batches-heading">导入批次</h2>
+            <ul id="batch-history" class="task-list"></ul>
+            <button id="batch-history-more" class="secondary" type="button" hidden>更早的批次</button>
+            <div id="batch-details" hidden></div>
+          </section>
+          <section class="card panel" aria-labelledby="processing-heading">
+            <div class="panel-heading">
+              <h2 id="processing-heading">处理阶段</h2>
+              <select id="task-filter" aria-label="筛选阶段状态">
+                <option value="">全部</option>
+                <option value="failed">失败</option>
+                <option value="running">运行中</option>
+                <option value="queued">排队中</option>
+                <option value="succeeded">成功</option>
+                <option value="cancelled">已取消</option>
+              </select>
+            </div>
+            <ul id="processing-history" class="task-list"></ul>
+            <button id="processing-history-more" class="secondary" type="button" hidden>更早的阶段</button>
+          </section>
+        </div>
+        <section class="card panel task-links" aria-labelledby="links-heading">
+          <h2 id="links-heading">B 站单视频导入</h2>
+          <p id="link-availability" class="meta"></p>
+          <form id="link-import-form" hidden>
+            <label for="bilibili-url">B 站视频链接</label>
+            <input id="bilibili-url" name="url" type="url" maxlength="2048" placeholder="https://www.bilibili.com/video/…" required>
+            <fieldset>
+              <legend>生成产物</legend>
+              <label><input name="option" type="checkbox" value="chapters" checked> 章节</label>
+              <label><input name="option" type="checkbox" value="summary"> 摘要</label>
+              <label><input name="option" type="checkbox" value="illustrated_note"> 图文笔记</label>
+              <label><input name="option" type="checkbox" value="qa_index"> 问答索引</label>
+            </fieldset>
+            <button type="submit">导入视频</button>
+          </form>
+          <p id="link-import-message" class="notice" role="status"></p>
+          <ul id="link-history" class="task-list"></ul>
+          <button id="link-history-more" class="secondary" type="button" hidden>更早的链接</button>
+        </section>
+      </section>
+      <div id="media-workspace">
       <div class="card access">
         <form id="open-form">
           <label for="video-id">打开已有素材</label>
@@ -43,8 +97,9 @@
         <details id="upload-panel">
           <summary>导入素材</summary>
           <form id="upload-form">
-            <label for="asset-file">MP4、SRT 或 WebVTT</label>
-            <input id="asset-file" name="file" type="file" accept=".mp4,.srt,.vtt" required>
+            <label for="asset-file">MP4、SRT 或 WebVTT（可多选）</label>
+            <input id="asset-file" name="file" type="file" accept=".mp4,.srt,.vtt" multiple required>
+            <p class="meta">选择合集后可一次导入最多 10 个文件。</p>
             <label for="asset-title">素材标题</label>
             <input id="asset-title" name="title" maxlength="255" placeholder="默认使用文件名">
             <fieldset>
@@ -73,6 +128,14 @@
         </div>
         <p id="collection-message" class="notice" role="status"></p>
         <ol id="collection-members" class="collection-members"></ol>
+        <details id="new-collection">
+          <summary>新建合集</summary>
+          <form id="collection-form" class="field-row">
+            <input id="collection-name" name="title" aria-label="合集名称" maxlength="255" placeholder="合集名称" required>
+            <button class="secondary" type="submit">创建</button>
+          </form>
+          <p id="collection-create-message" class="notice" role="status"></p>
+        </details>
       </section>
       <section id="evidence-playback" class="card panel" aria-labelledby="evidence-heading" hidden>
         <div class="panel-heading">
@@ -210,6 +273,7 @@
           </aside>
         </div>
       </section>
+      </div>
     </section>
   </main>
 </body>

@@ -2,7 +2,8 @@ import {readEvents, seekTime, timeLabel} from "./protocol.js";
 import {frameAnalysisControls, type FrameAnalysis} from "./frame-analysis.js";
 import {chatActive, chatSections, type ChatRun} from "./chat.js";
 import {noteSelection, replaceDraftChapters, type NoteDraft, type NoteProposal} from "./note-editor.js";
-import {evidenceLocation, renderCollection, workspaceLink, type CollectionPage, type EvidenceLocation, type Overview} from "./collection-workspace.js";
+import {evidenceLocation, renderCollection, workspaceLink, type Collection, type CollectionPage, type EvidenceLocation, type Overview} from "./collection-workspace.js";
+import {createTaskCenter, type Batch, type UploadGrant} from "./task-center.js";
 
 type Product = {status: string; reason?: string};
 type Video = {
@@ -101,9 +102,15 @@ const exportCollection = element<HTMLButtonElement>("export-collection");
 const collectionSelect = element<HTMLSelectElement>("collection-select");
 const collectionMore = element<HTMLButtonElement>("collection-more");
 const collectionRefresh = element<HTMLButtonElement>("collection-refresh");
+const collectionForm = element<HTMLFormElement>("collection-form");
 const collectionMembers = element<HTMLOListElement>("collection-members");
 const evidencePanel = element("evidence-playback");
 const evidenceVideo = element<HTMLVideoElement>("evidence-video");
+const mediaWorkspace = element("media-workspace");
+const taskPanel = element("task-center");
+const mediaNav = element<HTMLAnchorElement>("media-nav");
+const tasksNav = element<HTMLAnchorElement>("tasks-nav");
+const taskCenter = createTaskCenter({json, upload: transferUpload, error: errorMessage, openBatch: navigateTasks});
 
 const tokenKey = "video-assistant.token";
 const videoIDPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -114,6 +121,7 @@ let overview: Overview | undefined;
 let collectionCursor: string | null = null;
 let overviewRequest: AbortController | undefined;
 let evidenceRequest: AbortController | undefined;
+let collectionCreation: {title: string; key: string} | undefined;
 
 const statuses: Record<string, string> = {
   available: "已就绪", pending: "等待处理", waiting: "等待依赖", queued: "已排队", running: "处理中",
@@ -186,8 +194,12 @@ function showSession(value: string, message = "") {
   auth.hidden = Boolean(token);
   library.hidden = !token;
   signOut.hidden = !token;
+  element("workspace-nav").hidden = !token;
   notice("auth-message", message);
   collectionSelect.replaceChildren(new Option("选择已有合集", ""));
+  collectionForm.reset();
+  collectionCreation = undefined;
+  notice("collection-create-message", "");
   collectionCursor = null;
   collectionMore.hidden = true;
   collectionMore.disabled = false;
@@ -197,17 +209,60 @@ function showSession(value: string, message = "") {
 
 function navigate(id: string) {
   const url = workspaceLink(new URL(location.href), id);
+  url.searchParams.delete("view");
+  url.searchParams.delete("batch");
   if (url.href !== location.href) history.pushState(null, "", url);
   readLocation();
 }
 
 function readLocation() {
   const url = new URL(location.href);
+  const showTasks = Boolean(token && url.searchParams.get("view") === "tasks");
+  mediaWorkspace.hidden = showTasks;
+  taskPanel.hidden = !showTasks;
+  mediaNav.toggleAttribute("aria-current", !showTasks);
+  tasksNav.toggleAttribute("aria-current", showTasks);
+  (showTasks ? tasksNav : mediaNav).setAttribute("aria-current", "page");
+  if (showTasks) {
+    openVideo("");
+    void showEvidence(undefined);
+    void loadOverview("");
+    const batch = url.searchParams.get("batch") ?? "";
+    taskCenter.show(token, videoIDPattern.test(batch) ? batch : "");
+    return;
+  }
+  taskCenter.close();
   const evidence = token ? evidenceLocation(url) : undefined;
   openVideo(token && !evidence ? url.searchParams.get("video") ?? "" : "");
   void showEvidence(evidence);
   void loadOverview(token ? url.searchParams.get("collection") ?? "" : "");
+  if (url.hash === "#upload-panel") element<HTMLDetailsElement>("upload-panel").open = true;
 }
+
+function navigateTasks(batch = "") {
+  const url = new URL(location.href);
+  url.searchParams.set("view", "tasks");
+  if (batch) url.searchParams.set("batch", batch);
+  else url.searchParams.delete("batch");
+  url.hash = "";
+  if (url.href !== location.href) history.pushState(null, "", url);
+  readLocation();
+}
+
+tasksNav.addEventListener("click", event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  navigateTasks();
+});
+mediaNav.addEventListener("click", event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  const url = new URL(location.href);
+  url.searchParams.delete("view");
+  url.searchParams.delete("batch");
+  if (url.href !== location.href) history.pushState(null, "", url);
+  readLocation();
+});
 
 async function loadCollectionPage(cursor?: string) {
   const active = session;
@@ -314,6 +369,31 @@ collectionSelect.addEventListener("change", () => {
   else url.searchParams.delete("collection");
   if (url.href !== location.href) history.pushState(null, "", url);
   void loadOverview(collectionSelect.value);
+});
+collectionForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const title = String(new FormData(collectionForm).get("title") ?? "").trim();
+  if (!title) return;
+  if (collectionCreation?.title !== title) collectionCreation = {title, key: crypto.randomUUID()};
+  const signal = session.signal;
+  setFormBusy(collectionForm, true);
+  notice("collection-create-message", "");
+  try {
+    const collection = await json<Collection>("/collections", token, {
+      method: "POST", body: JSON.stringify({title}), signal, headers: {"Idempotency-Key": collectionCreation.key},
+    });
+    if (signal.aborted) return;
+    collectionCreation = undefined;
+    collectionForm.reset();
+    element<HTMLDetailsElement>("new-collection").open = false;
+    collectionSelect.add(new Option(collection.title, collection.id));
+    collectionSelect.value = collection.id;
+    collectionSelect.dispatchEvent(new Event("change"));
+  } catch (error) {
+    if (!signal.aborted) notice("collection-create-message", errorMessage(error), true);
+  } finally {
+    setFormBusy(collectionForm, false);
+  }
 });
 collectionMore.addEventListener("click", () => { if (collectionCursor) void loadCollectionPage(collectionCursor); });
 collectionRefresh.addEventListener("click", () => void loadOverview(new URL(location.href).searchParams.get("collection") ?? ""));
@@ -1251,15 +1331,32 @@ authForm.addEventListener("submit", async event => {
   }
 });
 
+async function transferUpload(file: File, upload: UploadGrant, signal: AbortSignal) {
+  const target = new URL(upload.upload_url, location.origin);
+  if (target.pathname !== "/api/v1/upload-data/" + upload.id) throw new ApiError(400, "上传地址无效。");
+  const response = await fetch(target.pathname + target.search, {method: "PUT", headers: upload.headers, body: file, signal});
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    const code = data?.error?.code;
+    const message = code === "UPLOAD_SIZE_MISMATCH" || code === "UPLOAD_DIGEST_MISMATCH"
+      ? "请选择与原上传项完全相同的文件。" : data?.error?.message ?? "上传失败，请重试。";
+    throw new ApiError(response.status, message);
+  }
+}
+
+const uploadTypes: Record<string, string> = {mp4: "video/mp4", srt: "application/x-subrip", vtt: "text/vtt"};
+
 uploadForm.addEventListener("submit", async event => {
   event.preventDefault();
   const form = new FormData(uploadForm);
-  const file = form.get("file");
-  if (!(file instanceof File) || !file.size) return;
-  const suffix = file.name.split(".").pop()?.toLowerCase() ?? "";
-  const contentType = new Map([["mp4", "video/mp4"], ["srt", "application/x-subrip"], ["vtt", "text/vtt"]]).get(suffix);
-  if (!contentType) {
-    notice("upload-message", "请选择 MP4、SRT 或 WebVTT 文件。", true);
+  const files = form.getAll("file").filter((entry): entry is File => entry instanceof File && Boolean(entry.name));
+  const collection = new URL(location.href).searchParams.get("collection") ?? "";
+  if (!files.length || files.some(file => !file.size || !Object.hasOwn(uploadTypes, file.name.split(".").pop()?.toLowerCase() ?? ""))) {
+    notice("upload-message", "请选择有内容的 MP4、SRT 或 WebVTT 文件。", true);
+    return;
+  }
+  if (files.length > 10 || (files.length > 1 && !videoIDPattern.test(collection))) {
+    notice("upload-message", "批量导入需先选择合集，每批最多 10 个文件。", true);
     return;
   }
   const signal = session.signal;
@@ -1274,28 +1371,47 @@ uploadForm.addEventListener("submit", async event => {
     headers: {"Idempotency-Key": crypto.randomUUID()},
   });
   setFormBusy(uploadForm, true);
-  notice("upload-message", "正在计算文件校验值…");
+  let batchID = "";
   try {
-    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-    const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
-    const upload = await json<{id: string; upload_url: string; headers: Record<string, string>}>("/uploads", bearer,
-      post({filename: file.name, content_type: contentType, size_bytes: file.size, sha256}));
-    notice("upload-message", "正在上传原文件…");
-    const target = new URL(upload.upload_url, location.origin);
-    if (target.pathname !== "/api/v1/upload-data/" + upload.id) throw new ApiError(400, "上传地址无效。");
-    const uploaded = await fetch(target.pathname + target.search, {method: "PUT", headers: upload.headers, body: file, signal});
-    if (!uploaded.ok) throw new ApiError(uploaded.status, "上传失败，请重试。");
-    notice("upload-message", "正在确认素材…");
-    const video = await json<Video>("/videos", bearer, post({
-      upload_id: upload.id, title: String(form.get("title") ?? "").trim() || file.name,
-      source_kind: suffix === "mp4" ? "video" : "subtitle", processing_options: options,
-    }));
+    const prepared: {file: File; upload: UploadGrant; selection: object}[] = [];
+    for (const [index, file] of files.entries()) {
+      notice("upload-message", "正在准备文件 " + (index + 1) + " / " + files.length + "…");
+      const suffix = file.name.split(".").pop()!.toLowerCase();
+      const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      const upload = await json<UploadGrant>("/uploads", bearer,
+        post({filename: file.name, content_type: uploadTypes[suffix], size_bytes: file.size, sha256}));
+      const title = (files.length === 1 ? String(form.get("title") ?? "").trim() : "") || file.name;
+      prepared.push({file, upload, selection: {
+        upload_id: upload.id, title, source_kind: suffix === "mp4" ? "video" : "subtitle", processing_options: options,
+      }});
+    }
+    if (videoIDPattern.test(collection)) {
+      const batch = await json<Batch>("/collections/" + collection + "/import-batches", bearer,
+        post({items: prepared.map(item => item.selection)}));
+      batchID = batch.id;
+    }
+    for (const [index, item] of prepared.entries()) {
+      notice("upload-message", "正在上传文件 " + (index + 1) + " / " + files.length + "…");
+      try { await transferUpload(item.file, item.upload, signal); }
+      catch (error) { if (!batchID || signal.aborted) throw error; }
+    }
+    notice("upload-message", "正在确认已上传素材…");
+    if (batchID) {
+      await json<Batch>("/import-batches/" + batchID + "/confirm", bearer, post({}));
+      navigateTasks(batchID);
+    } else {
+      const video = await json<Video>("/videos", bearer, post(prepared[0].selection));
+      navigate(video.id);
+    }
     uploadForm.reset();
     element<HTMLDetailsElement>("upload-panel").open = false;
     notice("upload-message", "");
-    navigate(video.id);
   } catch (error) {
-    if (!signal.aborted) notice("upload-message", errorMessage(error), true);
+    if (!signal.aborted) {
+      if (batchID) navigateTasks(batchID);
+      else notice("upload-message", errorMessage(error), true);
+    }
   } finally {
     setFormBusy(uploadForm, false);
   }

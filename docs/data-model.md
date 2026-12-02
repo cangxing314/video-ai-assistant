@@ -90,6 +90,8 @@ active_version_id、active_run_id等环状指针避免循环外键，由Go事务
 
 - 导出在一次只读事务中读取合集顺序、当前素材和笔记修订。`manifest.json` 随 ZIP 交付，包含成员位置、素材版本、笔记修订及引用图片摘要。下载前在新的数据库快照中复查合集成员、笔记和问答权限。
 
+- `link_imports` 保存用户、规范化的 B 站链接、下载期限、导入状态和错误码。确认素材、写入入库任务与 Outbox、更新链接成功状态在同一事务完成。下载超过期限的孤立记录在查询时显示为中断。
+
 - 证据：evidences/evidence_links统一字幕、截图、OCR和视觉描述，记录原始来源、父链、版本、时间与实际观察范围；生成笔记不是原视频的原始证据。
 - 笔记：结构化NoteDocument与Markdown分开，块包含evidence_ids和source_grounded/supplementary_explanation/user_edit属性；生成基线与人工稿通过revision关联。
 - 配置：config_revisions及阶段/run的有效配置快照，冻结模型、提示词、检索、模板、图和评分器版本，排除密钥。

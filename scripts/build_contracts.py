@@ -82,6 +82,21 @@ schemas = {
             IMPORT_STATUSES,
         ),
     }, ['id', 'collection_id', 'items', 'counts']),
+    'ImportBatchSummary': obj({
+        'id': ID, 'collection_id': ID, 'collection_title': TITLE, 'created_at': {'type': 'string', 'format': 'date-time'},
+        'item_count': {'type': 'integer', 'minimum': 1, 'maximum': BATCH_LIMIT},
+    }, ['id', 'collection_id', 'collection_title', 'created_at', 'item_count']),
+    'LinkImportCreate': obj({
+        'url': {'type': 'string', 'format': 'uri', 'maxLength': 2048,
+                'pattern': r'^https?://(?:www\.)?bilibili\.com/video/(?:BV[a-zA-Z0-9]{10}|av[1-9][0-9]{0,18})/?(?:[?#].*)?$'},
+        'processing_options': ref('ProcessingOptions'),
+    }, ['url', 'processing_options']),
+    'LinkImport': obj({
+        'id': ID, 'source_url': {'type': 'string', 'format': 'uri'},
+        'status': {'enum': ['downloading', 'succeeded', 'failed']}, 'title': {'type': ['string', 'null']},
+        'video_id': {'type': ['string', 'null'], 'format': 'uuid'}, 'error_code': {'type': ['string', 'null']},
+        'created_at': {'type': 'string', 'format': 'date-time'},
+    }, ['id', 'source_url', 'status', 'title', 'video_id', 'error_code', 'created_at']),
     'VideoTranscript': obj({
         'version_id': ID,
         'status': {'enum': ['pending', 'available', 'unavailable', 'failed', 'cancelled']},
@@ -370,6 +385,22 @@ def main():
     args = parser.parse_args()
     schemas.update({'VideoPage': page('Video'), 'VersionPage': page('Version'), 'MessagePage': page('Message'), 'ExperimentPage': page('Experiment')})
     schemas.update({'CollectionPage': page('Collection'), 'CollectionItemPage': page('CollectionItem')})
+    schemas['ImportBatchSummaryPage'] = page('ImportBatchSummary')
+    schemas['LinkImportPage'] = obj({
+        **page('LinkImport')['properties'], 'enabled': {'type': 'boolean'},
+    }, ['items', 'next_cursor', 'enabled'])
+    schemas['HistoryTask'] = obj({
+        **schemas['Task']['properties'], 'video_id': ID, 'version_id': ID, 'video_title': TITLE,
+        'created_at': {'type': 'string', 'format': 'date-time'},
+    }, [*schemas['Task']['required'], 'error_code', 'video_id', 'version_id', 'video_title', 'created_at'])
+    schemas['HistoryTaskPage'] = page('HistoryTask')
+    schemas['TaskAttemptHistory'] = obj({
+        'items': {'type': 'array', 'items': obj({
+            'attempt_no': REVISION, 'status': TEXT, 'error_code': {'type': ['string', 'null']},
+            'started_at': {'type': 'string', 'format': 'date-time'},
+            'finished_at': {'type': ['string', 'null'], 'format': 'date-time'},
+        }, ['attempt_no', 'status', 'error_code', 'started_at', 'finished_at'])},
+    }, ['items'])
     schemas['Health'] = obj({'status': {'const': 'ok'}}, ['status'])
     routes = [
         ('/auth/register', 'post', 'register', 'auth', 'User', 'Credentials', 201, False, True),
@@ -409,6 +440,26 @@ def main():
         operation('/api/v1' + route[0], *route[1:])
     workspace = '/api/v1/videos/{video_id}'
     no_store = {'Cache-Control': {'schema': {'type': 'string', 'const': 'no-store'}}}
+    for suffix, name, tag, schema, description in (
+        ('/import-batches', 'listImportBatches', 'imports', 'ImportBatchSummaryPage', 'Read recent owned import batches.'),
+        ('/tasks', 'listTaskHistory', 'tasks', 'HistoryTaskPage', 'Read owned processing stages, newest first.'),
+        ('/link-imports', 'listLinkImports', 'imports', 'LinkImportPage', 'Read persisted Bilibili import outcomes.'),
+        ('/uploads/{upload_id}', 'resumeUpload', 'imports', 'Upload', 'Read the existing grant for an unexpired, unconfirmed upload.'),
+        ('/tasks/{task_id}/attempts', 'getTaskAttemptHistory', 'tasks', 'TaskAttemptHistory', 'Read earlier attempts of an accessible stage, newest first.'),
+    ):
+        entry = operation('/api/v1' + suffix, 'get', name, tag, schema, description=description)
+        entry['responses']['200']['headers'] = no_store
+        for parameter in entry.get('parameters', []):
+            if parameter['name'] == 'cursor':
+                parameter['schema'] = ID
+    paths['/api/v1/tasks']['get']['parameters'].extend([
+        {'name': 'version_id', 'in': 'query', 'schema': ID},
+        {'name': 'batch_id', 'in': 'query', 'schema': ID},
+        {'name': 'status', 'in': 'query', 'schema': schemas['Task']['properties']['status']},
+    ])
+    link = operation('/api/v1/link-imports', 'post', 'importBilibiliVideo', 'imports', 'LinkImport', 'LinkImportCreate',
+                     202, idempotent=True, description='Try one Bilibili video and persist the download or validation outcome.')
+    link['responses']['202']['headers'] = no_store
     note_path = '/api/v1/notes/{note_id}'
     for path, operations in paths.items():
         if path.startswith(note_path):

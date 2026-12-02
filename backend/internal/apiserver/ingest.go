@@ -12,6 +12,7 @@ import (
 
 func (s *server) registerIngestRoutes(router *gin.Engine, api, collections *gin.RouterGroup) {
 	api.POST("/uploads", s.requireAuth, s.createUpload)
+	api.GET("/uploads/:upload_id", s.requireAuth, s.resumeUpload)
 	router.PUT(ingest.UploadDataPath+"/:upload_id", s.putUpload)
 	api.POST("/videos", s.requireAuth, s.confirmVideo)
 	api.GET("/videos/:video_id", s.requireAuth, s.getVideo)
@@ -32,6 +33,9 @@ func (s *server) registerIngestRoutes(router *gin.Engine, api, collections *gin.
 	router.HEAD(ingest.PlaybackDataPath+"/:video_id", s.playbackData)
 	api.PUT("/videos/:video_id/versions/:version_id/processing-options", s.requireAuth, s.addProcessingOptions)
 	collections.POST("/:collection_id/import-batches", s.createBatch)
+	api.GET("/import-batches", s.requireAuth, s.listImportBatches)
+	api.GET("/link-imports", s.requireAuth, s.listLinkImports)
+	api.POST("/link-imports", s.requireAuth, s.importBilibili)
 	batches := api.Group("/import-batches/:batch_id", s.requireAuth)
 	batches.GET("", s.getBatch)
 	batches.POST("/confirm", s.confirmBatch)
@@ -66,6 +70,14 @@ func (s *server) putUpload(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+func (s *server) resumeUpload(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if id, ok := pathID(c, "upload_id"); ok {
+		grant, err := s.ingest.ResumeUpload(c.Request.Context(), c.GetString(ownerIDKey), id)
+		s.noteResponse(c, http.StatusOK, grant, err)
+	}
 }
 
 func (s *server) confirmVideo(c *gin.Context) {

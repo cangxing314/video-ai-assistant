@@ -158,10 +158,7 @@ func insertEvent(tx *gorm.DB, task, version, event string) error {
 
 func (r *Repository) Get(ctx context.Context, owner, id string) (Task, error) {
 	var task Task
-	err := r.db.WithContext(ctx).Table("processing_tasks AS t").Select("t.*").
-		Joins("JOIN video_versions AS vv ON vv.id = t.version_id").
-		Joins("JOIN videos AS v ON v.id = vv.video_id AND v.deleted_at IS NULL").
-		Where("t.owner_id = ? AND t.id = ?", owner, id).Take(&task).Error
+	err := visibleTasks(r.db.WithContext(ctx), owner).Select("t.*").Where("t.id = ?", id).Take(&task).Error
 	return task, notFound(err)
 }
 

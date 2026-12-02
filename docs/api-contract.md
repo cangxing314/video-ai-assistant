@@ -107,6 +107,12 @@ Markdown 中的时间链接使用 `PUBLIC_API_URL`，打开工作区后需登录
 - 单文件和批次明细都会返回 `task_ids`。可查询 `GET /tasks/{task_id}`，取消使用 `POST /tasks/{task_id}/cancel`。已失败任务可以用 `Idempotency-Key` 发起重试，复用原任务 ID 并建立新的投递记录。
 - 批次只取消未完成的当前项，重复取消具有相同效果。已接受的处理项通过 task_ids 定位失败阶段并重试。因源文件非法导致的确认失败，重新上传并新建导入项。
 
+## 任务管理与链接导入
+
+- `GET /import-batches` 返回可见批次的合集、创建时间和项数。`GET /tasks` 返回可见处理阶段，可按 `batch_id`、`version_id` 或 `status` 过滤。列表按创建时间和 ID 倒序，使用 `next_cursor` 续页。
+- `GET /tasks/{task_id}/attempts` 返回尝试序号、开始和完成时间、状态和错误码。`GET /uploads/{upload_id}` 读取未确认且未过期的原上传授权，补传时仍校验原大小和 SHA-256。
+- `POST /link-imports` 携带 `Idempotency-Key`、B 站单视频 `url` 和 `processing_options`。同键同输入返回原导入记录。结果可为 `downloading`、`succeeded` 或 `failed`。`GET /link-imports` 返回本人记录及下载器启用状态。下载失败记录可区分平台登录、访问限制、网络、超时和媒体无效。
+
 ## 回查原始视频证据
 
 `GET /videos/{video_id}/versions/{version_id}/evidence/{kind}/{evidence_id}` 按素材 ID、当前版本 ID、证据类型和稳定证据 ID 读取原始证据。响应包含素材标题及内容的 SHA-256。字幕使用 `kind=transcript`，返回保存的原文和原时间轴的 `start_ms`、`end_ms`。截图使用 `kind=frame`，返回实际帧时间 `timestamp_us`、宽高和受 Bearer 保护的 JPEG 地址。

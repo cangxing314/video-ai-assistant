@@ -39,16 +39,19 @@ type Service struct {
 	frameExtractor      frames.Extractor
 	visionClient        *vision.Client
 	frameSlots          chan struct{}
+	linkDownloader      LinkDownloader
+	linkSlot            chan struct{}
 }
 
 type Config struct {
-	PublicURL     string
-	ProbeBinary   string
-	FFmpegBinary  string
-	VisionClient  *vision.Client
-	MaxBytes      int64
-	MaxDurationMS int64
-	SigningKey    []byte
+	PublicURL      string
+	ProbeBinary    string
+	FFmpegBinary   string
+	VisionClient   *vision.Client
+	MaxBytes       int64
+	MaxDurationMS  int64
+	SigningKey     []byte
+	LinkDownloader LinkDownloader
 }
 
 func NewService(repo *Repository, files *storage.Local, config Config) *Service {
@@ -60,7 +63,8 @@ func NewService(repo *Repository, files *storage.Local, config Config) *Service 
 		probeBinary: config.ProbeBinary, maxBytes: config.MaxBytes, maxDurationMS: config.MaxDurationMS,
 		signingKey: key, transcriptCursorKey: cursorKey, playbackKey: playbackKey, ioSlots: make(chan struct{}, 4),
 		frameExtractor: frames.NewExtractor(config.FFmpegBinary), frameSlots: make(chan struct{}, 2),
-		visionClient: config.VisionClient,
+		visionClient:   config.VisionClient,
+		linkDownloader: config.LinkDownloader, linkSlot: make(chan struct{}, 1),
 	}
 }
 
@@ -94,10 +98,28 @@ func (s *Service) CreateUpload(ctx context.Context, owner, key string, body Uplo
 	if err != nil {
 		return Upload{}, err
 	}
+	return s.uploadGrant(row), nil
+}
+
+func (s *Service) ResumeUpload(ctx context.Context, owner, id string) (Upload, error) {
+	row, err := s.repo.upload(ctx, owner, id)
+	if err != nil {
+		return Upload{}, err
+	}
+	if row.ConfirmedVideoID != nil {
+		return Upload{}, ErrUploadClaimed
+	}
+	if !time.Now().Before(row.ExpiresAt) {
+		return Upload{}, ErrUploadExpired
+	}
+	return s.uploadGrant(row), nil
+}
+
+func (s *Service) uploadGrant(row uploadRow) Upload {
 	return Upload{
 		ID: row.ID, ExpiresAt: row.ExpiresAt, Headers: map[string]string{"Content-Type": row.ContentType},
 		URL: s.publicURL + UploadDataPath + "/" + row.ID + "?signature=" + hex.EncodeToString(s.sign(row)),
-	}, nil
+	}
 }
 
 func (s *Service) PutUpload(ctx context.Context, id, signature, contentType string, contentLength int64, body io.Reader) error {
