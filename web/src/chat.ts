@@ -1,0 +1,59 @@
+export type ChatRun = {
+  id: string;
+  status: string;
+  web_enabled: boolean;
+  usage: Record<string, {calls: number; tokens: number}>;
+  result: {
+    answer?: {message: string; excerpts: {text: string; evidence_id: string; source_type: string}[]};
+    collaboration?: {frames: {text: string; timestamp_us: number; video_id: string}[]};
+    additions?: {
+      web_status: string;
+      web_grounded?: {title: string; excerpt: string; url: string}[];
+      supplement_status: string;
+      supplementary_explanation?: string;
+    };
+  } | null;
+  evidence: {evidence_id?: string; start_ms?: number; video_id?: string}[];
+};
+
+export type ChatQuote = {text: string; url?: string; title?: string; time?: number};
+export type ChatSection = {label: string; quotes: ChatQuote[]};
+
+export function chatSections(run: ChatRun, video: string): ChatSection[] {
+  const result = run.result;
+  if (!result) return [];
+  const sections: ChatSection[] = [];
+  const originals: ChatQuote[] = [];
+  for (const cite of result.answer?.excerpts ?? []) {
+    if (cite.source_type !== "source_grounded") continue;
+    const source = run.evidence.find(evidence => evidence.evidence_id === cite.evidence_id && evidence.video_id === video);
+    originals.push({text: cite.text, time: source?.start_ms});
+  }
+  for (const frame of result.collaboration?.frames ?? []) {
+    originals.push({text: frame.text, time: frame.video_id === video ? Math.floor(frame.timestamp_us / 1000) : undefined});
+  }
+  if (originals.length) sections.push({label: "原视频依据", quotes: originals});
+  const extra = result.additions;
+  if (extra?.supplementary_explanation && extra.supplement_status === "completed") {
+    sections.push({label: "模型补充", quotes: [{text: extra.supplementary_explanation}]});
+  }
+  if (extra?.web_grounded?.length) {
+    sections.push({label: "网页依据", quotes: extra.web_grounded.map(source => ({
+      text: source.excerpt, title: source.title, url: safeLink(source.url),
+    }))});
+  }
+  return sections;
+}
+
+export function chatActive(status: string): boolean {
+  return ["queued", "running", "retry_wait", "cancel_requested"].includes(status);
+}
+
+function safeLink(input: string): string | undefined {
+  try {
+    const url = new URL(input);
+    if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch {
+    return;
+  }
+}

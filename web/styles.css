@@ -77,6 +77,14 @@ video { object-fit: contain; }
 .transcript { max-height: 29rem; overflow: auto; scrollbar-width: thin; }
 #next-page { margin-top: .6rem; }
 .summary-text:not(:empty) { margin-top: .65rem; }
+.chat-form { margin-top: .65rem; }
+.chat-form > label { display: block; margin-bottom: .25rem; }
+.chat-answer > * { margin-top: .7rem; overflow-wrap: anywhere; }
+.chat-answer h3 { font-size: .95rem; margin: 0 0 .3rem; }
+.chat-answer section { border-top: 1px solid var(--line); padding-top: .6rem; }
+.chat-answer p { white-space: pre-wrap; }
+.chat-answer p + p { margin-top: .35rem; }
+.chat-answer a { color: var(--accent); }
 .frame-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: .85rem; padding: 0; margin: 0; list-style: none; }
 .frame-grid li { min-width: 0; padding: .6rem; border: 1px solid var(--line); border-radius: .55rem; }
 .frame-grid img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #080b10; border-radius: .3rem; margin: .5rem 0 0; }

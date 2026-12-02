@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-sql-driver/mysql"
+	"github.com/redis/go-redis/v9"
 	gormmysql "gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	gormlog "gorm.io/gorm/logger"
@@ -27,10 +28,12 @@ import (
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/conversations"
 	"videoassistant/backend/internal/ingest"
+	"videoassistant/backend/internal/modelquota"
 	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/tasks"
 	"videoassistant/backend/internal/vision"
+	"videoassistant/backend/internal/weblookup"
 	"videoassistant/backend/migrations"
 )
 
@@ -122,6 +125,23 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 	})
 	gin.SetMode(gin.ReleaseMode)
 	conversationRepo := conversations.NewRepository(db)
+	if agentClient != nil {
+		limits, err := config.LoadModelQuota(envFile)
+		if err != nil {
+			return err
+		}
+		checkpoints := redis.NewClient(&redis.Options{
+			Addr: cfg.RedisAddress, Password: cfg.RedisPassword, MaxRetries: -1, ContextTimeoutEnabled: true,
+			DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second,
+		})
+		defer checkpoints.Close()
+		execution := conversations.AgentExecution{Checkpoints: checkpoints, Model: planner,
+			Quota: modelquota.New(sqlDB, limits), RunModelCalls: limits.RunCalls}
+		if search := weblookup.NewClient(agentTools.WebSearchKey); search != nil {
+			execution.Web = search
+		}
+		conversationRepo.WithAgentExecution(execution)
+	}
 	handler := apiserver.New(authService, collectionService, uploadService, conversationRepo,
 		tasks.NewRepository(db), sqlDB.PingContext, logger, agentTools)
 	api := &http.Server{

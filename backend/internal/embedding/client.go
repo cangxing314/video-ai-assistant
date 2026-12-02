@@ -12,9 +12,13 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
+
+	"videoassistant/backend/internal/modelquota"
 )
 
 const maxResponseBytes = 1 << 20
+
+var ErrResponseUnknown = errors.New("embedding usage could not be verified")
 
 type Client struct {
 	endpoint, apiKey, model string
@@ -25,6 +29,7 @@ type Client struct {
 type Result struct {
 	Model  string
 	Vector []float32
+	Usage  modelquota.Usage
 }
 
 func NewClient(baseURL, apiKey, model string, dimension int) (*Client, error) {
@@ -47,6 +52,10 @@ func NewClient(baseURL, apiKey, model string, dimension int) (*Client, error) {
 }
 
 func (client *Client) Embed(ctx context.Context, text string) (Result, error) {
+	return client.EmbedWithRequestID(ctx, text, "")
+}
+
+func (client *Client) EmbedWithRequestID(ctx context.Context, text, callID string) (Result, error) {
 	if strings.TrimSpace(text) == "" || !utf8.ValidString(text) {
 		return Result{}, errors.New("embedding input must be nonempty UTF-8 text")
 	}
@@ -63,31 +72,47 @@ func (client *Client) Embed(ctx context.Context, text string) (Result, error) {
 		return Result{}, err
 	}
 	request.Header.Set("Content-Type", "application/json")
+	if callID != "" {
+		request.Header.Set("X-Client-Request-Id", callID)
+	}
 	if client.apiKey != "" {
 		request.Header.Set("Authorization", "Bearer "+client.apiKey)
 	}
 	response, err := client.http.Do(request)
 	if err != nil {
-		return Result{}, fmt.Errorf("embedding request failed: %w", err)
+		return Result{}, fmt.Errorf("%w: embedding request failed: %w", ErrResponseUnknown, err)
 	}
 	defer response.Body.Close()
+	requestID := response.Header.Get("X-Request-Id")
 	if response.StatusCode != http.StatusOK {
-		return Result{}, fmt.Errorf("embedding provider returned HTTP %d", response.StatusCode)
+		result := Result{Usage: modelquota.Usage{ProviderRequestID: requestID}}
+		if response.StatusCode >= http.StatusInternalServerError {
+			return result, fmt.Errorf("%w: embedding provider returned HTTP %d", ErrResponseUnknown, response.StatusCode)
+		}
+		return result, fmt.Errorf("embedding provider returned HTTP %d", response.StatusCode)
 	}
-	return readEmbedding(response.Body, client.dimension)
+	result, err := readEmbedding(response.Body, client.dimension)
+	if requestID != "" {
+		result.Usage.ProviderRequestID = requestID
+	}
+	return result, err
 }
 
 func readEmbedding(body io.Reader, dimension int) (Result, error) {
 	data, err := io.ReadAll(io.LimitReader(body, maxResponseBytes+1))
 	if err != nil {
-		return Result{}, fmt.Errorf("read embedding response: %w", err)
+		return Result{}, fmt.Errorf("%w: read embedding response: %w", ErrResponseUnknown, err)
 	}
 	if len(data) > maxResponseBytes {
 		return Result{}, errors.New("embedding response is too large")
 	}
 	var reply struct {
+		ID    string `json:"id"`
 		Model string `json:"model"`
-		Data  []struct {
+		Usage struct {
+			TotalTokens *int64 `json:"total_tokens"`
+		} `json:"usage"`
+		Data []struct {
 			Index     *int       `json:"index"`
 			Embedding []*float32 `json:"embedding"`
 		} `json:"data"`
@@ -95,25 +120,27 @@ func readEmbedding(body io.Reader, dimension int) (Result, error) {
 	if err := json.Unmarshal(data, &reply); err != nil {
 		return Result{}, errors.New("embedding provider returned invalid JSON or vector values")
 	}
+	result := Result{Model: reply.Model, Usage: modelquota.Usage{ProviderRequestID: reply.ID, Tokens: reply.Usage.TotalTokens}}
 	if strings.TrimSpace(reply.Model) == "" || len(reply.Data) != 1 || reply.Data[0].Index == nil || *reply.Data[0].Index != 0 {
-		return Result{}, errors.New("embedding response must contain a model and one vector at index 0")
+		return result, errors.New("embedding response must contain a model and one vector at index 0")
 	}
 	values := reply.Data[0].Embedding
 	if len(values) != dimension {
-		return Result{}, fmt.Errorf("embedding dimension %d does not match configured dimension %d", len(values), dimension)
+		return result, fmt.Errorf("embedding dimension %d does not match configured dimension %d", len(values), dimension)
 	}
 	vector := make([]float32, dimension)
 	nonzero := false
 	for i, value := range values {
 		if value == nil {
-			return Result{}, fmt.Errorf("embedding component %d is null", i)
+			return result, fmt.Errorf("embedding component %d is null", i)
 		}
 		vector[i] = *value
 		nonzero = nonzero || *value != 0
 	}
 	// 全零向量无法用于余弦相似度计算。
 	if !nonzero {
-		return Result{}, errors.New("embedding provider returned a zero vector")
+		return result, errors.New("embedding provider returned a zero vector")
 	}
-	return Result{Model: reply.Model, Vector: vector}, nil
+	result.Vector = vector
+	return result, nil
 }

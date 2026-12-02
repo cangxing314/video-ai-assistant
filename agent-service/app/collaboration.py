@@ -17,6 +17,8 @@ from app.tools import GoToolError, GoToolsClient
 COLLABORATION_REVISION = "collaborative-qa-v1"
 TIME = re.compile(r"(?<![\d:])(\d{1,4}):([0-5]\d)(?![\d:])")
 VISUAL = re.compile(r"画面|图表|截图|屏幕|图像|视觉|\b(?:frame|chart|diagram|screen|visual)\b", re.IGNORECASE)
+VIDEO_ONLY = re.compile(r"原话|字幕|视频.{0,4}(?:说了|讲了|提到)|\b(?:in the video|transcript|verbatim)\b", re.IGNORECASE)
+WEB_RESEARCH = re.compile(r"联网|网页|外部资料|网上|最新|\b(?:web|online|external sources|latest)\b", re.IGNORECASE)
 FACT = re.compile(
     r"(?m)^\s*([\w][\w .-]{0,59})[：:]\s*([+-]?\d+(?:\.\d+)?)[ \t]*([%°\w/]*)(?:[。.!！]|$)",
 )
@@ -225,6 +227,10 @@ def build_collaboration_graph(tools: GoToolsClient, evidence_graph):
             run_id=run.run_id, execution_epoch=run.execution_epoch, graph_revision=run.graph_revision,
             status="evidence_found" if text.evidence or frames else "insufficient_evidence",
             coverage=text.coverage, evidence=text.evidence, answer=answer,
+            web_lookup=(
+                bool(WEB_RESEARCH.search(run.question) or not VIDEO_ONLY.search(run.question))
+                if run.web_enabled else None
+            ),
             collaboration=CollaborationReport(
                 roles=reports, frames=frames, conflicts=state["conflicts"], follow_up_rounds=state["follow_up_rounds"],
             ),

@@ -28,6 +28,7 @@ type RunRequest struct {
 	SearchLimits     SearchLimits `json:"search_limits"`
 	PlaybackMS       *int64       `json:"playback_ms,omitempty"`
 	PlaybackVideoID  string       `json:"playback_video_id,omitempty"`
+	WebEnabled       bool         `json:"web_enabled,omitempty"`
 }
 
 type Client struct {

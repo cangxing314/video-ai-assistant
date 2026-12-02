@@ -1,3 +1,4 @@
+import asyncio
 import os
 from secrets import compare_digest
 
@@ -10,6 +11,24 @@ from app.schemas import CollaborativeResult, RunHandoff, RunValidationReceipt, T
 from app.service_token import service_token
 from app.text_fact import TEXT_FACT_ANSWER_REVISION, TEXT_FACT_REVISION, build_text_fact_graph
 from app.tools import GoToolError, GoToolsClient
+
+
+async def run_until_disconnect(graph, handoff: RunHandoff, request: Request):
+    async def wait_for_disconnect():
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    graph_task = asyncio.create_task(graph.ainvoke({"run": handoff}))
+    disconnected = asyncio.create_task(wait_for_disconnect())
+    try:
+        done, _ = await asyncio.wait((graph_task, disconnected), return_when=asyncio.FIRST_COMPLETED)
+        if graph_task in done:
+            return graph_task.result()
+        raise HTTPException(409, "run execution ended")
+    finally:
+        graph_task.cancel()
+        disconnected.cancel()
+        await asyncio.gather(graph_task, disconnected, return_exceptions=True)
 
 
 def create_app(token: str | None = None, *, tools: GoToolsClient | None = None) -> FastAPI:
@@ -58,14 +77,14 @@ def create_app(token: str | None = None, *, tools: GoToolsClient | None = None) 
         )
 
     @app.post("/internal/v1/runs/execute")
-    async def execute_run(handoff: RunHandoff) -> CollaborativeResult | TextFactAnswerResult | TextFactResult:
+    async def execute_run(handoff: RunHandoff, request: Request) -> CollaborativeResult | TextFactAnswerResult | TextFactResult:
         if handoff.execution_epoch == 0:
             raise HTTPException(422, "execution requires a positive epoch")
         graph = graphs.get(handoff.graph_revision)
         if graph is None:
             raise HTTPException(409, "unsupported graph revision")
         try:
-            state = await graph.ainvoke({"run": handoff})
+            state = await run_until_disconnect(graph, handoff, request)
         except GoToolError as error:
             if error.status_code == 409:
                 raise HTTPException(409, "run execution changed") from None

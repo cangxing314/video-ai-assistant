@@ -232,7 +232,8 @@ schemas = {
         'scope_changed', 'snapshot_member_count', 'inaccessible_member_count', 'ready_member_count', 'unready_member_count', 'members']),
     'ConversationScope': {'oneOf': [ref('Conversation'), ref('CollectionConversation')]},
     'MessageCreate': obj({'content': {'type': 'string', 'minLength': 1, 'maxLength': 8000},
-                          'playback_ms': {'type': 'integer', 'minimum': 0}, 'video_id': ID}, ['content']),
+                          'playback_ms': {'type': 'integer', 'minimum': 0}, 'video_id': ID,
+                          'web_enabled': {'type': 'boolean', 'default': False}}, ['content']),
     'Message': obj({'id': ID, 'seq': {'type': 'integer', 'minimum': 1}, 'role': {'enum': ['user', 'assistant']}, 'content': {'type': 'string'}, 'status': TEXT, 'run_id': ID}, ['id', 'seq', 'role', 'content', 'status', 'run_id']),
     'AnalysisCreate': obj({'version_id': ID, 'kind': {'enum': ['visual_analysis', 'note']}, 'instruction': {'type': 'string', 'maxLength': 8000}}, ['version_id', 'kind']),
     'RunAccepted': obj({'run_id': ID, 'status': {'enum': ['queued', 'running', 'succeeded', 'partially_succeeded', 'failed',
@@ -257,7 +258,17 @@ schemas = {
         'fetched_at': {'type': 'string', 'format': 'date-time'},
     }, ['kind', 'run_id', 'source_id', 'url', 'title', 'excerpt', 'fetched_at']),
     'ChatRunEvidence': {'oneOf': [ref('SourceEvidence'), ref('WebSource')]},
-    'Run': obj({'id': ID, 'kind': TEXT, 'status': {'enum': ['queued', 'running', 'retry_wait', 'cancel_requested', 'succeeded', 'partially_succeeded', 'failed', 'cancelled', 'timed_out']}, 'result': {'type': ['object', 'null']}, 'usage': {'type': 'object'}, 'evidence': {'type': 'array'}}, ['id', 'kind', 'status', 'evidence']),
+    'ChatRunAdditions': obj({
+        'web_status': {'enum': ['disabled', 'skipped', 'unavailable', 'no_results', 'failed', 'partial', 'completed']},
+        'web_grounded': {'type': 'array', 'items': ref('WebSource'), 'minItems': 1, 'maxItems': 3},
+        'supplement_status': {'enum': ['unavailable', 'skipped', 'quota_limited', 'failed', 'completed']},
+        'supplementary_explanation': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
+    }, ['web_status', 'supplement_status']),
+    'UsageTotals': obj({
+        'calls': {'type': 'integer', 'minimum': 1}, 'tokens': {'type': 'integer', 'minimum': 0},
+    }, ['calls', 'tokens']),
+    'ChatRunUsage': obj({status: ref('UsageTotals') for status in ('actual', 'estimated', 'unknown', 'reserved')}, []),
+    'Run': obj({'id': ID, 'kind': TEXT, 'status': {'enum': ['queued', 'running', 'retry_wait', 'cancel_requested', 'succeeded', 'partially_succeeded', 'failed', 'cancelled', 'timed_out']}, 'result': {'type': ['object', 'null']}, 'usage': {'type': 'object'}, 'evidence': {'type': 'array'}, 'web_enabled': {'type': 'boolean'}}, ['id', 'kind', 'status', 'evidence']),
     'SearchRequest': obj({'query': {'type': 'string', 'minLength': 1, 'maxLength': 2000}, 'video_ids': {'type': 'array', 'items': ID, 'maxItems': 50}, 'modality': {'enum': ['transcript', 'visual'], 'default': 'transcript'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50, 'default': 10}}, ['query']),
     'SearchResponse': obj({'items': {'type': 'array', 'items': ref('Evidence')}, 'incomplete': {'type': 'boolean'}}, ['items', 'incomplete']),
     'Note': obj({'id': ID, 'title': TEXT, 'body_markdown': {'type': 'string'}, 'revision': {'type': 'integer', 'minimum': 1}, 'evidence': {'type': 'array', 'items': ref('Evidence')}}, ['id', 'title', 'body_markdown', 'revision', 'evidence']),
@@ -282,7 +293,10 @@ schemas['UploadRequest']['allOf'] = [{
 }]
 schemas['Run']['allOf'] = [{
     'if': {'properties': {'kind': {'const': 'chat'}}},
-    'then': {'properties': {'evidence': {'items': ref('ChatRunEvidence')}}},
+    'then': {'properties': {
+        'evidence': {'items': ref('ChatRunEvidence')}, 'usage': ref('ChatRunUsage'),
+        'result': {'properties': {'additions': ref('ChatRunAdditions')}},
+    }},
     'else': {'properties': {'evidence': {'items': ref('Evidence')}}},
 }]
 schemas['MessageCreate']['dependentRequired'] = {'video_id': ['playback_ms']}
@@ -376,7 +390,7 @@ def main():
     chat_messages = paths[conversation + '/messages']
     chat_messages['get']['responses']['200']['headers'] = no_store
     ask = chat_messages['post']
-    ask['description'] = 'Queue a question with its frozen scope. A matching replay returns the same run and its current status.'
+    ask['description'] = 'Queue a question with its frozen scope and web setting. Web access defaults to off. A matching replay returns the same run and its current status.'
     ask['responses']['202']['headers'] = no_store
     for code, description in (
         ('404', 'The conversation is inaccessible.'),
@@ -388,6 +402,10 @@ def main():
     run_read['responses']['200']['headers'] = no_store
     run_read['responses']['404'] = {'description': 'The run or its saved evidence is inaccessible.',
                                    'content': {'application/json': {'schema': ref('Error')}}}
+    run_cancel = paths['/api/v1/runs/{run_id}/cancel']['post']
+    run_cancel['description'] = 'Cancel a queued or running chat run. Repeated cancellation returns the saved terminal state.'
+    run_cancel['responses']['202']['headers'] = no_store
+    run_cancel['responses']['404'] = run_read['responses']['404']
     conversation_member = conversation + '/videos/{video_id}'
     run_member = '/api/v1/runs/{run_id}/videos/{video_id}'
     conversation_read = paths[conversation]['get']

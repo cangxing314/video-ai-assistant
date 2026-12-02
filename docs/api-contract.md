@@ -117,7 +117,7 @@
 
 两条接口均需要登录，并在读取时核对会话归属、快照版本、素材归属和快照中对应的成员资格。合集重排或素材切换活动版本后，仍有权限的成员可以回看保存的版本。快照外的素材、创建快照时没有版本的成员、已删除或失去访问权限的成员、移出后重新加入的成员，以及与指定素材或版本不匹配的证据均返回 `404 NOT_FOUND`。
 
-`GET /runs/{run_id}/web-sources/{source_id}` 读取指定问答轮次保存的网页片段，返回 `kind: web`、轮次和来源 ID、HTTP(S) URL、标题、片段和 UTC 抓取时间，响应使用 `Cache-Control: no-store`。回查从 MySQL 读取保存的内容。网页搜索、抓取与保存流程在第 12 步接入。
+`GET /runs/{run_id}/web-sources/{source_id}` 从 MySQL 回查指定问答轮次发布的网页片段，返回 `kind: web`、轮次和来源 ID、HTTP(S) URL、标题、片段和 UTC 抓取时间，响应使用 `Cache-Control: no-store`。
 
 回查需要登录并核对问答轮次和会话的归属。单视频会话的素材删除或失去权限，以及合集会话的任一快照成员失去权限时，该轮网页引用返回 `404 NOT_FOUND`。合集重排或仍获授权的素材切换活动版本后可继续回查。指定来源属于其他轮次时也返回 `404 NOT_FOUND`。
 
@@ -125,9 +125,15 @@
 
 `POST /conversations/{conversation_id}/messages` 接收问题 `content` 和 `Idempotency-Key`，返回 `202`、`run_id`、当前状态及 `events_url`。每轮冻结已发布索引、素材清单和检索预算。可附上毫秒播放位置 `playback_ms`，合集需同时指定快照中的 `video_id`，单视频可从会话确定素材。相同请求重放返回同一轮次及当前状态。同一会话已有活动轮次返回 `409 CONVERSATION_BUSY`，合集范围变化返回 `409 SCOPE_CHANGED`。配置了服务间凭证后可以提交新问题。
 
+`web_enabled` 默认 `false`，明确关闭和省略的请求具有相同幂等语义。开启后由协作图判断是否补查，Go 记录查询及状态，并在搜索、读取和保存前复查执行权与素材范围。
+
 `GET /runs/{run_id}` 返回轮次状态、已发布的结构化回答和证据。字幕用毫秒区间，原帧用微秒时间，网页片段按来源 ID 回查。证据读取重新核对当前权限，已发布结果失去来源授权时返回 `404`。`GET /conversations/{conversation_id}/messages` 按序号分页读取消息，答复也会复查证据授权。
 
-`GET /runs/{run_id}/events` 按序重放已持久化的事件，每次最多 100 条。事件 ID 为 `run_id:seq`，重连可携带同轮次的 `Last-Event-ID` 继续读取。开始和终态事件格式参见 [事件 Schema](../contracts/events.schema.json)。关闭事件连接后，后台仍会处理轮次。逐轮联网开关和取消接入在第 12 步。
+回答的原视频摘录使用 `source_grounded`。可选的 `result.additions` 单独记录 `supplementary_explanation`、`web_grounded` 和两类补充的完成状态。网页抓取失败或用量受限时，可核验的原视频回答继续可读。轮次的 `usage` 按 `actual`、`estimated`、`unknown`、`reserved` 返回调用次数和 token 数，结算后可再次读取。
+
+`POST /runs/{run_id}/cancel` 返回 `202` 和当前轮次。排队轮次直接取消，运行轮次记录取消请求并结束，随后可以在同一会话继续提问。重复取消返回现有终态。
+
+`GET /runs/{run_id}/events` 按序重放已持久化的事件，每次最多 100 条。事件 ID 为 `run_id:seq`，重连可携带同轮次的 `Last-Event-ID` 继续读取。关闭事件连接后，后台仍会处理轮次。事件格式参见 [事件 Schema](../contracts/events.schema.json)。
 
 ## 内部执行与工具契约
 
@@ -147,7 +153,7 @@ Python → Go：search_transcript、get_context、get_frames、inspect_frame、g
 
 `POST /internal/v1/runs/{run_id}/tools/frame-observations` 使用相同凭证、轮次与执行代次。可按素材 ID 和毫秒区间读取已完成的画面分析，补查时可排除已观察的原帧。结果带有分析记录 ID、原帧 ID、微秒时间、OCR 或画面描述及不确定性。Go 在接受或发布 Python 结果时复查原字幕和原帧分析的归属、版本、时间与内容。
 
-检查点是Python的执行状态，业务会话和运行终态属于Go。在线协调者对证据的检查不代替离线评测。
+Go 接受的检查点保存已完成的协作图取证阶段。Redis 以轮次、代次和图版本隔离，MySQL 记录通过执行权与引用校验的内容摘要。新尝试复查前次检查点并在当前代次另存，缺少兼容检查点时重跑取证，事件记录 `restored` 或 `restarted`。
 
 ## v0.4契约增量（设计，尚未写入机器契约）
 
@@ -155,8 +161,7 @@ Python → Go：search_transcript、get_context、get_frames、inspect_frame、g
 
 - 笔记生成选择版本化模板；返回结构化NoteDocument、证据及原始来源链，Markdown是其渲染结果。补充解释明确标注，保存保留revision与生成基线。
 - 任务详情返回阶段/attempt、输入与配置摘要、耗时和失败类别；重跑默认原快照，显式改配置创建新版本。
-- execute/resume增加尝试检查点命名空间、Go已接受的checkpoint_ref、兼容版本与完整检查点回执；旧epoch不能提交新的业务状态。
-- 模型预占返回reservation_id和期限；用量回报按reservation幂等，记录实际/估算/unknown。已发生调用的迟到结算与新工具调用的epoch校验分别处理。
+- 后续图内恢复需支持兼容的完整 LangGraph 状态和 pending writes，并验证中间节点的副作用。
 - P1增加授权的检索调试和版本化检索配置入口；候选、排名、扩展窗口与降级记录均限定用户素材范围。
 
 上述增量随对应功能进入契约。已有操作继续遵循幂等、归属校验、会话范围与并发保存约束。

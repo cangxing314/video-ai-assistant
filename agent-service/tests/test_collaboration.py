@@ -4,11 +4,39 @@ import unittest
 from uuid import uuid4
 
 import httpx
+from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 
 from app.collaboration import COLLABORATION_REVISION, RoleTask, execution_batches
-from app.main import create_app
+from app.main import create_app, run_until_disconnect
 from app.tools import GoToolsClient
+
+
+class DisconnectTests(unittest.IsolatedAsyncioTestCase):
+    async def test_execution_cancels_graph_when_go_disconnects(self):
+        entered = asyncio.Event()
+        stopped = asyncio.Event()
+        disconnect = asyncio.Event()
+
+        async def receive():
+            await disconnect.wait()
+            return {"type": "http.disconnect"}
+
+        class Graph:
+            async def ainvoke(self, _state):
+                entered.set()
+                try:
+                    await asyncio.Future()
+                finally:
+                    stopped.set()
+
+        executing = asyncio.create_task(run_until_disconnect(Graph(), None, Request({"type": "http"}, receive)))
+        await asyncio.wait_for(entered.wait(), 1)
+        disconnect.set()
+        with self.assertRaises(HTTPException) as ended:
+            await asyncio.wait_for(executing, 1)
+        self.assertEqual(ended.exception.status_code, 409)
+        self.assertTrue(stopped.is_set())
 
 
 class CollaborationTests(unittest.TestCase):
@@ -25,13 +53,14 @@ class CollaborationTests(unittest.TestCase):
                        "hits": [{"segment_id": self.cue, "start_ms": 750, "end_ms": 1250, "content": "产量：10%", "score": 0.9}]},
         }]}
 
-    def execute(self, question, adapter):
+    def execute(self, question, adapter, web_enabled=False):
         run = str(uuid4())
         tools = GoToolsClient("http://127.0.0.1:8080", "fixture-token", transport=httpx.MockTransport(adapter))
         with TestClient(create_app("fixture-token", tools=tools)) as client:
             response = client.post("/internal/v1/runs/execute", headers={"Authorization": "Bearer fixture-token"}, json={
                 "run_id": run, "scope_manifest_ref": run, "execution_epoch": 1, "graph_revision": COLLABORATION_REVISION,
                 "question": question, "search_limits": {"member_limit": 2, "hits_per_member": 4},
+                "web_enabled": web_enabled,
             })
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
@@ -96,6 +125,17 @@ class CollaborationTests(unittest.TestCase):
         result = self.execute("产量是多少？", respond)
         self.assertEqual([role["role"] for role in result["collaboration"]["roles"]], ["coordinator", "research", "organizer"])
         self.assertEqual(result["collaboration"]["frames"], [])
+
+    def test_web_planning_requires_opt_in_and_respects_video_only_questions(self):
+        def respond(request):
+            self.assertTrue(request.url.path.endswith("/search-transcript"))
+            return httpx.Response(200, json=self.transcripts)
+
+        self.assertNotIn("web_lookup", self.execute("请查网页", respond))
+        self.assertIs(self.execute("视频里说了什么？", respond, web_enabled=True)["web_lookup"], False)
+        result = self.execute("结合原字幕查找外部资料", respond, web_enabled=True)
+        self.assertIs(result["web_lookup"], True)
+        self.assertEqual(result["answer"]["excerpts"][0]["text"], "产量：10%")
 
     def test_aligned_visual_observation_adds_evidence_without_triggering_follow_up(self):
         frame = {**self.frame, "kind": "describe", "text": "图表同时显示两组样本。"}

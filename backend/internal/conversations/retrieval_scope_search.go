@@ -142,7 +142,7 @@ func (r *Repository) searchManifestScopeTranscript(ctx context.Context, owner st
 
 func frozenIndexUnavailable(err error) bool {
 	return errors.Is(err, indexing.ErrNoPublishedTranscript) || errors.Is(err, indexing.ErrVerifiedBuildRequired) ||
-		errors.Is(err, indexing.ErrEmbeddingConfigMismatch)
+		errors.Is(err, indexing.ErrEmbeddingConfigMismatch) || errors.Is(err, errQueryEmbeddingUnavailable)
 }
 
 type manifestMemberKey struct {

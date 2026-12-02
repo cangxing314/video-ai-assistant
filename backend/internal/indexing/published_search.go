@@ -58,7 +58,9 @@ func searchPublishedTranscript(ctx context.Context, db *sql.DB, endpoint, ownerI
 	if err != nil {
 		return TranscriptSearchResult{}, err
 	}
-	candidates, err := searchTranscriptCandidates(ctx, endpoint, ownerID, query, limit, cfg, build)
+	candidates, err := searchTranscriptCandidates(ctx, ownerID, TranscriptSearchOptions{
+		MilvusEndpoint: endpoint, Query: query, Limit: limit, Embedding: cfg,
+	}, build)
 	if err != nil {
 		return TranscriptSearchResult{}, err
 	}
@@ -108,12 +110,12 @@ type transcriptCandidates struct {
 	scores map[string]float64
 }
 
-func searchTranscriptCandidates(ctx context.Context, endpoint, ownerID, query string, limit int, cfg *config.EmbeddingConfig, build publishedTranscriptBuild) (transcriptCandidates, error) {
-	client, err := newMilvusClient(endpoint)
+func searchTranscriptCandidates(ctx context.Context, ownerID string, options TranscriptSearchOptions, build publishedTranscriptBuild) (transcriptCandidates, error) {
+	client, err := newMilvusClient(options.MilvusEndpoint)
 	if err != nil {
 		return transcriptCandidates{}, err
 	}
-	vector, err := build.queryVector(ctx, query, cfg)
+	vector, err := build.queryVector(ctx, options)
 	if err != nil {
 		return transcriptCandidates{}, err
 	}
@@ -121,12 +123,12 @@ func searchTranscriptCandidates(ctx context.Context, endpoint, ownerID, query st
 		return transcriptCandidates{}, err
 	}
 	scope := transcriptBuildScope{buildID: build.BuildID, ownerID: ownerID, versionID: build.VersionID}
-	candidates, err := client.searchTranscriptVectors(ctx, build.collection, scope, vector, limit)
+	candidates, err := client.searchTranscriptVectors(ctx, build.collection, scope, vector, options.Limit)
 	if err != nil {
 		return transcriptCandidates{}, err
 	}
-	ids := make([]string, 0, limit)
-	scores := make(map[string]float64, limit)
+	ids := make([]string, 0, options.Limit)
+	scores := make(map[string]float64, options.Limit)
 	for _, hit := range candidates {
 		if !hit.inScope(scope) || hit.SegmentID == "" || hit.VectorID != buildVectorID(scope.buildID, hit.SegmentID) ||
 			hit.Distance == nil || *hit.Distance < -1-cosineTolerance || *hit.Distance > 1+cosineTolerance {
@@ -137,7 +139,7 @@ func searchTranscriptCandidates(ctx context.Context, endpoint, ownerID, query st
 		}
 		ids = append(ids, hit.SegmentID)
 		scores[hit.SegmentID] = *hit.Distance
-		if len(ids) == limit {
+		if len(ids) == options.Limit {
 			break
 		}
 	}
@@ -159,7 +161,8 @@ func (c transcriptCandidates) resolve(ctx context.Context, db transcript.Reader,
 	return result, nil
 }
 
-func (build publishedTranscriptBuild) queryVector(ctx context.Context, query string, cfg *config.EmbeddingConfig) ([]float32, error) {
+func (build publishedTranscriptBuild) queryVector(ctx context.Context, options TranscriptSearchOptions) ([]float32, error) {
+	query, cfg := options.Query, options.Embedding
 	if build.collection == testCollection {
 		var settings testBuildConfig
 		decoder := json.NewDecoder(strings.NewReader(build.config))
@@ -186,7 +189,13 @@ func (build publishedTranscriptBuild) queryVector(ctx context.Context, query str
 	if err != nil {
 		return nil, err
 	}
-	result, err := provider.Embed(ctx, query)
+	embed := provider.Embed
+	if options.EmbedQuery != nil {
+		embed = func(ctx context.Context, query string) (embedding.Result, error) {
+			return options.EmbedQuery(ctx, provider, query)
+		}
+	}
+	result, err := embed(ctx, query)
 	if err != nil {
 		return nil, err
 	}

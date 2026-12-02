@@ -3,18 +3,11 @@ package conversations
 import (
 	"context"
 	"net/url"
-	"time"
+
+	"videoassistant/backend/internal/agentservice"
 )
 
-type WebSource struct {
-	Kind      string    `json:"kind"`
-	RunID     string    `json:"run_id"`
-	SourceID  string    `json:"source_id" gorm:"column:id"`
-	URL       string    `json:"url"`
-	Title     string    `json:"title"`
-	Excerpt   string    `json:"excerpt"`
-	FetchedAt time.Time `json:"fetched_at"`
-}
+type WebSource = agentservice.WebSource
 
 // GetWebSource reads the stored excerpt for an authorized conversation run.
 func (r *Repository) GetWebSource(ctx context.Context, owner, run, source string) (WebSource, error) {
@@ -29,6 +22,7 @@ func (r *Repository) GetWebSource(ctx context.Context, owner, run, source string
 		Joins("LEFT JOIN videos AS video ON video.id = pinned.video_id AND video.owner_id = c.owner_id AND video.deleted_at IS NULL").
 		Joins("LEFT JOIN collections AS k ON k.id = c.collection_id AND k.owner_id = c.owner_id").
 		Where("r.owner_id = ? AND w.run_id = ? AND w.id = ?", owner, run, source).
+		Where("(w.execution_epoch IS NULL OR (w.execution_epoch = r.execution_epoch AND r.status IN ('succeeded','partially_succeeded')))").
 		Where(`((c.scope_type = 'video' AND video.id IS NOT NULL)
 			OR (c.scope_type = 'collection' AND k.id IS NOT NULL AND NOT EXISTS (
 				SELECT 1 FROM conversation_collection_members AS sm

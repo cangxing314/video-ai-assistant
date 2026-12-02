@@ -39,6 +39,7 @@ type PrepareRunInput struct {
 	SearchLimits    RunSearchLimits
 	PlaybackMS      *int64
 	PlaybackVideoID string
+	WebEnabled      bool `json:",omitempty"`
 }
 
 type PreparedRun struct {
@@ -54,10 +55,12 @@ type runSnapshot struct {
 	Manifest        RetrievalManifest `json:"retrieval_manifest"`
 	PlaybackMS      *int64            `json:"playback_ms,omitempty"`
 	PlaybackVideoID string            `json:"playback_video_id,omitempty"`
+	WebEnabled      bool              `json:"web_enabled"`
 }
 
 type runLimits struct {
-	Search RunSearchLimits `json:"search"`
+	Search     RunSearchLimits `json:"search"`
+	ModelCalls int64           `json:"model_calls,omitempty"`
 }
 
 // PrepareRun stores the question, search scope and limits along with the active run and its replay key.
@@ -117,7 +120,8 @@ func (r *Repository) PrepareRun(ctx context.Context, owner, conversation, key st
 		if current.ActiveRunID != nil {
 			return ErrConversationBusy
 		}
-		saved := runSnapshot{Question: input.Question, Manifest: manifest, PlaybackMS: input.PlaybackMS, PlaybackVideoID: input.PlaybackVideoID}
+		saved := runSnapshot{Question: input.Question, Manifest: manifest, PlaybackMS: input.PlaybackMS,
+			PlaybackVideoID: input.PlaybackVideoID, WebEnabled: input.WebEnabled}
 		if saved.PlaybackMS != nil {
 			if manifest.ScopeType == "video" && saved.PlaybackVideoID == "" {
 				saved.PlaybackVideoID = manifest.Members[0].VideoID
@@ -134,7 +138,7 @@ func (r *Repository) PrepareRun(ctx context.Context, owner, conversation, key st
 		if err != nil {
 			return err
 		}
-		limits, err := json.Marshal(runLimits{Search: input.SearchLimits})
+		limits, err := json.Marshal(runLimits{Search: input.SearchLimits, ModelCalls: r.execution.RunModelCalls})
 		if err != nil {
 			return err
 		}

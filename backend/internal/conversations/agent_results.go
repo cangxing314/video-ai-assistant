@@ -15,11 +15,18 @@ import (
 )
 
 type AgentRunView struct {
-	ID       string                       `json:"id"`
-	Kind     string                       `json:"kind"`
-	Status   string                       `json:"status"`
-	Result   *agentservice.TextFactResult `json:"result"`
-	Evidence []map[string]any             `json:"evidence"`
+	ID         string                       `json:"id"`
+	Kind       string                       `json:"kind"`
+	Status     string                       `json:"status"`
+	WebEnabled bool                         `json:"web_enabled"`
+	Usage      map[string]AgentUsage        `json:"usage"`
+	Result     *agentservice.TextFactResult `json:"result"`
+	Evidence   []map[string]any             `json:"evidence"`
+}
+
+type AgentUsage struct {
+	Calls  int64 `json:"calls"`
+	Tokens int64 `json:"tokens"`
 }
 
 func (r *Repository) GetAgentRun(ctx context.Context, owner, id string) (AgentRunView, error) {
@@ -32,8 +39,25 @@ func (r *Repository) GetAgentRun(ctx context.Context, owner, id string) (AgentRu
 		if _, err := readManifestMemberAccess(tx, owner, snapshot.Manifest); err != nil {
 			return err
 		}
-		view = AgentRunView{ID: run.ID, Kind: "chat", Status: run.Status, Evidence: make([]map[string]any, 0)}
-		view.Result, err = readAgentAnswer(ctx, tx, owner, run, snapshot.Manifest, limits)
+		view = AgentRunView{ID: run.ID, Kind: "chat", Status: run.Status, WebEnabled: snapshot.WebEnabled,
+			Usage: make(map[string]AgentUsage), Evidence: make([]map[string]any, 0)}
+		var usage []struct {
+			Category string
+			AgentUsage
+		}
+		if err := tx.Raw(`SELECT category, COUNT(*) AS calls, SUM(tokens) AS tokens FROM (
+			SELECT CASE WHEN status = 'settled' AND actual_tokens IS NOT NULL THEN 'actual'
+				WHEN status = 'settled' THEN 'estimated'
+				WHEN status = 'unknown' OR deadline_at <= UTC_TIMESTAMP(6) THEN 'unknown'
+				ELSE 'reserved' END AS category, COALESCE(actual_tokens, estimated_tokens) AS tokens
+			FROM model_call_reservations WHERE run_id = ? AND owner_id = ?
+		) AS calls GROUP BY category`, id, owner).Scan(&usage).Error; err != nil {
+			return err
+		}
+		for _, item := range usage {
+			view.Usage[item.Category] = item.AgentUsage
+		}
+		view.Result, err = readAgentAnswer(ctx, tx, owner, run, snapshot, limits)
 		if err != nil || view.Result == nil {
 			return err
 		}
@@ -62,6 +86,13 @@ func (r *Repository) GetAgentRun(ctx context.Context, owner, id string) (AgentRu
 				})
 			}
 		}
+		if extra := view.Result.Additions; extra != nil && len(extra.WebSources) != 0 {
+			for _, source := range extra.WebSources {
+				view.Evidence = append(view.Evidence, map[string]any{"kind": source.Kind, "run_id": source.RunID,
+					"source_id": source.SourceID, "url": source.URL, "title": source.Title,
+					"excerpt": source.Excerpt, "fetched_at": source.FetchedAt})
+			}
+		}
 		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
@@ -71,7 +102,7 @@ func (r *Repository) GetAgentRun(ctx context.Context, owner, id string) (AgentRu
 }
 
 func readAgentAnswer(ctx context.Context, tx *gorm.DB, owner string, run PreparedRun,
-	manifest RetrievalManifest, limits RunSearchLimits,
+	snapshot runSnapshot, limits RunSearchLimits,
 ) (*agentservice.TextFactResult, error) {
 	var output struct{ Body []byte }
 	err := tx.Table("generated_outputs").Select("body").Where("run_id = ? AND kind = 'chat_answer'", run.ID).Take(&output).Error
@@ -88,7 +119,22 @@ func readAgentAnswer(ctx context.Context, tx *gorm.DB, owner string, run Prepare
 	if result.RunID != run.ID || result.ExecutionEpoch != run.ExecutionEpoch || result.GraphRevision != run.GraphRevision {
 		return nil, ErrNotFound
 	}
-	if err := verifyTextFactResult(ctx, tx, owner, manifest, limits, result); err != nil {
+	if err := verifyTextFactResult(ctx, tx, owner, snapshot.Manifest, limits, result); err != nil {
+		if errors.Is(err, agentservice.ErrInvalidRunResult) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if result.Additions != nil && len(result.Additions.WebSources) != 0 {
+		access, err := readManifestMemberAccess(tx, owner, snapshot.Manifest)
+		if err != nil {
+			return nil, err
+		}
+		if len(access) != len(snapshot.Manifest.Members) {
+			return nil, ErrNotFound
+		}
+	}
+	if err := verifyAgentAdditions(tx, snapshot, result); err != nil {
 		if errors.Is(err, agentservice.ErrInvalidRunResult) {
 			return nil, ErrNotFound
 		}
@@ -174,7 +220,7 @@ func (r *Repository) ListAgentMessages(ctx context.Context, owner, id string, af
 				if run.ConversationID != id {
 					continue
 				}
-				answer, err := readAgentAnswer(ctx, tx, owner, run, snapshot.Manifest, limits)
+				answer, err := readAgentAnswer(ctx, tx, owner, run, snapshot, limits)
 				if errors.Is(err, ErrNotFound) || err == nil && answer == nil {
 					continue
 				}

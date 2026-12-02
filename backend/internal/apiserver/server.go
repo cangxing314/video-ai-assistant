@@ -93,6 +93,7 @@ func New(authService *auth.Service, collectionService *collections.Service, uplo
 	api.GET("/runs/:run_id/web-sources/:source_id", s.requireAuth, s.getWebSource)
 	api.GET("/runs/:run_id", s.requireAuth, s.getAgentRun)
 	api.GET("/runs/:run_id/events", s.requireAuth, s.agentRunEvents)
+	api.POST("/runs/:run_id/cancel", s.requireAuth, s.cancelAgentRun)
 	api.GET("/runs/:run_id/videos/:video_id/evidence/:kind/:evidence_id", s.requireAuth, s.getRunEvidence)
 	api.GET("/runs/:run_id/videos/:video_id/frames/:frame_id/image", s.requireAuth, s.runFrameImage)
 	taskRoutes := api.Group("/tasks/:task_id", s.requireAuth)

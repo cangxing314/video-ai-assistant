@@ -21,8 +21,10 @@ func TestAgentToolsLoadOnlyWhenServiceTokenIsConfigured(t *testing.T) {
 	values["EMBEDDING_BASE_URL"] = "http://127.0.0.1:11434/v1"
 	values["EMBEDDING_MODEL_NAME"] = "fixture"
 	values["EMBEDDING_DIMENSION"] = "4"
+	values["BRAVE_SEARCH_API_KEY"] = " fixture-web-key "
 	tools, err = loadAgentTools(get)
-	if err != nil || tools.MilvusEndpoint != "http://[::1]:19530" || tools.Embedding == nil || tools.Embedding.Dimension != 4 {
+	if err != nil || tools.MilvusEndpoint != "http://[::1]:19530" || tools.Embedding == nil || tools.Embedding.Dimension != 4 ||
+		tools.WebSearchKey != "fixture-web-key" {
 		t.Fatalf("unexpected embedding tool configuration: %v", err)
 	}
 }

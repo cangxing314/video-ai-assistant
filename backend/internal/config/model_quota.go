@@ -6,7 +6,7 @@ import (
 )
 
 type ModelQuotaConfig struct {
-	Inflight, DailyTokens, UserDailyTokens int64
+	Inflight, DailyTokens, UserDailyTokens, RunCalls int64
 }
 
 func LoadModelQuota(envFile string) (ModelQuotaConfig, error) {
@@ -22,6 +22,7 @@ func LoadModelQuota(envFile string) (ModelQuotaConfig, error) {
 		{"MODEL_MAX_INFLIGHT", "4", &cfg.Inflight},
 		{"MODEL_DAILY_TOKENS", "2000000", &cfg.DailyTokens},
 		{"MODEL_USER_DAILY_TOKENS", "200000", &cfg.UserDailyTokens},
+		{"MAX_MODEL_CALLS", "12", &cfg.RunCalls},
 	} {
 		value, err := strconv.ParseInt(withDefault(get(setting.key), setting.fallback), 10, 63)
 		if err != nil || value < 1 {

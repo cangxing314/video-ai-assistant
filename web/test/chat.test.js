@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {chatActive, chatSections} from "../dist/chat.js";
+
+test("chat separates video, model and web evidence", () => {
+  const run = {
+    evidence: [{evidence_id: "cue", video_id: "video", start_ms: 1220}],
+    result: {
+      answer: {excerpts: [{evidence_id: "cue", source_type: "source_grounded", text: "原字幕"}]},
+      collaboration: {frames: [{video_id: "video", timestamp_us: 999000, text: "原帧观察"}]},
+      additions: {
+        supplement_status: "completed", supplementary_explanation: "通用解释",
+        web_grounded: [
+          {title: "网页", url: "https://example.org/fixture", excerpt: "网页片段"},
+          {title: "无效链接", url: "file:///fixture.txt", excerpt: "降级为纯文本"},
+        ],
+      },
+    },
+  };
+  const sections = chatSections(run, "video");
+  assert.deepEqual(sections.map(section => section.label), ["原视频依据", "模型补充", "网页依据"]);
+  assert.deepEqual(sections[0].quotes.map(quote => quote.time), [1220, 999]);
+  assert.equal(sections[1].quotes[0].text, "通用解释");
+  assert.equal(sections[2].quotes[0].url, "https://example.org/fixture");
+  assert.equal(sections[2].quotes[1].url, undefined);
+  assert.deepEqual(chatSections({result: null}, "video"), []);
+});
+
+test("polling stops at terminal statuses", () => {
+  assert.equal(chatActive("queued"), true);
+  assert.equal(chatActive("running"), true);
+  assert.equal(chatActive("cancelled"), false);
+  assert.equal(chatActive("partially_succeeded"), false);
+});

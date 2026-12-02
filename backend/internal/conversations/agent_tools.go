@@ -2,12 +2,17 @@ package conversations
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 
 	"videoassistant/backend/internal/config"
+	"videoassistant/backend/internal/embedding"
 	"videoassistant/backend/internal/indexing"
+	"videoassistant/backend/internal/modelquota"
 )
 
 var ErrRunExecutionChanged = errors.New("the run does not have an active execution at this epoch")
@@ -36,9 +41,64 @@ func (r *Repository) SearchAgentTranscript(ctx context.Context, runID string, ep
 		}
 		return nil
 	}
-	return r.searchManifestScopeTranscript(ctx, owner, snapshot.Manifest, limits.MemberLimit, indexing.TranscriptSearchOptions{
+	options := indexing.TranscriptSearchOptions{
 		MilvusEndpoint: milvus, Query: query, Limit: limits.HitsPerMember, Embedding: embedding,
-	}, check)
+	}
+	if embedding != nil {
+		options.EmbedQuery = r.meteredQueryEmbedding(owner, runID, epoch, embedding.Model)
+	}
+	return r.searchManifestScopeTranscript(ctx, owner, snapshot.Manifest, limits.MemberLimit, options, check)
+}
+
+var errQueryEmbeddingUnavailable = errors.New("query embedding unavailable")
+
+func (r *Repository) meteredQueryEmbedding(owner, run string, epoch uint64, model string) func(context.Context, *embedding.Client, string) (embedding.Result, error) {
+	// All members using this adapter share the same query vector within a tool call.
+	var response embedding.Result
+	var callErr error
+	called := false
+	return func(ctx context.Context, client *embedding.Client, query string) (embedding.Result, error) {
+		if called {
+			return response, callErr
+		}
+		called = true
+		response, callErr = r.embedAgentQuery(ctx, client, owner, run, epoch, model, query)
+		return response, callErr
+	}
+}
+
+func (r *Repository) embedAgentQuery(ctx context.Context, client *embedding.Client, owner, run string, epoch uint64, model, query string) (embedding.Result, error) {
+	if r.execution.Quota == nil {
+		return embedding.Result{}, errQueryEmbeddingUnavailable
+	}
+	step := fmt.Sprintf("research:embedding:%x", sha256.Sum256([]byte(model+"\x00"+query)))
+	meter := r.execution.Quota.ForRun(owner, run, step, epoch)
+	callID, err := meter.Reserve(ctx, model, int64(len(query)+16))
+	if errors.Is(err, modelquota.ErrAttemptLost) {
+		return embedding.Result{}, ErrRunExecutionChanged
+	}
+	if err != nil {
+		return embedding.Result{}, fmt.Errorf("%w: %w", errQueryEmbeddingUnavailable, err)
+	}
+	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Second)
+	defer cancel()
+	account := func(usage modelquota.Usage, unknown bool) error {
+		ledger, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer done()
+		return meter.Report(ledger, usage, unknown)
+	}
+	if ctx.Err() != nil {
+		zero := int64(0)
+		return embedding.Result{}, errors.Join(ctx.Err(), account(modelquota.Usage{Tokens: &zero}, false))
+	}
+	response, err := client.EmbedWithRequestID(call, query, callID)
+	if reportErr := account(response.Usage, errors.Is(err, embedding.ErrResponseUnknown)); reportErr != nil {
+		return embedding.Result{}, fmt.Errorf("%w: %w", errQueryEmbeddingUnavailable, reportErr)
+	}
+	if err != nil {
+		return embedding.Result{}, fmt.Errorf("%w: %w", errQueryEmbeddingUnavailable, err)
+	}
+	return response, ctx.Err()
 }
 
 func activeRunOwner(db *gorm.DB, runID string, epoch uint64) (string, error) {

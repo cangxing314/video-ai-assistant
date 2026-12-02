@@ -42,13 +42,13 @@ Outbox 通过短租约认领，Redis I/O 在事务之外执行。重复投递沿
 
 `queued → running → succeeded / partially_succeeded / failed / timed_out`。
 
-取消：queued可直接cancelled；running先写cancel_requested，再停止后续调用并传播给Python/子进程，清理后cancelled。终态不可被迟到结果回写为成功。已交给供应商的请求可能继续消耗额度，记录实际结果。
+排队轮次直接进入 `cancelled`。运行轮次在同一事务记录 `run.cancel_requested` 和 `run.cancelled`，结束尝试并释放会话。执行监视器断开进行中的 Python 请求，后续工具及发布复查当前代次。已交给模型供应商的请求在有界等待内继续接收回执，费用按原预占独立结算。
 
 ## 执行权
 
 Go在MySQL保存递增epoch、租约、attempt和heartbeat。取得执行权与状态修改必须条件更新；旧epoch的新工具请求、业务事件和结果被拒绝。Python不持有业务MySQL命名锁。
 
-检查点空间按run_id+epoch+graph_revision隔离。Python只写本尝试空间，Go只接受有效epoch的完整检查点回执并记录accepted_checkpoint_ref。新尝试恢复Go已接受且版本兼容的检查点，再写新空间；旧图迟到不能污染新尝试。跨尝试恢复适配须保留完整CheckpointTuple、metadata和pending writes并通过实际中断测试，无法验证时明确失败或重跑可幂等步骤。
+检查点空间按轮次、代次和图版本隔离。问答在协作图取证完整结束后保存 Redis 检查点，Go 仅对有效执行记录内容摘要。新尝试校验 Redis 内容摘要、图版本和当前素材权限，再保存到新代次。图中途失败、缓存失效或检查点不可复用时，从取证阶段开始重跑，并记录恢复事件。
 
 接受的checkpoint_ref指向在一致提交边界封存的不可变恢复包，包含内容摘要与版本；不指向仍可追加pending writes的活跃Redis键。快照导出、持久化、条件接受和恢复分别验证。
 

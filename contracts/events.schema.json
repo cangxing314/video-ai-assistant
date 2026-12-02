@@ -8,9 +8,12 @@
     "run_id": {"type": "string", "format": "uuid"},
     "seq": {"type": "integer", "minimum": 1},
     "type": {"enum": ["run.started", "step.started", "step.completed", "evidence.found", "run.retrying", "run.cancel_requested", "run.completed", "run.partially_completed", "run.failed", "run.cancelled", "run.timed_out"]},
-    "execution_epoch": {"type": "integer", "minimum": 1},
+    "execution_epoch": {"type": "integer", "minimum": 0},
     "payload": {"type": "object"},
     "created_at": {"type": "string", "format": "date-time"}
-  }
+  },
+  "allOf": [
+    {"if": {"properties": {"execution_epoch": {"const": 0}}}, "then": {"properties": {"type": {"const": "run.cancelled"}}}}
+  ]
 }
 

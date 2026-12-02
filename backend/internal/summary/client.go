@@ -114,7 +114,7 @@ func (client *Client) generate(ctx context.Context, prepared preparedInput, mete
 		}
 		callID = id
 	}
-	response, err := client.requestSummary(ctx, prepared.content, callID)
+	response, err := client.requestCompletion(ctx, summaryInstructions, prepared.content, callID, maxSummaryTokens)
 	if meter != nil {
 		// 即使任务被取消，已经发出的模型调用也要记账。
 		accounting, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -132,14 +132,14 @@ func (client *Client) generate(ctx context.Context, prepared preparedInput, mete
 	}, nil
 }
 
-func (client *Client) requestSummary(ctx context.Context, input, callID string) (completion, error) {
+func (client *Client) requestCompletion(ctx context.Context, instructions, input, callID string, maxTokens int) (completion, error) {
 	body, err := json.Marshal(struct {
 		Model     string    `json:"model"`
 		Messages  []message `json:"messages"`
 		MaxTokens int       `json:"max_tokens"`
 	}{
-		Model: client.model, MaxTokens: maxSummaryTokens,
-		Messages: []message{{Role: "system", Content: summaryInstructions}, {Role: "user", Content: input}},
+		Model: client.model, MaxTokens: maxTokens,
+		Messages: []message{{Role: "system", Content: instructions}, {Role: "user", Content: input}},
 	})
 	if err != nil {
 		return completion{}, err
@@ -163,7 +163,7 @@ func (client *Client) requestSummary(ctx context.Context, input, callID string) 
 	requestID := response.Header.Get("X-Request-Id")
 	if response.StatusCode != http.StatusOK {
 		result := completion{usage: modelquota.Usage{ProviderRequestID: requestID}}
-		if response.StatusCode == http.StatusBadGateway || response.StatusCode == http.StatusGatewayTimeout {
+		if response.StatusCode >= http.StatusInternalServerError {
 			return result, fmt.Errorf("%w: text model returned HTTP %d", ErrModelResponseUnknown, response.StatusCode)
 		}
 		return result, fmt.Errorf("text model returned HTTP %d", response.StatusCode)

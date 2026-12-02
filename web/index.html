@@ -52,6 +52,7 @@
               <label><input name="option" type="checkbox" value="chapters" checked> 章节</label>
               <label><input name="option" type="checkbox" value="summary"> 摘要</label>
               <label><input name="option" type="checkbox" value="illustrated_note"> 图文笔记</label>
+              <label><input name="option" type="checkbox" value="qa_index"> 问答索引</label>
             </fieldset>
             <button type="submit">上传并确认</button>
           </form>
@@ -79,6 +80,25 @@
                 <p id="player-message"></p>
               </div>
               <p id="seek-status" class="sr-only" role="status"></p>
+            </section>
+            <section class="card panel" aria-labelledby="chat-heading">
+              <div class="panel-heading">
+                <h2 id="chat-heading">素材问答</h2>
+                <button id="select-qa-index" class="secondary" type="button" hidden>生成问答索引</button>
+              </div>
+              <form id="chat-form" class="chat-form">
+                <label for="chat-question">问题</label>
+                <input id="chat-question" maxlength="8000" placeholder="向当前素材提问" required>
+                <div class="actions">
+                  <label><input id="chat-web" type="checkbox" aria-describedby="chat-web-help"> 允许本轮联网</label>
+                  <button id="chat-submit" type="submit" disabled>提问</button>
+                  <button id="chat-cancel" class="secondary" type="button" hidden>取消本轮</button>
+                  <button id="chat-refresh" class="secondary" type="button" hidden>重查进度</button>
+                </div>
+                <p id="chat-web-help" class="meta">开启后，问题可能发送给网页搜索服务。</p>
+              </form>
+              <p id="chat-message" class="notice" role="status"></p>
+              <div id="chat-answer" class="chat-answer"></div>
             </section>
             <section id="frame-panel" class="card panel" aria-labelledby="frames-heading" hidden>
               <div class="panel-heading">

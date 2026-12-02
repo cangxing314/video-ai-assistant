@@ -1,5 +1,6 @@
 import {readEvents, seekTime, timeLabel} from "./protocol.js";
 import {frameAnalysisControls, type FrameAnalysis} from "./frame-analysis.js";
+import {chatActive, chatSections, type ChatRun} from "./chat.js";
 
 type Product = {status: string; reason?: string};
 type Video = {
@@ -22,6 +23,10 @@ type NoteDocument = {
   version_id: string;
   chapters: {title: string; start_ms: number; end_ms: number; visual_reason?: string; blocks: NoteBlock[]}[];
 };
+type ChatState = {
+  version: string; conversation?: string; run?: string; active: boolean; checking: boolean; submitting: boolean;
+  retry?: {body: string; key: string};
+};
 type View = {
   id: string; token: string; controller: AbortController; version: string;
   video?: Video; cursor: string | null; query: string; transcriptRequest: number;
@@ -29,6 +34,7 @@ type View = {
   seekMS?: number; resumePlayback: boolean; summaryLoaded: boolean; chaptersLoaded: boolean;
   framesRequested: boolean; frameBusy: boolean; frameRequest: number;
   noteLoaded: boolean;
+  chat?: ChatState;
 };
 
 function element<T extends HTMLElement>(id: string): T {
@@ -59,6 +65,14 @@ const frameList = element("frames");
 const captureButton = element<HTMLButtonElement>("capture-frame");
 const noteContent = element("note-content");
 const selectNote = element<HTMLButtonElement>("select-note");
+const chatForm = element<HTMLFormElement>("chat-form");
+const chatQuestion = element<HTMLInputElement>("chat-question");
+const chatWeb = element<HTMLInputElement>("chat-web");
+const chatSubmit = element<HTMLButtonElement>("chat-submit");
+const chatCancel = element<HTMLButtonElement>("chat-cancel");
+const chatRefresh = element<HTMLButtonElement>("chat-refresh");
+const chatAnswer = element("chat-answer");
+const selectQAIndex = element<HTMLButtonElement>("select-qa-index");
 
 const tokenKey = "video-assistant.token";
 const videoIDPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -157,6 +171,7 @@ function openVideo(id: string) {
   chaptersList.replaceChildren();
   clearImages(frameList);
   clearImages(noteContent);
+  resetChat();
   summaryText.textContent = "";
   keyword.value = "";
   nextPage.hidden = true;
@@ -287,6 +302,17 @@ function renderVideo(view: View, video: Video) {
   const previousVisual = product(view, "visual_evidence").status;
   view.video = video;
   view.version = video.transcript?.version_id ?? "";
+  if (view.chat?.version !== view.version) {
+    resetChat();
+    view.chat = view.version ? {version: view.version, active: false, checking: false, submitting: false} : undefined;
+    if (view.chat) {
+      const chat = view.chat;
+      chat.run = sessionStorage.getItem(chatRunKey(view, chat)) ?? undefined;
+      chat.active = Boolean(chat.run);
+      if (chat.run) void trackChat(view, chat);
+    }
+    updateChatControls(view.chat);
+  }
   if (view.version !== previousVersion) {
     view.summaryLoaded = false;
     view.chaptersLoaded = false;
@@ -310,6 +336,7 @@ function renderVideo(view: View, video: Video) {
   element("transcript-meta").textContent = video.transcript?.source ? sources[video.transcript.source] ?? "" : "";
   workspace.hidden = false;
   renderProducts(view);
+  selectQAIndex.hidden = product(view, "qa_index").status !== "not_selected" || product(view, "transcript").status !== "available";
   const playable = product(view, "playback").status === "available";
   player.hidden = !player.hasAttribute("src") || !playable;
   playerPlaceholder.hidden = !player.hidden;
@@ -338,6 +365,172 @@ function renderVideo(view: View, video: Video) {
     void loadTranscript(view, false);
   }
   renderContents(view);
+}
+
+function resetChat() {
+  chatForm.reset();
+  chatAnswer.replaceChildren();
+  chatRefresh.hidden = true;
+  updateChatControls();
+  notice("chat-message", "");
+}
+
+function chatRunKey(view: View, chat: ChatState): string {
+  return `video-assistant.chat.${view.id}.${chat.version}`;
+}
+
+function currentChat(view: View, chat: ChatState): boolean {
+  return current === view && view.chat === chat && !view.controller.signal.aborted;
+}
+
+function updateChatControls(chat?: ChatState) {
+  const locked = !chat || chat.active || chat.submitting;
+  chatSubmit.disabled = chatQuestion.disabled = chatWeb.disabled = locked;
+  chatCancel.hidden = !chat?.active || !chat.run;
+}
+
+chatForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const view = current, chat = view?.chat;
+  const content = chatQuestion.value.trim();
+  if (!view || !chat || chat.active || chat.submitting || !content) return;
+  const body = JSON.stringify({content, web_enabled: chatWeb.checked});
+  if (chat.retry?.body !== body) chat.retry = {body, key: crypto.randomUUID()};
+  chat.submitting = true;
+  updateChatControls(chat);
+  const signal = view.controller.signal;
+  try {
+    if (!chat.conversation) {
+      const opened = await json<{id: string}>(`/videos/${view.id}/conversations`, view.token, {
+        method: "POST", signal, headers: {"Idempotency-Key": "workspace-chat-"+chat.version},
+        body: JSON.stringify({version_id: chat.version}),
+      });
+      if (!currentChat(view, chat)) return;
+      chat.conversation = opened.id;
+    }
+    const run = await json<{run_id: string}>(`/conversations/${chat.conversation}/messages`, view.token, {
+      method: "POST", signal, headers: {"Idempotency-Key": chat.retry.key}, body,
+    });
+    if (!currentChat(view, chat)) return;
+    chat.run = run.run_id;
+    sessionStorage.setItem(chatRunKey(view, chat), run.run_id);
+    chat.retry = undefined;
+    chat.active = true;
+    chatForm.reset();
+    chatAnswer.replaceChildren();
+    notice("chat-message", "问答已排队。");
+    void trackChat(view, chat);
+  } catch (error) {
+    if (currentChat(view, chat)) notice("chat-message", errorMessage(error), true);
+  } finally {
+    chat.submitting = false;
+    if (currentChat(view, chat)) updateChatControls(chat);
+  }
+});
+
+chatCancel.addEventListener("click", async () => {
+  const view = current, chat = view?.chat;
+  if (!view || !chat?.run || !chat.active) return;
+  const runID = chat.run;
+  chatCancel.disabled = true;
+  try {
+    const run = await json<ChatRun>(`/runs/${runID}/cancel`, view.token, {
+      method: "POST", signal: view.controller.signal,
+    });
+    if (currentChat(view, chat) && chat.run === runID) renderChatRun(view, chat, run);
+  } catch (error) {
+    if (currentChat(view, chat)) notice("chat-message", errorMessage(error), true);
+  } finally {
+    chatCancel.disabled = false;
+  }
+});
+
+chatRefresh.addEventListener("click", () => {
+  if (current?.chat) void trackChat(current, current.chat);
+});
+
+async function trackChat(view: View, chat: ChatState) {
+  if (chat.checking || !chat.run) return;
+  const runID = chat.run;
+  chat.checking = true;
+  chatRefresh.hidden = true;
+  try {
+    do {
+      if (!currentChat(view, chat) || chat.run !== runID) return;
+      const run = await json<ChatRun>("/runs/"+runID, view.token, {signal: view.controller.signal});
+      if (!currentChat(view, chat) || chat.run !== runID || (!chat.active && chatActive(run.status))) return;
+      renderChatRun(view, chat, run);
+      if (chat.active) await new Promise(resolve => setTimeout(resolve, 850));
+    } while (chat.active);
+  } catch (error) {
+    if (!currentChat(view, chat)) return;
+    if (error instanceof ApiError && error.status === 404) {
+      sessionStorage.removeItem(chatRunKey(view, chat));
+      chat.active = false;
+      updateChatControls(chat);
+    } else {
+      chatRefresh.hidden = false;
+    }
+    notice("chat-message", errorMessage(error), true);
+  } finally {
+    chat.checking = false;
+    if (currentChat(view, chat) && chat.active && chat.run !== runID) void trackChat(view, chat);
+  }
+}
+
+function renderChatRun(view: View, chat: ChatState, run: ChatRun) {
+  chat.active = chatActive(run.status);
+  updateChatControls(chat);
+  chatRefresh.hidden = chat.active || (!run.usage.reserved && !run.usage.unknown);
+  chatRefresh.textContent = chat.active ? "重查进度" : "重查用量";
+  const status: Record<string, string> = {
+    succeeded: "本轮已完成。", partially_succeeded: "已保留可以返回的回答。", failed: "本轮问答失败。",
+    cancelled: "本轮已取消。", timed_out: "本轮问答超时。",
+  };
+  notice("chat-message", status[run.status] ?? (statuses[run.status] ?? run.status), run.status === "failed");
+  if (!chat.active && run.result === null && Object.keys(run.usage).length === 0) return;
+  const fragment = document.createDocumentFragment();
+  if (run.result?.answer) {
+    const intro = document.createElement("p");
+    intro.textContent = run.result.answer.message;
+    fragment.append(intro);
+  }
+  for (const section of chatSections(run, view.id)) {
+    const block = document.createElement("section");
+    const title = document.createElement("h3");
+    title.textContent = section.label;
+    block.append(title);
+    for (const quote of section.quotes) {
+      const line = document.createElement("p");
+      if (quote.time !== undefined) line.append(timeMarker(view, quote.time, quote.time), " ");
+      if (quote.url) {
+        const link = document.createElement("a");
+        link.href = quote.url;
+        link.textContent = quote.title || "原网页";
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        line.append(link, "　");
+      }
+      line.append(quote.text);
+      block.append(line);
+    }
+    fragment.append(block);
+  }
+  const extra = run.result?.additions;
+  const details: string[] = [];
+  if (extra && ["failed", "unavailable", "no_results", "partial"].includes(extra.web_status)) details.push("部分或全部网页未取得可引用内容。");
+  if (extra && ["failed", "quota_limited"].includes(extra.supplement_status)) details.push("模型补充未完成。");
+  const usage: Record<string, string> = {actual: "实际", estimated: "估算", reserved: "预占", unknown: "待核对"};
+  for (const [key, value] of Object.entries(run.usage)) {
+    if (usage[key]) details.push(`模型用量${usage[key]} ${value.tokens} tokens`);
+  }
+  if (details.length) {
+    const meta = document.createElement("p");
+    meta.className = "meta";
+    meta.textContent = details.join(" · ");
+    fragment.append(meta);
+  }
+  chatAnswer.replaceChildren(fragment);
 }
 
 function renderProducts(view: View) {
@@ -774,6 +967,7 @@ async function selectProduct(option: string, button: HTMLButtonElement, output: 
 }
 selectChapters.addEventListener("click", () => selectProduct("chapters", selectChapters, "chapters-message"));
 selectNote.addEventListener("click", () => selectProduct("illustrated_note", selectNote, "note-message"));
+selectQAIndex.addEventListener("click", () => selectProduct("qa_index", selectQAIndex, "chat-message"));
 element("sync").addEventListener("click", () => {
   if (!current) return;
   current.chaptersLoaded = false;

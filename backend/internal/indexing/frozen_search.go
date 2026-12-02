@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"videoassistant/backend/internal/config"
+	"videoassistant/backend/internal/embedding"
 )
 
 type TranscriptSearchOptions struct {
@@ -15,6 +16,7 @@ type TranscriptSearchOptions struct {
 	Query          string
 	Limit          int
 	Embedding      *config.EmbeddingConfig
+	EmbedQuery     func(context.Context, *embedding.Client, string) (embedding.Result, error)
 }
 
 func (o TranscriptSearchOptions) Validate() error {
@@ -62,7 +64,7 @@ func QueryFrozenTranscript(ctx context.Context, db *gorm.DB, owner string, publi
 	if err != nil {
 		return FrozenTranscriptQuery{}, err
 	}
-	candidates, err := searchTranscriptCandidates(ctx, options.MilvusEndpoint, owner, options.Query, options.Limit, options.Embedding, build)
+	candidates, err := searchTranscriptCandidates(ctx, owner, options, build)
 	if err != nil {
 		return FrozenTranscriptQuery{}, err
 	}

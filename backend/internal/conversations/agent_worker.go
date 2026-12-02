@@ -16,26 +16,36 @@ import (
 )
 
 type agentClaim struct {
-	ID, OwnerID, ConversationID  string
-	ExecutionEpoch, NextEventSeq uint64
+	ID, OwnerID, ConversationID, GraphRevision string
+	ExecutionEpoch, NextEventSeq               uint64
 }
 
 // RunNextAgent claims one durable queued or expired chat run and processes one attempt.
 func (r *Repository) RunNextAgent(ctx context.Context, client *agentservice.Client) (bool, error) {
 	var claim agentClaim
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		err := tx.Table("runs AS r").Select("r.id, r.owner_id, r.conversation_id, r.execution_epoch, r.next_event_seq").
+		err := tx.Table("runs AS r").Select("r.id, r.owner_id, r.conversation_id, r.graph_revision, r.execution_epoch, r.next_event_seq").
 			Joins("JOIN conversations AS c ON c.id = r.conversation_id AND c.active_run_id = r.id AND c.owner_id = r.owner_id").
 			Where("r.kind = 'chat' AND r.cancel_requested = FALSE AND (r.status = 'queued' OR (r.status = 'running' AND r.lease_expires_at <= UTC_TIMESTAMP(6)))").
 			Order("r.created_at, r.id").Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Take(&claim).Error
 		if err != nil {
 			return err
 		}
+		if claim.ExecutionEpoch != 0 {
+			if err := finishAgentAttempt(tx, claim.ID, claim.ExecutionEpoch, "lease_expired"); err != nil {
+				return err
+			}
+		}
 		claim.ExecutionEpoch++
 		if err := tx.Table("runs").Where("id = ?", claim.ID).UpdateColumns(map[string]any{
 			"execution_epoch": claim.ExecutionEpoch, "status": "running",
 			"lease_expires_at": gorm.Expr("TIMESTAMPADD(SECOND, 60, UTC_TIMESTAMP(6))"),
 			"next_event_seq":   claim.NextEventSeq + 1,
+		}).Error; err != nil {
+			return err
+		}
+		if err := tx.Table("run_attempts").Create(map[string]any{
+			"run_id": claim.ID, "execution_epoch": claim.ExecutionEpoch, "graph_revision": claim.GraphRevision,
 		}).Error; err != nil {
 			return err
 		}
@@ -48,7 +58,9 @@ func (r *Repository) RunNextAgent(ctx context.Context, client *agentservice.Clie
 		return false, err
 	}
 
-	result, executionErr := r.ExecuteAgentTextFact(ctx, claim.OwnerID, claim.ID, claim.ExecutionEpoch, client)
+	attemptCtx, stop := r.watchAgentExecution(ctx, claim)
+	defer stop()
+	result, executionErr := r.executeAgentAttempt(attemptCtx, claim, client)
 	if ctx.Err() != nil || errors.Is(executionErr, ErrRunExecutionChanged) {
 		return true, ctx.Err()
 	}
@@ -102,6 +114,9 @@ func (r *Repository) finishAgentRun(ctx context.Context, claim agentClaim, resul
 			if err := verifyTextFactResult(ctx, tx, claim.OwnerID, snapshot.Manifest, limits, *result); err != nil {
 				return err
 			}
+			if err := verifyAgentAdditions(tx, snapshot, *result); err != nil {
+				return err
+			}
 			body, err := json.Marshal(result)
 			if err != nil {
 				return err
@@ -112,12 +127,21 @@ func (r *Repository) finishAgentRun(ctx context.Context, claim agentClaim, resul
 				return err
 			}
 			status, event, payload = "succeeded", "run.completed", "{}"
+			if result.Additions != nil && result.Additions.Incomplete() {
+				status, event = "partially_succeeded", "run.partially_completed"
+			}
 			if result.Collaboration != nil {
 				for _, report := range result.Collaboration.Roles {
 					if report.Role == "visual" && report.Status != "completed" {
 						status, event = "partially_succeeded", "run.partially_completed"
 						break
 					}
+				}
+			}
+			for _, member := range result.Coverage.Members {
+				if member.Status == "index_unavailable" {
+					status, event = "partially_succeeded", "run.partially_completed"
+					break
 				}
 			}
 			if err := tx.Table("messages").Create(map[string]any{
@@ -137,6 +161,9 @@ func (r *Repository) finishAgentRun(ctx context.Context, claim agentClaim, resul
 			UpdateColumns(map[string]any{"active_run_id": nil, "next_message_seq": conversation.NextMessageSeq}).Error; err != nil {
 			return err
 		}
+		if err := finishAgentAttempt(tx, claim.ID, claim.ExecutionEpoch, status); err != nil {
+			return err
+		}
 		return appendAgentEvent(tx, claim.ID, claim.ExecutionEpoch, run.NextEventSeq, event, payload)
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 }
@@ -154,10 +181,61 @@ func renderAgentMessage(result agentservice.TextFactResult) string {
 			parts = append(parts, frame.Text)
 		}
 	}
+	if extra := result.Additions; extra != nil {
+		for _, source := range extra.WebSources {
+			parts = append(parts, "网页依据｜"+source.Title+"\n"+source.Excerpt)
+		}
+		if extra.Supplement != "" {
+			parts = append(parts, "模型补充｜"+extra.Supplement)
+		}
+		if extra.WebStatus == "failed" || extra.WebStatus == "unavailable" || extra.WebStatus == "no_results" {
+			parts = append(parts, "未取得可引用的网页片段。")
+		}
+		if extra.SupplementStatus == "failed" || extra.SupplementStatus == "quota_limited" {
+			parts = append(parts, "模型补充未完成。")
+		}
+	}
 	if len(parts) == 0 {
 		parts = append(parts, "本轮证据不足。")
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+func finishAgentAttempt(tx *gorm.DB, run string, epoch uint64, status string) error {
+	if err := tx.Table("run_web_searches").Where("run_id = ? AND execution_epoch = ? AND status = 'started'", run, epoch).
+		UpdateColumn("status", status).Error; err != nil {
+		return err
+	}
+	return tx.Table("run_attempts").Where("run_id = ? AND execution_epoch = ? AND status = 'running'", run, epoch).
+		UpdateColumns(map[string]any{"status": status, "finished_at": gorm.Expr("UTC_TIMESTAMP(6)")}).Error
+}
+
+func (r *Repository) watchAgentExecution(ctx context.Context, claim agentClaim) (context.Context, func()) {
+	attempt, cancel := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-attempt.Done():
+				return
+			case <-ticker.C:
+				probe, done := context.WithTimeout(attempt, time.Second)
+				err := requireAgentExecution(r.db.WithContext(probe), claim.OwnerID, claim.ID, claim.ExecutionEpoch)
+				done()
+				if errors.Is(err, ErrRunExecutionChanged) || errors.Is(err, ErrNotFound) {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return attempt, func() {
+		cancel()
+		<-stopped
+	}
 }
 
 func appendAgentEvent(tx *gorm.DB, id string, epoch, seq uint64, event, payload string) error {

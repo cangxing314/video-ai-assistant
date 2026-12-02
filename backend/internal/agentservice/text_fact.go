@@ -27,6 +27,8 @@ type TextFactResult struct {
 	Evidence       []TranscriptCitation `json:"evidence"`
 	Answer         *TextFactAnswer      `json:"answer,omitempty"`
 	Collaboration  *CollaborationReport `json:"collaboration,omitempty"`
+	Additions      *AnswerAdditions     `json:"additions,omitempty"`
+	WebLookup      *bool                `json:"web_lookup,omitempty"`
 }
 
 type TextFactCoverage struct {
@@ -88,6 +90,9 @@ func (c *Client) ExecuteTextFact(ctx context.Context, handoff RunRequest) (TextF
 }
 
 func (result TextFactResult) matches(handoff RunRequest) bool {
+	if result.Additions != nil || (!handoff.WebEnabled && result.WebLookup != nil) {
+		return false
+	}
 	if result.RunID != handoff.RunID || result.ExecutionEpoch != handoff.ExecutionEpoch || result.GraphRevision != handoff.GraphRevision ||
 		result.Coverage.ConversationID == "" || result.Coverage.Members == nil || result.Coverage.InaccessibleMemberCount < 0 || result.Evidence == nil {
 		return false

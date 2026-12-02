@@ -1,0 +1,214 @@
+package conversations
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"videoassistant/backend/internal/agentservice"
+	"videoassistant/backend/internal/modelquota"
+	"videoassistant/backend/internal/weblookup"
+)
+
+var errWebScopeUnavailable = errors.New("web lookup requires the whole saved run scope to be accessible")
+
+func (r *Repository) enrichAgentResult(ctx context.Context, claim agentClaim, result *agentservice.TextFactResult) error {
+	_, snapshot, _, err := readRunSnapshot(r.db.WithContext(ctx), claim.OwnerID, claim.ID)
+	if err != nil {
+		return err
+	}
+	if result.Answer == nil && !snapshot.WebEnabled {
+		return nil
+	}
+	extra := &agentservice.AnswerAdditions{WebStatus: "disabled", SupplementStatus: "unavailable"}
+	if snapshot.WebEnabled {
+		query := ""
+		if result.WebLookup != nil && *result.WebLookup {
+			query = weblookup.Query(snapshot.Question)
+		}
+		if err := r.lookupAgentWeb(ctx, claim, query, extra); err != nil {
+			return err
+		}
+	}
+	result.WebLookup = nil
+	if r.execution.Model != nil && r.execution.Quota != nil && result.Answer != nil {
+		if err := requireAgentExecution(r.db.WithContext(ctx), claim.OwnerID, claim.ID, claim.ExecutionEpoch); err != nil {
+			return err
+		}
+		meter := r.execution.Quota.ForRun(claim.OwnerID, claim.ID, "organizer:supplement", claim.ExecutionEpoch)
+		explanation, err := r.execution.Model.Explain(ctx, snapshot.Question, meter)
+		switch {
+		case errors.Is(err, modelquota.ErrAttemptLost):
+			return ErrRunExecutionChanged
+		case errors.Is(err, modelquota.ErrQuotaExceeded), errors.Is(err, modelquota.ErrPendingUsage):
+			extra.SupplementStatus = "quota_limited"
+		case err != nil:
+			extra.SupplementStatus = "failed"
+		case explanation == "":
+			extra.SupplementStatus = "skipped"
+		default:
+			extra.SupplementStatus, extra.Supplement = "completed", explanation
+		}
+	}
+	result.Additions = extra
+	return ctx.Err()
+}
+
+func (r *Repository) authorizeAgentWeb(db *gorm.DB, claim agentClaim) error {
+	if err := requireAgentExecution(db, claim.OwnerID, claim.ID, claim.ExecutionEpoch); err != nil {
+		return err
+	}
+	_, snapshot, _, err := readRunSnapshot(db, claim.OwnerID, claim.ID)
+	if err != nil {
+		return err
+	}
+	if !snapshot.WebEnabled {
+		return ErrRunExecutionChanged
+	}
+	access, err := readManifestMemberAccess(db, claim.OwnerID, snapshot.Manifest)
+	if err != nil {
+		return err
+	}
+	if len(access) != len(snapshot.Manifest.Members) {
+		return errWebScopeUnavailable
+	}
+	return nil
+}
+
+func (r *Repository) lookupAgentWeb(ctx context.Context, claim agentClaim, query string, extra *agentservice.AnswerAdditions) error {
+	authorize := func(call context.Context) error {
+		return r.authorizeAgentWeb(r.db.WithContext(call), claim)
+	}
+	status := "started"
+	if r.execution.Web == nil {
+		status = "unavailable"
+	}
+	if query == "" {
+		status = "skipped"
+	}
+	db := r.db.WithContext(ctx)
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockAgentExecution(tx, claim); err != nil {
+			return err
+		}
+		if err := r.authorizeAgentWeb(tx, claim); err != nil {
+			if !errors.Is(err, errWebScopeUnavailable) {
+				return err
+			}
+			status = "unavailable"
+		}
+		var calls int64
+		if err := tx.Table("run_web_searches").Where("run_id = ? AND dispatched_at IS NOT NULL", claim.ID).Count(&calls).Error; err != nil {
+			return err
+		}
+		if calls >= 2 && status == "started" {
+			status = "failed"
+		}
+		record := map[string]any{
+			"run_id": claim.ID, "execution_epoch": claim.ExecutionEpoch, "query": query, "status": status,
+		}
+		if status == "started" {
+			record["dispatched_at"] = gorm.Expr("UTC_TIMESTAMP(6)")
+		}
+		return tx.Table("run_web_searches").Create(record).Error
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	extra.WebStatus = status
+	if status != "started" {
+		return nil
+	}
+	pages, status, err := r.execution.Web.Lookup(ctx, query, authorize)
+	if errors.Is(err, errWebScopeUnavailable) {
+		pages, status, err = nil, "unavailable", nil
+	}
+	if err != nil {
+		return err
+	}
+	extra.WebStatus = status
+	return db.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockAgentExecution(tx, claim); err != nil {
+			return err
+		}
+		if err := r.authorizeAgentWeb(tx, claim); err != nil {
+			if !errors.Is(err, errWebScopeUnavailable) {
+				return err
+			}
+			pages, status, extra.WebStatus = nil, "unavailable", "unavailable"
+		}
+		if err := tx.Table("run_web_searches").Where("run_id = ? AND execution_epoch = ?", claim.ID, claim.ExecutionEpoch).
+			UpdateColumn("status", status).Error; err != nil {
+			return err
+		}
+		for _, page := range pages {
+			sourceID := uuid.NewString()
+			if err := tx.Table("web_sources").Create(map[string]any{
+				"id": sourceID, "run_id": claim.ID, "execution_epoch": claim.ExecutionEpoch,
+				"url": page.URL, "title": page.Title, "excerpt": page.Excerpt, "fetched_at": page.FetchedAt,
+			}).Error; err != nil {
+				return err
+			}
+			extra.WebSources = append(extra.WebSources, agentservice.WebSource{Kind: "web", RunID: claim.ID,
+				SourceID: sourceID, URL: page.URL, Title: page.Title, Excerpt: page.Excerpt, FetchedAt: page.FetchedAt})
+		}
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+}
+
+func verifyAgentAdditions(tx *gorm.DB, snapshot runSnapshot, result agentservice.TextFactResult) error {
+	extra := result.Additions
+	if extra == nil {
+		if snapshot.WebEnabled {
+			return agentservice.ErrInvalidRunResult
+		}
+		return nil
+	}
+	switch extra.WebStatus {
+	case "disabled", "skipped", "unavailable", "no_results", "failed", "partial", "completed":
+	default:
+		return agentservice.ErrInvalidRunResult
+	}
+	switch extra.SupplementStatus {
+	case "unavailable", "skipped", "quota_limited", "failed", "completed":
+	default:
+		return agentservice.ErrInvalidRunResult
+	}
+	if (extra.WebStatus == "disabled") == snapshot.WebEnabled || len(extra.WebSources) > 3 ||
+		(extra.WebStatus == "completed" || extra.WebStatus == "partial") != (len(extra.WebSources) != 0) {
+		return agentservice.ErrInvalidRunResult
+	}
+	if snapshot.WebEnabled {
+		var stored struct{ Status string }
+		err := tx.Table("run_web_searches").Select("status").
+			Where("run_id = ? AND execution_epoch = ?", result.RunID, result.ExecutionEpoch).Take(&stored).Error
+		if err != nil {
+			return notFound(err)
+		}
+		if stored.Status != extra.WebStatus {
+			return agentservice.ErrInvalidRunResult
+		}
+	}
+	seen := make(map[string]bool)
+	for _, source := range extra.WebSources {
+		var saved WebSource
+		err := tx.Table("web_sources").Select("id, run_id, url, title, excerpt, fetched_at").
+			Where("id = ? AND run_id = ? AND execution_epoch = ?", source.SourceID, result.RunID, result.ExecutionEpoch).Take(&saved).Error
+		if err != nil {
+			return notFound(err)
+		}
+		if seen[source.SourceID] || source.Kind != "web" || saved.RunID != source.RunID || saved.URL != source.URL ||
+			saved.Title != source.Title || saved.Excerpt != source.Excerpt || !saved.FetchedAt.Equal(source.FetchedAt) {
+			return agentservice.ErrInvalidRunResult
+		}
+		seen[source.SourceID] = true
+	}
+	if (extra.SupplementStatus == "completed") != (strings.TrimSpace(extra.Supplement) != "") {
+		return agentservice.ErrInvalidRunResult
+	}
+	return nil
+}

@@ -10,7 +10,9 @@ import (
 
 type Reservation struct {
 	ID                string    `json:"id"`
-	TaskID            string    `json:"task_id"`
+	TaskID            string    `json:"task_id,omitempty"`
+	RunID             string    `json:"run_id,omitempty"`
+	ExecutionEpoch    uint64    `json:"execution_epoch,omitempty"`
 	OwnerID           string    `json:"owner_id"`
 	Model             string    `json:"model"`
 	ProviderRequestID string    `json:"provider_request_id,omitempty"`
@@ -108,7 +110,8 @@ func (l *Ledger) Unknown(ctx context.Context) ([]Reservation, error) {
 	if err := l.Expire(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := l.db.QueryContext(ctx, `SELECT id, task_id, owner_id, model, provider_request_id, estimated_tokens, reserved_at
+	rows, err := l.db.QueryContext(ctx, `SELECT id, COALESCE(task_id,''), COALESCE(run_id,''), COALESCE(execution_epoch,0),
+		owner_id, model, provider_request_id, estimated_tokens, reserved_at
 		FROM model_call_reservations WHERE status = 'unknown' ORDER BY reserved_at, id LIMIT 100`)
 	if err != nil {
 		return nil, err
@@ -117,7 +120,7 @@ func (l *Ledger) Unknown(ctx context.Context) ([]Reservation, error) {
 	reservations := []Reservation{}
 	for rows.Next() {
 		var reservation Reservation
-		if err := rows.Scan(&reservation.ID, &reservation.TaskID, &reservation.OwnerID, &reservation.Model,
+		if err := rows.Scan(&reservation.ID, &reservation.TaskID, &reservation.RunID, &reservation.ExecutionEpoch, &reservation.OwnerID, &reservation.Model,
 			&reservation.ProviderRequestID, &reservation.EstimatedTokens, &reservation.ReservedAt); err != nil {
 			return nil, err
 		}

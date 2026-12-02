@@ -25,9 +25,17 @@ type Conversation struct {
 	VersionID string `json:"version_id"`
 }
 
-type Repository struct{ db *gorm.DB }
+type Repository struct {
+	db        *gorm.DB
+	execution AgentExecution
+}
 
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
+
+func (r *Repository) WithAgentExecution(execution AgentExecution) *Repository {
+	r.execution = execution
+	return r
+}
 
 func (r *Repository) CreateVideo(ctx context.Context, owner, video, version, key string) (Conversation, error) {
 	if err := idempotency.Validate(key); err != nil {

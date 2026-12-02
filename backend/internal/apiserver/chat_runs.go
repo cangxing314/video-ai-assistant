@@ -23,6 +23,7 @@ func (s *server) askConversation(c *gin.Context) {
 		Content    string `json:"content"`
 		PlaybackMS *int64 `json:"playback_ms"`
 		VideoID    string `json:"video_id"`
+		WebEnabled bool   `json:"web_enabled"`
 	}
 	if !decodeJSON(c, &body) {
 		return
@@ -41,13 +42,27 @@ func (s *server) askConversation(c *gin.Context) {
 		conversations.PrepareRunInput{
 			Question: body.Content, GraphRevision: agentservice.CollaborationRevision,
 			SearchLimits: conversations.RunSearchLimits{MemberLimit: 8, HitsPerMember: 4},
-			PlaybackMS:   body.PlaybackMS, PlaybackVideoID: body.VideoID,
+			PlaybackMS:   body.PlaybackMS, PlaybackVideoID: body.VideoID, WebEnabled: body.WebEnabled,
 		})
 	if err != nil {
 		s.serviceError(c, err)
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"run_id": run.ID, "status": run.Status, "events_url": "/api/v1/runs/" + run.ID + "/events"})
+}
+
+func (s *server) cancelAgentRun(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	id, ok := pathID(c, "run_id")
+	if !ok {
+		return
+	}
+	view, err := s.conversations.CancelAgentRun(c.Request.Context(), c.GetString(ownerIDKey), id)
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, view)
 }
 
 func (s *server) getAgentRun(c *gin.Context) {

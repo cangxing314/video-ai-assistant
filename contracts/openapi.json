@@ -864,7 +864,7 @@
           "chat"
         ],
         "summary": "askVideo",
-        "description": "Queue a question with its frozen scope. A matching replay returns the same run and its current status.",
+        "description": "Queue a question with its frozen scope and web setting. Web access defaults to off. A matching replay returns the same run and its current status.",
         "responses": {
           "202": {
             "description": "Success",
@@ -1091,7 +1091,7 @@
           "runs"
         ],
         "summary": "cancelRun",
-        "description": "",
+        "description": "Cancel a queued or running chat run. Repeated cancellation returns the saved terminal state.",
         "responses": {
           "202": {
             "description": "Success",
@@ -1101,10 +1101,28 @@
                   "$ref": "#/components/schemas/Run"
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
             }
           },
           "default": {
             "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The run or its saved evidence is inaccessible.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6021,6 +6039,10 @@
           "video_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "web_enabled": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [
@@ -6345,6 +6367,86 @@
           }
         ]
       },
+      "ChatRunAdditions": {
+        "type": "object",
+        "properties": {
+          "web_status": {
+            "enum": [
+              "disabled",
+              "skipped",
+              "unavailable",
+              "no_results",
+              "failed",
+              "partial",
+              "completed"
+            ]
+          },
+          "web_grounded": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebSource"
+            },
+            "minItems": 1,
+            "maxItems": 3
+          },
+          "supplement_status": {
+            "enum": [
+              "unavailable",
+              "skipped",
+              "quota_limited",
+              "failed",
+              "completed"
+            ]
+          },
+          "supplementary_explanation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "web_status",
+          "supplement_status"
+        ],
+        "additionalProperties": false
+      },
+      "UsageTotals": {
+        "type": "object",
+        "properties": {
+          "calls": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "calls",
+          "tokens"
+        ],
+        "additionalProperties": false
+      },
+      "ChatRunUsage": {
+        "type": "object",
+        "properties": {
+          "actual": {
+            "$ref": "#/components/schemas/UsageTotals"
+          },
+          "estimated": {
+            "$ref": "#/components/schemas/UsageTotals"
+          },
+          "unknown": {
+            "$ref": "#/components/schemas/UsageTotals"
+          },
+          "reserved": {
+            "$ref": "#/components/schemas/UsageTotals"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
       "Run": {
         "type": "object",
         "properties": {
@@ -6380,6 +6482,9 @@
           },
           "evidence": {
             "type": "array"
+          },
+          "web_enabled": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -6403,6 +6508,16 @@
                 "evidence": {
                   "items": {
                     "$ref": "#/components/schemas/ChatRunEvidence"
+                  }
+                },
+                "usage": {
+                  "$ref": "#/components/schemas/ChatRunUsage"
+                },
+                "result": {
+                  "properties": {
+                    "additions": {
+                      "$ref": "#/components/schemas/ChatRunAdditions"
+                    }
                   }
                 }
               }

@@ -15,6 +15,7 @@ type AgentToolsConfig struct {
 	MilvusEndpoint string
 	Embedding      *EmbeddingConfig
 	AgentBaseURL   string
+	WebSearchKey   string
 }
 
 func LoadAgentTools(envFile string) (AgentToolsConfig, error) {
@@ -47,7 +48,8 @@ func loadAgentTools(get func(string) string) (AgentToolsConfig, error) {
 		return AgentToolsConfig{}, errors.New("AGENT_PORT must be a TCP port")
 	}
 	cfg := AgentToolsConfig{Token: token, MilvusEndpoint: endpoint.String(),
-		AgentBaseURL: withDefault(get("AGENT_BASE_URL"), "http://127.0.0.1:"+agentPort)}
+		AgentBaseURL: withDefault(get("AGENT_BASE_URL"), "http://127.0.0.1:"+agentPort),
+		WebSearchKey: strings.TrimSpace(get("BRAVE_SEARCH_API_KEY"))}
 	if strings.TrimSpace(get("EMBEDDING_BASE_URL")) != "" && strings.TrimSpace(get("EMBEDDING_MODEL_NAME")) != "" {
 		settings, err := loadEmbedding(get)
 		if err != nil {

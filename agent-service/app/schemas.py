@@ -22,6 +22,7 @@ class RunHandoff(BaseModel):
     search_limits: SearchLimits
     playback_ms: int | None = Field(default=None, strict=True, ge=0)
     playback_video_id: UUID | None = None
+    web_enabled: bool = Field(default=False, strict=True)
 
     @field_validator("graph_revision", "question")
     @classmethod
@@ -210,3 +211,4 @@ class CollaborationReport(BaseModel):
 
 class CollaborativeResult(TextFactAnswerResult):
     collaboration: CollaborationReport
+    web_lookup: bool | None = Field(default=None, exclude_if=lambda value: value is None)
