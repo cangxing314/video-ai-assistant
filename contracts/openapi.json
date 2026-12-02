@@ -1204,10 +1204,28 @@
                   "$ref": "#/components/schemas/Note"
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
             }
           },
           "default": {
             "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested note, proposal or source is inaccessible.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1245,10 +1263,38 @@
                   "$ref": "#/components/schemas/Note"
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
             }
           },
           "default": {
             "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested note, proposal or source is inaccessible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The revision changed, proposal is unavailable, or the key belongs to a different request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1275,6 +1321,358 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/NoteUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notes/{note_id}/proposals": {
+      "post": {
+        "operationId": "createNoteProposal",
+        "tags": [
+          "notes"
+        ],
+        "summary": "createNoteProposal",
+        "description": "",
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteProposal"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested note, proposal or source is inaccessible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The revision changed, proposal is unavailable, or the key belongs to a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "This proposal requires a configured text model.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 191,
+              "pattern": "^[!-~]+$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteProposalCreate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notes/{note_id}/proposals/{proposal_id}": {
+      "get": {
+        "operationId": "getNoteProposal",
+        "tags": [
+          "notes"
+        ],
+        "summary": "getNoteProposal",
+        "description": "",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteProposal"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested note, proposal or source is inaccessible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/notes/{note_id}/proposals/{proposal_id}/apply": {
+      "post": {
+        "operationId": "applyNoteProposal",
+        "tags": [
+          "notes"
+        ],
+        "summary": "applyNoteProposal",
+        "description": "",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Note"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested note, proposal or source is inaccessible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The revision changed, proposal is unavailable, or the key belongs to a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteRevision"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notes/{note_id}/answers/{run_id}": {
+      "put": {
+        "operationId": "attachNoteAnswer",
+        "tags": [
+          "notes"
+        ],
+        "summary": "attachNoteAnswer",
+        "description": "",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Note"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested note, proposal or source is inaccessible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The revision changed, proposal is unavailable, or the key belongs to a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteRevision"
               }
             }
           }
@@ -1881,6 +2279,88 @@
         ]
       }
     },
+    "/api/v1/notes/{note_id}/evidence/{kind}/{evidence_id}": {
+      "get": {
+        "operationId": "getNoteEvidence",
+        "tags": [
+          "notes"
+        ],
+        "summary": "getNoteEvidence",
+        "description": "Read original evidence cited by the pinned note baseline.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceEvidence"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The evidence does not belong to the requested authorized video version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "transcript",
+                "frame"
+              ]
+            }
+          },
+          {
+            "name": "evidence_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/runs/{run_id}/web-sources/{source_id}": {
       "get": {
         "operationId": "getWebSource",
@@ -2354,6 +2834,67 @@
           },
           {
             "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "frame_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/notes/{note_id}/frames/{frame_id}/image": {
+      "get": {
+        "operationId": "getNoteFrameImage",
+        "tags": [
+          "notes"
+        ],
+        "summary": "getNoteFrameImage",
+        "description": "Read a JPEG cited by the pinned note baseline.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error; see docs/api-contract.md for stable error codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "note_id",
             "in": "path",
             "required": true,
             "schema": {
@@ -6588,7 +7129,7 @@
         ],
         "additionalProperties": false
       },
-      "Note": {
+      "EditableNoteChapter": {
         "type": "object",
         "properties": {
           "id": {
@@ -6600,25 +7141,121 @@
             "minLength": 1
           },
           "body_markdown": {
-            "type": "string"
-          },
-          "revision": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "evidence": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Evidence"
-            }
+            "type": "string",
+            "maxLength": 200000
           }
         },
         "required": [
           "id",
           "title",
+          "body_markdown"
+        ],
+        "additionalProperties": false
+      },
+      "NoteAnswerAttachment": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "added_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "question": {
+            "type": "string",
+            "minLength": 1
+          },
+          "answer": {
+            "type": "object",
+            "required": [
+              "run_id",
+              "evidence",
+              "answer"
+            ],
+            "properties": {
+              "run_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "additions": {
+                "$ref": "#/components/schemas/ChatRunAdditions"
+              }
+            }
+          }
+        },
+        "required": [
+          "run_id",
+          "added_revision",
+          "question",
+          "answer"
+        ],
+        "additionalProperties": false
+      },
+      "Note": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "body_markdown": {
+            "type": "string",
+            "maxLength": 200000
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/IllustratedNoteTranscriptEvidence"
+                },
+                {
+                  "$ref": "#/components/schemas/IllustratedNoteFrameEvidence"
+                }
+              ]
+            }
+          },
+          "chapters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EditableNoteChapter"
+            }
+          },
+          "answers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoteAnswerAttachment"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "video_id",
+          "version_id",
+          "title",
           "body_markdown",
           "revision",
-          "evidence"
+          "evidence",
+          "chapters",
+          "answers"
         ],
         "additionalProperties": false
       },
@@ -6643,6 +7280,156 @@
           "title",
           "body_markdown",
           "revision"
+        ],
+        "additionalProperties": false
+      },
+      "NoteRevision": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "NoteProposalCreate": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "rewrite_selection",
+              "regenerate_chapter"
+            ]
+          },
+          "chapter_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "start_offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_offset": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "instruction": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "kind",
+          "chapter_id",
+          "revision"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "rewrite_selection"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "start_offset",
+                "end_offset"
+              ]
+            },
+            "else": {
+              "properties": {
+                "start_offset": false,
+                "end_offset": false
+              }
+            }
+          }
+        ]
+      },
+      "NoteProposal": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "note_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "enum": [
+              "rewrite_selection",
+              "regenerate_chapter"
+            ]
+          },
+          "chapter_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "base_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "status": {
+            "enum": [
+              "generating",
+              "ready",
+              "failed",
+              "applied"
+            ]
+          },
+          "start_offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "original_markdown": {
+            "type": "string"
+          },
+          "replacement_markdown": {
+            "type": "string"
+          },
+          "source_type": {
+            "enum": [
+              "source_grounded",
+              "supplementary_explanation"
+            ]
+          },
+          "error_code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "applied_revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "note_id",
+          "kind",
+          "chapter_id",
+          "base_revision",
+          "status",
+          "start_offset",
+          "end_offset",
+          "original_markdown",
+          "replacement_markdown",
+          "source_type"
         ],
         "additionalProperties": false
       },

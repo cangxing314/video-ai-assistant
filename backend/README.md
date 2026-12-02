@@ -11,11 +11,13 @@ go run ./cmd/api -migrate-only
 go run ./cmd/api
 ```
 
-完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索、截图、图文笔记和单素材问答。已有数据库需先运行迁移，应用到 `000016`。页面入口与操作见 [素材工作区](../web/README.md)。
+完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索、截图、图文笔记和单素材问答。已有数据库需先运行迁移，应用到 `000017`。页面入口与操作见 [素材工作区](../web/README.md)。
 
 配置 `INTERNAL_SERVICE_TOKEN` 后，Go API 会处理持久化的问答轮次。Agent 地址默认根据 `AGENT_PORT` 指向本机，也可通过 `AGENT_BASE_URL` 指定。Python 侧使用同一凭证并通过 `GO_TOOLS_BASE_URL` 指回 Go。启动方式见 [Agent 服务](../agent-service/README.md)。
 
 问答默认关闭联网。配置 `BRAVE_SEARCH_API_KEY` 后，逐轮开启且 Agent 决定补查时，Go 会把有界的提问文本发给搜索服务，并直接读取最多三个公开结果页。配置现有 `TEXT_MODEL_*` 后，模型可以基于提问提供独立的通用解释。问答的查询向量和模型补充共用现有模型用量账本，每轮最多 `MAX_MODEL_CALLS` 次。Go 将核验后的取证结果保存在配置的 Redis，过期接管时复查并恢复该阶段。供应商接口参见 [Brave Web Search](https://api-dashboard.search.brave.com/documentation/services/web-search)。
+
+笔记选段改写和带要求的按章重生成使用现有 `TEXT_MODEL_*`，调用计入统一模型用量账本。文本模型留空时仍可编辑、保存、加入问答，以及按原始证据重新生成章节提案。
 
 单帧 OCR 和画面解释共享可选的 `VISION_MODEL_BASE_URL`、`VISION_MODEL_API_KEY` 和 `VISION_MODEL_NAME` 配置。API 与 Worker 使用同一组值。Base URL 指向兼容 API 前缀（如 `/v1`），模型需要支持 JPEG 图片输入和 JSON 对象响应。用量通过现有账本预占和结算。 [图像输入协议](https://developers.openai.com/api/docs/guides/images-vision?api-mode=chat)
 

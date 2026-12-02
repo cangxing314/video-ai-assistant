@@ -94,6 +94,7 @@
                   <button id="chat-submit" type="submit" disabled>提问</button>
                   <button id="chat-cancel" class="secondary" type="button" hidden>取消本轮</button>
                   <button id="chat-refresh" class="secondary" type="button" hidden>重查进度</button>
+                  <button id="chat-attach-note" class="secondary" type="button" hidden>加入笔记</button>
                 </div>
                 <p id="chat-web-help" class="meta">开启后，问题可能发送给网页搜索服务。</p>
               </form>
@@ -126,7 +127,42 @@
                 <button id="select-note" class="secondary" type="button" hidden>生成图文笔记</button>
               </div>
               <p id="note-message" class="notice" role="status"></p>
-              <div id="note-content" class="note-content"></div>
+              <details id="note-editor" class="note-editor" hidden>
+                <summary>编辑笔记</summary>
+                <form id="note-edit-form">
+                  <label for="draft-title">笔记标题</label>
+                  <input id="draft-title" maxlength="255" required>
+                  <label for="draft-chapter">章节</label>
+                  <select id="draft-chapter"></select>
+                  <label for="draft-body">章节 Markdown</label>
+                  <textarea id="draft-body" rows="9" spellcheck="false"></textarea>
+                  <div class="actions">
+                    <button id="draft-save" type="submit">保存笔记</button>
+                    <button id="draft-reload" class="secondary" type="button">载入已保存稿</button>
+                    <span id="draft-revision" class="meta"></span>
+                  </div>
+                  <label for="draft-instruction">改写要求（可选）</label>
+                  <input id="draft-instruction" maxlength="1000" placeholder="例如，精简为便于复习的表述">
+                  <div class="actions">
+                    <button id="draft-rewrite" class="secondary" type="button">改写选段</button>
+                    <button id="draft-regenerate" class="secondary" type="button">重生成本章</button>
+                  </div>
+                </form>
+                <p id="draft-message" class="notice" role="status"></p>
+                <section id="draft-proposal" class="draft-proposal" aria-labelledby="draft-proposal-heading" hidden>
+                  <h3 id="draft-proposal-heading">提案预览</h3>
+                  <h4>原内容</h4>
+                  <pre id="draft-before"></pre>
+                  <h4>替换内容</h4>
+                  <pre id="draft-after"></pre>
+                  <button id="draft-apply" type="button">应用提案</button>
+                </section>
+              </details>
+              <section id="note-answers" class="note-content note-answers" aria-label="已加入的问答" hidden></section>
+              <details id="note-baseline" class="note-editor" hidden>
+                <summary>查看原始笔记依据</summary>
+                <div id="note-content" class="note-content"></div>
+              </details>
             </section>
           </div>
           <aside class="side-column">

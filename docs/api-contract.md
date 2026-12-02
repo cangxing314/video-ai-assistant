@@ -73,6 +73,14 @@
 
 `GET /videos/{video_id}/illustrated-note` 读取当前素材版本已发布的结构化 `NoteDocument`。文档包含稳定 ID、生成器、修订号和按时间排序的章节。字幕摘录块的证据提供原片段 ID 与起止毫秒，图片块的证据提供原帧 ID 和微秒时间。章节可能记录选图略过原因。图片沿用授权截图接口。
 
+### 可编辑笔记与提案
+
+- `GET /notes/{note_id}` 通过结构化笔记 ID 读取固定素材版本的可编辑 Markdown、章节、证据、附加问答和修订号。初次读取从生成基线渲染修订 1。原字幕和原帧使用 `/notes/{note_id}/evidence/{kind}/{evidence_id}` 回查，图片使用 `/notes/{note_id}/frames/{frame_id}/image`。
+- `PATCH /notes/{note_id}` 接收 `title`、`body_markdown` 和客户端读取的 `revision`。章节标记 `<!-- note-chapter:<chapter_id> -->` 维持生成基线的身份和顺序。保存仅更新可编辑稿，旧修订返回 `409 REVISION_CONFLICT` 和 `current_revision`。
+- `POST /notes/{note_id}/proposals` 接收 `kind`、`chapter_id`、`revision` 和可选的 `instruction`，并要求 `Idempotency-Key`。选段改写使用 `rewrite_selection`，需提供相对当前章节正文的 `start_offset` 和 `end_offset`，按 Unicode 码点计数，起点包含、终点排除。按章重生成使用 `regenerate_chapter`。启用文本模型时会发送选段或目标章节及该章证据。无模型时可以按原始证据生成无附加要求的章节提案。
+- `GET /notes/{note_id}/proposals/{proposal_id}` 读取提案的原文和替换预览。仅在用户调用 `POST /notes/{note_id}/proposals/{proposal_id}/apply` 并传入同一 `revision` 时更新草稿。应用同时核对目标篇章和原文，逐字节保留其他章节。
+- `PUT /notes/{note_id}/answers/{run_id}` 接收当前修订，将已发布问答的原问题及结构化答案作为独立快照加入笔记。同一轮次可幂等重放。素材版本须在问答冻结范围内且仍获授权。答复保留原视频、模型和网页各自的来源，读取时重新核对访问权限。
+
 选择图文笔记后，章节与选图依次完成即派发生成任务。初版笔记从原字幕摘录与原始截图构建。OCR 和画面解释可以在截图中单独读取。未保存笔记或越权时统一返回 `404`。
 
 ## 处理计划

@@ -67,6 +67,26 @@ func (s *Service) OpenCollectionConversationFrame(ctx context.Context, owner, co
 	return s.openFrameInVersion(query, frame)
 }
 
+func (s *Service) GetNoteEvidence(ctx context.Context, owner, note, kind, id string) (SourceEvidence, error) {
+	result, err := readSourceEvidence(noteEvidenceVersion(s.repo.db.WithContext(ctx), owner, note, id), kind, id)
+	if err == nil && kind == EvidenceFrame {
+		result.ImageURL = "/api/v1/notes/" + note + "/frames/" + id + "/image"
+	}
+	return result, err
+}
+
+func (s *Service) OpenNoteFrame(ctx context.Context, owner, note, frame string) (*os.File, string, error) {
+	return s.openFrameInVersion(noteEvidenceVersion(s.repo.db.WithContext(ctx), owner, note, frame), frame)
+}
+
+func noteEvidenceVersion(db *gorm.DB, owner, note, id string) *gorm.DB {
+	return db.Table("video_illustrated_notes AS n").
+		Joins("JOIN video_versions AS vv ON vv.id = n.version_id").
+		Joins("JOIN videos AS v ON v.id = vv.video_id AND v.owner_id = ? AND v.deleted_at IS NULL", owner).
+		Joins("JOIN users AS u ON u.id = v.owner_id AND u.status = 'active'").
+		Where("n.id = ? AND JSON_SEARCH(n.document, 'one', ?, NULL, '$.chapters[*].blocks[*].evidence.id') IS NOT NULL", note, id)
+}
+
 func (s *Service) openFrameInVersion(query *gorm.DB, frame string) (*os.File, string, error) {
 	record, err := readFrameInVersion(query, frame)
 	if err != nil {

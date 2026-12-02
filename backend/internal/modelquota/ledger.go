@@ -15,8 +15,8 @@ const RequestTimeout = 2 * time.Minute
 
 var (
 	ErrQuotaExceeded = errors.New("model quota exceeded")
-	ErrPendingUsage  = errors.New("task has a call with unresolved usage")
-	ErrAttemptLost   = errors.New("model call requires a current task attempt")
+	ErrPendingUsage  = errors.New("execution has a call with unresolved usage")
+	ErrAttemptLost   = errors.New("model call requires a current execution attempt")
 	ErrUsageConflict = errors.New("reservation is not eligible for this settlement")
 )
 
@@ -101,8 +101,14 @@ func (m *Meter) reserveRun(ctx context.Context, tx *sql.Tx, model string, estima
 	var maxCalls int64
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(r.limits, '$.model_calls')) AS UNSIGNED), ?) FROM runs r
 		JOIN run_attempts a ON a.run_id = r.id AND a.execution_epoch = r.execution_epoch AND a.status = 'running'
-		JOIN conversations c ON c.id = r.conversation_id AND c.owner_id = r.owner_id AND c.active_run_id = r.id
-		WHERE r.id = ? AND r.owner_id = ? AND r.execution_epoch = ? AND r.kind = 'chat'
+		LEFT JOIN conversations c ON c.id = r.conversation_id AND c.owner_id = r.owner_id AND c.active_run_id = r.id
+		LEFT JOIN note_proposals p ON r.kind = 'note' AND p.id = r.id AND p.status = 'generating'
+		LEFT JOIN notes n ON n.id = p.note_id AND n.owner_id = r.owner_id
+		LEFT JOIN video_illustrated_notes b ON b.id = n.illustrated_note_id AND b.version_id = r.version_id
+		LEFT JOIN video_versions vv ON vv.id = b.version_id
+		LEFT JOIN videos v ON v.id = vv.video_id AND v.owner_id = r.owner_id AND v.deleted_at IS NULL
+		WHERE r.id = ? AND r.owner_id = ? AND r.execution_epoch = ?
+		AND ((r.kind = 'chat' AND c.id IS NOT NULL) OR (r.kind = 'note' AND v.id IS NOT NULL))
 		AND r.status = 'running' AND r.cancel_requested = FALSE AND r.lease_expires_at > UTC_TIMESTAMP(6) FOR UPDATE`,
 		m.ledger.limits.RunCalls, m.runID, m.ownerID, m.epoch).Scan(&maxCalls)
 	if errors.Is(err, sql.ErrNoRows) {

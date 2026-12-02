@@ -1,6 +1,7 @@
 import {readEvents, seekTime, timeLabel} from "./protocol.js";
 import {frameAnalysisControls, type FrameAnalysis} from "./frame-analysis.js";
 import {chatActive, chatSections, type ChatRun} from "./chat.js";
+import {noteSelection, replaceDraftChapters, type NoteDraft, type NoteProposal} from "./note-editor.js";
 
 type Product = {status: string; reason?: string};
 type Video = {
@@ -20,11 +21,17 @@ type NoteBlock =
   | {kind: "excerpt"; text: string; evidence: {id: string; start_ms: number; end_ms: number}}
   | {kind: "image"; evidence: {id: string; timestamp_us: number}};
 type NoteDocument = {
+  id: string;
   version_id: string;
   chapters: {title: string; start_ms: number; end_ms: number; visual_reason?: string; blocks: NoteBlock[]}[];
 };
 type ChatState = {
   version: string; conversation?: string; run?: string; active: boolean; checking: boolean; submitting: boolean;
+  retry?: {body: string; key: string};
+  answerRun?: string;
+};
+type DraftEditor = {
+  note: NoteDraft; chapter: string; changes: Map<string, string>; busy: boolean; proposal?: NoteProposal;
   retry?: {body: string; key: string};
 };
 type View = {
@@ -35,6 +42,7 @@ type View = {
   framesRequested: boolean; frameBusy: boolean; frameRequest: number;
   noteLoaded: boolean;
   chat?: ChatState;
+  editor?: DraftEditor;
 };
 
 function element<T extends HTMLElement>(id: string): T {
@@ -64,6 +72,7 @@ const framePanel = element("frame-panel");
 const frameList = element("frames");
 const captureButton = element<HTMLButtonElement>("capture-frame");
 const noteContent = element("note-content");
+const noteBaseline = element<HTMLDetailsElement>("note-baseline");
 const selectNote = element<HTMLButtonElement>("select-note");
 const chatForm = element<HTMLFormElement>("chat-form");
 const chatQuestion = element<HTMLInputElement>("chat-question");
@@ -73,6 +82,19 @@ const chatCancel = element<HTMLButtonElement>("chat-cancel");
 const chatRefresh = element<HTMLButtonElement>("chat-refresh");
 const chatAnswer = element("chat-answer");
 const selectQAIndex = element<HTMLButtonElement>("select-qa-index");
+const chatAttach = element<HTMLButtonElement>("chat-attach-note");
+const noteEditor = element<HTMLDetailsElement>("note-editor");
+const noteAnswers = element("note-answers");
+const draftForm = element<HTMLFormElement>("note-edit-form");
+const draftTitle = element<HTMLInputElement>("draft-title");
+const draftChapter = element<HTMLSelectElement>("draft-chapter");
+const draftBody = element<HTMLTextAreaElement>("draft-body");
+const draftInstruction = element<HTMLInputElement>("draft-instruction");
+const draftSave = element<HTMLButtonElement>("draft-save");
+const draftReload = element<HTMLButtonElement>("draft-reload");
+const draftRewrite = element<HTMLButtonElement>("draft-rewrite");
+const draftRegenerate = element<HTMLButtonElement>("draft-regenerate");
+const draftApply = element<HTMLButtonElement>("draft-apply");
 
 const tokenKey = "video-assistant.token";
 const videoIDPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -118,7 +140,10 @@ async function apiResponse(path: string, bearer: string, init: RequestInit): Pro
   if (response.ok) return response;
   if (response.status === 401 && bearer && bearer === token) showSession("", "登录已失效，请重新登录。");
   const body = await response.json().catch(() => null);
-  const explanation = body?.error?.code === "VISION_MODEL_NOT_CONFIGURED" ? "尚未配置视觉模型。" : body?.error?.message;
+  const explanation = ({
+    VISION_MODEL_NOT_CONFIGURED: "尚未配置视觉模型。",
+    NOTE_MODEL_UNAVAILABLE: "此提案需要先配置文本模型。",
+  } as Record<string, string>)[body?.error?.code] ?? body?.error?.message;
   const message = response.status === 404 ? "素材或产物不可访问。" : explanation ?? "请求失败，请重试。";
   throw new ApiError(response.status, message);
 }
@@ -172,6 +197,7 @@ function openVideo(id: string) {
   clearImages(frameList);
   clearImages(noteContent);
   resetChat();
+  resetDraft();
   summaryText.textContent = "";
   keyword.value = "";
   nextPage.hidden = true;
@@ -327,6 +353,8 @@ function renderVideo(view: View, video: Video) {
     view.framesRequested = false;
     view.frameBusy = false;
     view.noteLoaded = false;
+    view.editor = undefined;
+    resetDraft();
     ++view.frameRequest;
     clearImages(frameList);
     clearImages(noteContent);
@@ -371,6 +399,7 @@ function resetChat() {
   chatForm.reset();
   chatAnswer.replaceChildren();
   chatRefresh.hidden = true;
+  chatAttach.hidden = true;
   updateChatControls();
   notice("chat-message", "");
 }
@@ -413,11 +442,13 @@ chatForm.addEventListener("submit", async event => {
     });
     if (!currentChat(view, chat)) return;
     chat.run = run.run_id;
+    chat.answerRun = undefined;
     sessionStorage.setItem(chatRunKey(view, chat), run.run_id);
     chat.retry = undefined;
     chat.active = true;
     chatForm.reset();
     chatAnswer.replaceChildren();
+    updateDraftControls(view);
     notice("chat-message", "问答已排队。");
     void trackChat(view, chat);
   } catch (error) {
@@ -487,6 +518,8 @@ function renderChatRun(view: View, chat: ChatState, run: ChatRun) {
     succeeded: "本轮已完成。", partially_succeeded: "已保留可以返回的回答。", failed: "本轮问答失败。",
     cancelled: "本轮已取消。", timed_out: "本轮问答超时。",
   };
+  chat.answerRun = run.result?.answer ? run.id : undefined;
+  updateDraftControls(view);
   notice("chat-message", status[run.status] ?? (statuses[run.status] ?? run.status), run.status === "failed");
   if (!chat.active && run.result === null && Object.keys(run.usage).length === 0) return;
   const fragment = document.createDocumentFragment();
@@ -495,6 +528,26 @@ function renderChatRun(view: View, chat: ChatState, run: ChatRun) {
     intro.textContent = run.result.answer.message;
     fragment.append(intro);
   }
+  fragment.append(answerSections(view, run));
+  const extra = run.result?.additions;
+  const details: string[] = [];
+  if (extra && ["failed", "unavailable", "no_results", "partial"].includes(extra.web_status)) details.push("部分或全部网页未取得可引用内容。");
+  if (extra && ["failed", "quota_limited"].includes(extra.supplement_status)) details.push("模型补充未完成。");
+  const usage: Record<string, string> = {actual: "实际", estimated: "估算", reserved: "预占", unknown: "待核对"};
+  for (const [key, value] of Object.entries(run.usage)) {
+    if (usage[key]) details.push(`模型用量${usage[key]} ${value.tokens} tokens`);
+  }
+  if (details.length) {
+    const meta = document.createElement("p");
+    meta.className = "meta";
+    meta.textContent = details.join(" · ");
+    fragment.append(meta);
+  }
+  chatAnswer.replaceChildren(fragment);
+}
+
+function answerSections(view: View, run: ChatRun): DocumentFragment {
+  const fragment = document.createDocumentFragment();
   for (const section of chatSections(run, view.id)) {
     const block = document.createElement("section");
     const title = document.createElement("h3");
@@ -516,21 +569,7 @@ function renderChatRun(view: View, chat: ChatState, run: ChatRun) {
     }
     fragment.append(block);
   }
-  const extra = run.result?.additions;
-  const details: string[] = [];
-  if (extra && ["failed", "unavailable", "no_results", "partial"].includes(extra.web_status)) details.push("部分或全部网页未取得可引用内容。");
-  if (extra && ["failed", "quota_limited"].includes(extra.supplement_status)) details.push("模型补充未完成。");
-  const usage: Record<string, string> = {actual: "实际", estimated: "估算", reserved: "预占", unknown: "待核对"};
-  for (const [key, value] of Object.entries(run.usage)) {
-    if (usage[key]) details.push(`模型用量${usage[key]} ${value.tokens} tokens`);
-  }
-  if (details.length) {
-    const meta = document.createElement("p");
-    meta.className = "meta";
-    meta.textContent = details.join(" · ");
-    fragment.append(meta);
-  }
-  chatAnswer.replaceChildren(fragment);
+  return fragment;
 }
 
 function renderProducts(view: View) {
@@ -759,6 +798,11 @@ function renderNote(view: View) {
   selectNote.hidden = state.status !== "not_selected" || product(view, "playback").status !== "available";
   if (state.status !== "available") {
     view.noteLoaded = false;
+    noteBaseline.hidden = true;
+    if (view.editor) {
+      view.editor = undefined;
+      resetDraft();
+    }
     clearImages(noteContent);
     notice("note-message", describe(state));
   } else if (!view.noteLoaded) {
@@ -814,12 +858,175 @@ async function loadNote(view: View) {
       }
     }
     notice("note-message", "");
+    noteBaseline.hidden = false;
+    try {
+      const draft = await json<NoteDraft>("/notes/"+documentNote.id, view.token, {signal: view.controller.signal});
+      if (active() && draft.version_id === version) setDraft(view, draft);
+    } catch (error) {
+      if (active()) notice("note-message", errorMessage(error), true);
+    }
   } catch (error) {
     if (!active()) return;
     view.noteLoaded = false;
     notice("note-message", errorMessage(error), true);
   }
 }
+
+function resetDraft() {
+  noteEditor.hidden = true;
+  noteEditor.open = false;
+  noteBaseline.hidden = true;
+  noteBaseline.open = false;
+  noteAnswers.hidden = true;
+  noteAnswers.replaceChildren();
+  element("draft-proposal").hidden = true;
+  draftForm.reset();
+  chatAttach.hidden = true;
+  notice("draft-message", "");
+}
+
+function setDraft(view: View, note: NoteDraft, chapterID?: string) {
+  const chapter = note.chapters.find(item => item.id === chapterID) ?? note.chapters[0];
+  if (!chapter) return;
+  if (!view.editor) noteEditor.open = true;
+  view.editor = {note, chapter: chapter.id, changes: new Map(), busy: false};
+  draftTitle.value = note.title;
+  draftChapter.replaceChildren(...note.chapters.map(item => new Option(item.title, item.id)));
+  draftChapter.value = chapter.id;
+  draftBody.value = chapter.body_markdown;
+  draftInstruction.value = "";
+  element("draft-revision").textContent = "修订 " + note.revision;
+  element("draft-proposal").hidden = true;
+  noteEditor.hidden = false;
+  noteAnswers.replaceChildren();
+  for (const attachment of note.answers) {
+    const entry = document.createElement("section");
+    const question = document.createElement("h3");
+    question.textContent = attachment.question;
+    const blurb = document.createElement("p");
+    blurb.textContent = attachment.answer.answer?.message ?? "";
+    entry.append(question, blurb, answerSections(view, {
+      id: attachment.run_id, status: "succeeded", web_enabled: Boolean(attachment.answer.additions?.web_grounded),
+      usage: {}, result: attachment.answer, evidence: attachment.answer.evidence,
+    }));
+    noteAnswers.append(entry);
+  }
+  noteAnswers.hidden = note.answers.length === 0;
+  updateDraftControls(view);
+}
+
+function draftDirty(editor: DraftEditor): boolean {
+  return draftTitle.value.trim() !== editor.note.title ||
+    replaceDraftChapters(editor.note.body_markdown, editor.changes) !== editor.note.body_markdown;
+}
+
+function updateDraftControls(view: View) {
+  const editor = view.editor;
+  const answer = view.chat?.answerRun;
+  chatAttach.hidden = !editor || !answer || editor.note.answers.some(item => item.run_id === answer);
+  if (!editor) return;
+  const dirty = draftDirty(editor);
+  const locked = editor.busy || dirty;
+  draftTitle.disabled = draftChapter.disabled = draftBody.disabled = draftInstruction.disabled = draftReload.disabled = editor.busy;
+  draftSave.disabled = editor.busy || !dirty || !draftTitle.value.trim();
+  draftRegenerate.disabled = locked;
+  draftRewrite.disabled = locked || !noteSelection(draftBody.value, draftBody.selectionStart, draftBody.selectionEnd);
+  draftApply.disabled = locked || editor.proposal?.status !== "ready" || editor.proposal.base_revision !== editor.note.revision;
+  chatAttach.disabled = locked;
+  chatAttach.title = dirty ? "请先保存笔记" : "";
+}
+
+draftForm.addEventListener("input", () => {
+  const view = current, editor = view?.editor;
+  if (!view || !editor) return;
+  editor.changes.set(editor.chapter, draftBody.value);
+  updateDraftControls(view);
+});
+draftBody.addEventListener("select", () => { if (current) updateDraftControls(current); });
+draftChapter.addEventListener("change", () => {
+  const view = current, editor = view?.editor;
+  if (!view || !editor) return;
+  editor.chapter = draftChapter.value;
+  draftBody.value = editor.changes.get(editor.chapter) ?? editor.note.chapters.find(item => item.id === editor.chapter)?.body_markdown ?? "";
+  updateDraftControls(view);
+});
+
+async function changeDraft(action: (view: View, editor: DraftEditor, signal: AbortSignal) => Promise<NoteDraft | void>, message: string) {
+  const view = current, editor = view?.editor;
+  if (!view || !editor || editor.busy) return;
+  editor.busy = true;
+  notice("draft-message", message);
+  updateDraftControls(view);
+  try {
+    const updated = await action(view, editor, view.controller.signal);
+    if (current !== view || view.editor !== editor) return;
+    if (updated) setDraft(view, updated, editor.chapter);
+    notice("draft-message", updated ? "已读取修订 " + updated.revision + "。" : "");
+  } catch (error) {
+    if (current !== view || view.editor !== editor) return;
+    const conflict = error instanceof ApiError && error.status === 409;
+    notice("draft-message", conflict ? "已保存稿的修订发生变化，当前输入仍保留。可载入已保存稿后继续。" : errorMessage(error), true);
+    noteEditor.open = true;
+  } finally {
+    editor.busy = false;
+    if (current === view) updateDraftControls(view);
+  }
+}
+
+draftForm.addEventListener("submit", event => {
+  event.preventDefault();
+  void changeDraft((view, editor, signal) => json<NoteDraft>("/notes/"+editor.note.id, view.token, {
+    method: "PATCH", signal,
+    body: JSON.stringify({title: draftTitle.value, revision: editor.note.revision,
+      body_markdown: replaceDraftChapters(editor.note.body_markdown, editor.changes)}),
+  }), "正在保存笔记…");
+});
+draftReload.addEventListener("click", () => void changeDraft((view, editor, signal) =>
+  json<NoteDraft>("/notes/"+editor.note.id, view.token, {signal}), "正在载入已保存稿…"));
+
+function previewDraft(kind: "rewrite_selection" | "regenerate_chapter") {
+  const offsets = kind === "rewrite_selection" ? noteSelection(draftBody.value, draftBody.selectionStart, draftBody.selectionEnd) : undefined;
+  if (kind === "rewrite_selection" && !offsets) return;
+  void changeDraft(async (view, editor, signal) => {
+    const body = JSON.stringify({kind, chapter_id: editor.chapter, revision: editor.note.revision, instruction: draftInstruction.value, ...offsets});
+    if (editor.retry?.body !== body) editor.retry = {body, key: crypto.randomUUID()};
+    const base = "/notes/"+editor.note.id+"/proposals";
+    let proposal = await json<NoteProposal>(base, view.token, {
+      method: "POST", signal, headers: {"Idempotency-Key": editor.retry.key}, body,
+    });
+    while (proposal.status === "generating" && current === view && view.editor === editor) {
+      await new Promise(resolve => setTimeout(resolve, 750));
+      proposal = await json<NoteProposal>(base+"/"+proposal.id, view.token, {signal});
+    }
+    if (current !== view || view.editor !== editor) return;
+    editor.retry = undefined;
+    if (proposal.status === "failed") {
+      const error = proposal.error_code === "MODEL_QUOTA_LIMITED" ? "本次模型用量已达上限。" : "提案生成失败，请重试。";
+      throw new ApiError(422, error);
+    }
+    editor.proposal = proposal;
+    element("draft-before").textContent = proposal.original_markdown;
+    element("draft-after").textContent = proposal.replacement_markdown;
+    element("draft-proposal").hidden = false;
+  }, "正在生成提案…");
+}
+draftRewrite.addEventListener("click", () => previewDraft("rewrite_selection"));
+draftRegenerate.addEventListener("click", () => previewDraft("regenerate_chapter"));
+draftApply.addEventListener("click", () => void changeDraft((view, editor, signal) => {
+  const proposal = editor.proposal;
+  if (!proposal) return Promise.resolve();
+  return json<NoteDraft>("/notes/"+editor.note.id+"/proposals/"+proposal.id+"/apply", view.token, {
+    method: "POST", signal, body: JSON.stringify({revision: proposal.base_revision}),
+  });
+}, "正在应用提案…"));
+chatAttach.addEventListener("click", () => void changeDraft(async (view, editor, signal) => {
+  const run = view.chat?.answerRun;
+  if (!run) return;
+  noteEditor.open = true;
+  return json<NoteDraft>("/notes/"+editor.note.id+"/answers/"+run, view.token, {
+    method: "PUT", signal, body: JSON.stringify({revision: editor.note.revision}),
+  });
+}, "正在保存问答及引用…"));
 
 async function loadContents<T extends {version_id: string}>(view: View, kind: "chapters" | "summary", render: (content: T) => void) {
   const version = view.version;

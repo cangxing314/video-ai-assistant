@@ -29,6 +29,38 @@ type AgentUsage struct {
 	Tokens int64 `json:"tokens"`
 }
 
+// ReadAnswerForNote binds the published answer to the note's pinned version in the caller's snapshot.
+func ReadAnswerForNote(ctx context.Context, tx *gorm.DB, owner, runID, video, version string) (string, *agentservice.TextFactResult, error) {
+	run, snapshot, limits, err := readRunSnapshot(tx, owner, runID)
+	if err != nil {
+		return "", nil, err
+	}
+	if run.Status != "succeeded" && run.Status != "partially_succeeded" {
+		return "", nil, ErrNotFound
+	}
+	access, err := readManifestMemberAccess(tx, owner, snapshot.Manifest)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, member := range snapshot.Manifest.Members {
+		if member.VideoID != video || member.VersionID == nil || *member.VersionID != version {
+			continue
+		}
+		if _, ok := access[manifestKey(member)]; !ok {
+			break
+		}
+		answer, err := readAgentAnswer(ctx, tx, owner, run, snapshot, limits)
+		if err != nil {
+			return "", nil, err
+		}
+		if answer != nil && answer.Answer != nil {
+			return snapshot.Question, answer, nil
+		}
+		break
+	}
+	return "", nil, ErrNotFound
+}
+
 func (r *Repository) GetAgentRun(ctx context.Context, owner, id string) (AgentRunView, error) {
 	var view AgentRunView
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

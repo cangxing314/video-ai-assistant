@@ -271,8 +271,37 @@ schemas = {
     'Run': obj({'id': ID, 'kind': TEXT, 'status': {'enum': ['queued', 'running', 'retry_wait', 'cancel_requested', 'succeeded', 'partially_succeeded', 'failed', 'cancelled', 'timed_out']}, 'result': {'type': ['object', 'null']}, 'usage': {'type': 'object'}, 'evidence': {'type': 'array'}, 'web_enabled': {'type': 'boolean'}}, ['id', 'kind', 'status', 'evidence']),
     'SearchRequest': obj({'query': {'type': 'string', 'minLength': 1, 'maxLength': 2000}, 'video_ids': {'type': 'array', 'items': ID, 'maxItems': 50}, 'modality': {'enum': ['transcript', 'visual'], 'default': 'transcript'}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50, 'default': 10}}, ['query']),
     'SearchResponse': obj({'items': {'type': 'array', 'items': ref('Evidence')}, 'incomplete': {'type': 'boolean'}}, ['items', 'incomplete']),
-    'Note': obj({'id': ID, 'title': TEXT, 'body_markdown': {'type': 'string'}, 'revision': {'type': 'integer', 'minimum': 1}, 'evidence': {'type': 'array', 'items': ref('Evidence')}}, ['id', 'title', 'body_markdown', 'revision', 'evidence']),
+    'EditableNoteChapter': obj({
+        'id': ID, 'title': TEXT, 'body_markdown': {'type': 'string', 'maxLength': 200000},
+    }, ['id', 'title', 'body_markdown']),
+    'NoteAnswerAttachment': obj({
+        'run_id': ID, 'added_revision': REVISION, 'question': TEXT,
+        'answer': {'type': 'object', 'required': ['run_id', 'evidence', 'answer'],
+                   'properties': {'run_id': ID, 'additions': ref('ChatRunAdditions')}},
+    }, ['run_id', 'added_revision', 'question', 'answer']),
+    'Note': obj({
+        'id': ID, 'video_id': ID, 'version_id': ID, 'title': TEXT, 'revision': REVISION,
+        'body_markdown': {'type': 'string', 'maxLength': 200000},
+        'evidence': {'type': 'array', 'items': {'oneOf': [ref('IllustratedNoteTranscriptEvidence'), ref('IllustratedNoteFrameEvidence')]}},
+        'chapters': {'type': 'array', 'items': ref('EditableNoteChapter')},
+        'answers': {'type': 'array', 'items': ref('NoteAnswerAttachment')},
+    }, ['id', 'video_id', 'version_id', 'title', 'body_markdown', 'revision', 'evidence', 'chapters', 'answers']),
     'NoteUpdate': obj({'title': {'type': 'string', 'minLength': 1, 'maxLength': 255}, 'body_markdown': {'type': 'string', 'maxLength': 200000}, 'revision': {'type': 'integer', 'minimum': 1}}, ['title', 'body_markdown', 'revision']),
+    'NoteRevision': obj({'revision': REVISION}, ['revision']),
+    'NoteProposalCreate': obj({
+        'kind': {'enum': ['rewrite_selection', 'regenerate_chapter']}, 'chapter_id': ID, 'revision': REVISION,
+        'start_offset': {'type': 'integer', 'minimum': 0}, 'end_offset': {'type': 'integer', 'minimum': 1},
+        'instruction': {'type': 'string', 'maxLength': 1000},
+    }, ['kind', 'chapter_id', 'revision']),
+    'NoteProposal': obj({
+        'id': ID, 'note_id': ID, 'kind': {'enum': ['rewrite_selection', 'regenerate_chapter']}, 'chapter_id': ID,
+        'base_revision': REVISION, 'status': {'enum': ['generating', 'ready', 'failed', 'applied']},
+        'start_offset': {'type': 'integer', 'minimum': 0}, 'end_offset': {'type': 'integer', 'minimum': 0},
+        'original_markdown': {'type': 'string'}, 'replacement_markdown': {'type': 'string'},
+        'source_type': {'enum': ['source_grounded', 'supplementary_explanation']},
+        'error_code': TEXT, 'applied_revision': REVISION,
+    }, ['id', 'note_id', 'kind', 'chapter_id', 'base_revision', 'status', 'start_offset', 'end_offset',
+        'original_markdown', 'replacement_markdown', 'source_type']),
     'DatasetImport': obj({'name': TEXT, 'cases': {'type': 'array', 'minItems': 1, 'maxItems': 1000, 'items': {'type': 'object'}}}, ['name', 'cases']),
     'DatasetVersion': obj({'dataset_id': ID, 'version_id': ID, 'revision': {'type': 'integer', 'minimum': 1}, 'case_count': {'type': 'integer', 'minimum': 1}}, ['dataset_id', 'version_id', 'revision', 'case_count']),
     'ExperimentCreate': obj({'dataset_version_id': ID, 'agent_mode': {'enum': ['single', 'multi']}, 'visual_enabled': {'type': 'boolean'}, 'model_config_id': TEXT, 'retrieval_config_id': TEXT, 'graph_revision': TEXT, 'scorer_revision': TEXT}, ['dataset_version_id', 'agent_mode', 'visual_enabled', 'model_config_id', 'retrieval_config_id', 'graph_revision', 'scorer_revision']),
@@ -300,6 +329,11 @@ schemas['Run']['allOf'] = [{
     'else': {'properties': {'evidence': {'items': ref('Evidence')}}},
 }]
 schemas['MessageCreate']['dependentRequired'] = {'video_id': ['playback_ms']}
+schemas['NoteProposalCreate']['allOf'] = [{
+    'if': {'properties': {'kind': {'const': 'rewrite_selection'}}},
+    'then': {'required': ['start_offset', 'end_offset']},
+    'else': {'properties': {'start_offset': False, 'end_offset': False}},
+}]
 paths = {}
 
 
@@ -361,6 +395,10 @@ def main():
         ('/search', 'post', 'searchAssets', 'search', 'SearchResponse', 'SearchRequest'),
         ('/notes/{note_id}', 'get', 'getNote', 'notes', 'Note'),
         ('/notes/{note_id}', 'patch', 'saveNote', 'notes', 'Note', 'NoteUpdate'),
+        ('/notes/{note_id}/proposals', 'post', 'createNoteProposal', 'notes', 'NoteProposal', 'NoteProposalCreate', 201, True),
+        ('/notes/{note_id}/proposals/{proposal_id}', 'get', 'getNoteProposal', 'notes', 'NoteProposal'),
+        ('/notes/{note_id}/proposals/{proposal_id}/apply', 'post', 'applyNoteProposal', 'notes', 'Note', 'NoteRevision'),
+        ('/notes/{note_id}/answers/{run_id}', 'put', 'attachNoteAnswer', 'notes', 'Note', 'NoteRevision'),
         ('/eval/datasets/import', 'post', 'importDataset', 'evaluation', 'DatasetVersion', 'DatasetImport', 201, True),
         ('/eval/experiments', 'post', 'createExperiment', 'evaluation', 'Experiment', 'ExperimentCreate', 202, True),
         ('/eval/experiments', 'get', 'listExperiments', 'evaluation', 'ExperimentPage'),
@@ -371,6 +409,22 @@ def main():
         operation('/api/v1' + route[0], *route[1:])
     workspace = '/api/v1/videos/{video_id}'
     no_store = {'Cache-Control': {'schema': {'type': 'string', 'const': 'no-store'}}}
+    note_path = '/api/v1/notes/{note_id}'
+    for path, operations in paths.items():
+        if path.startswith(note_path):
+            for operation_entry in operations.values():
+                for success, reply in operation_entry['responses'].items():
+                    if success in ('200', '201'):
+                        reply['headers'] = no_store
+                operation_entry['responses']['404'] = {'description': 'The requested note, proposal or source is inaccessible.',
+                                                       'content': {'application/json': {'schema': ref('Error')}}}
+                if 'requestBody' in operation_entry:
+                    operation_entry['responses']['409'] = {'description': 'The revision changed, proposal is unavailable, or the key belongs to a different request.',
+                                                           'content': {'application/json': {'schema': ref('Error')}}}
+    paths[note_path + '/proposals']['post']['responses']['503'] = {
+        'description': 'This proposal requires a configured text model.',
+        'content': {'application/json': {'schema': ref('Error')}},
+    }
     paths[workspace]['get']['responses']['200']['headers'] = no_store
     conversation_create = paths[workspace + '/conversations']['post']
     conversation_create['description'] = 'Create a single-video conversation pinned to the requested current version. An identical replay returns its saved scope.'
@@ -423,6 +477,7 @@ def main():
          'Read original evidence from the pinned version of a collection member that is still accessible.'),
         (run_member, 'getRunEvidence', 'chat',
          'Read original evidence from a still-accessible video and version in the saved run scope.'),
+        (note_path, 'getNoteEvidence', 'notes', 'Read original evidence cited by the pinned note baseline.'),
     ):
         evidence = operation(base + '/evidence/{kind}/{evidence_id}', 'get', name, tag, 'SourceEvidence', description=description)
         next(parameter for parameter in evidence['parameters'] if parameter['name'] == 'kind')['schema'] = {
@@ -458,6 +513,7 @@ def main():
         (conversation_member, 'getCollectionConversationFrameImage', 'chat',
          'Read a JPEG from the pinned version of a collection member that is still accessible.'),
         (run_member, 'getRunFrameImage', 'chat', 'Read a JPEG from a still-accessible video and version in the saved run scope.'),
+        (note_path, 'getNoteFrameImage', 'notes', 'Read a JPEG cited by the pinned note baseline.'),
     ):
         frame_image = operation(base + '/frames/{frame_id}/image', 'get', name, tag, description=description)
         frame_image['responses']['200'].update({

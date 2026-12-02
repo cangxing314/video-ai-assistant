@@ -21,6 +21,7 @@ import (
 	"videoassistant/backend/internal/conversations"
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/ingest"
+	"videoassistant/backend/internal/notes"
 	"videoassistant/backend/internal/tasks"
 )
 
@@ -29,6 +30,7 @@ type server struct {
 	collections   *collections.Service
 	ingest        *ingest.Service
 	conversations *conversations.Repository
+	notes         *notes.Repository
 	tasks         *tasks.Repository
 	agentTools    config.AgentToolsConfig
 	log           *slog.Logger
@@ -40,11 +42,11 @@ const (
 )
 
 func New(authService *auth.Service, collectionService *collections.Service, uploadService *ingest.Service,
-	conversationRepo *conversations.Repository, taskRepo *tasks.Repository, ready func(context.Context) error, logger *slog.Logger,
+	conversationRepo *conversations.Repository, noteRepo *notes.Repository, taskRepo *tasks.Repository, ready func(context.Context) error, logger *slog.Logger,
 	agentTools config.AgentToolsConfig,
 ) http.Handler {
 	s := &server{auth: authService, collections: collectionService, ingest: uploadService,
-		conversations: conversationRepo, tasks: taskRepo, log: logger, agentTools: agentTools}
+		conversations: conversationRepo, notes: noteRepo, tasks: taskRepo, log: logger, agentTools: agentTools}
 	router := gin.New()
 	router.RedirectTrailingSlash = false
 	router.HandleMethodNotAllowed = true
@@ -96,6 +98,7 @@ func New(authService *auth.Service, collectionService *collections.Service, uplo
 	api.POST("/runs/:run_id/cancel", s.requireAuth, s.cancelAgentRun)
 	api.GET("/runs/:run_id/videos/:video_id/evidence/:kind/:evidence_id", s.requireAuth, s.getRunEvidence)
 	api.GET("/runs/:run_id/videos/:video_id/frames/:frame_id/image", s.requireAuth, s.runFrameImage)
+	s.registerNotes(api)
 	taskRoutes := api.Group("/tasks/:task_id", s.requireAuth)
 	taskRoutes.GET("", s.getTask)
 	taskRoutes.POST("/retry", s.retryTask)
@@ -123,6 +126,8 @@ func (s *server) requestContext(c *gin.Context) {
 		}
 	case "/api/v1/videos", "/api/v1/import-batches/:batch_id/confirm", "/api/v1/import-batches/:batch_id/items/:item_id/confirm":
 		timeout = 3 * time.Minute
+	case "/api/v1/notes/:note_id/proposals":
+		timeout = 20 * time.Second
 	}
 	_ = http.NewResponseController(c.Writer).SetReadDeadline(start.Add(timeout))
 	_ = http.NewResponseController(c.Writer).SetWriteDeadline(start.Add(timeout + 5*time.Second))
@@ -191,10 +196,11 @@ func (s *server) login(c *gin.Context) {
 
 func (s *server) serviceError(c *gin.Context, err error) {
 	var revision collections.RevisionConflict
+	var noteRevision notes.RevisionConflict
 	var badInput ingest.InvalidInput
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials), errors.Is(err, idempotency.ErrInvalidKey),
-		errors.Is(err, conversations.ErrInvalidRunInput),
+		errors.Is(err, conversations.ErrInvalidRunInput), errors.Is(err, notes.ErrInvalidInput), errors.Is(err, notes.ErrInvalidChapters),
 		errors.Is(err, collections.ErrInvalidTitle), errors.Is(err, collections.ErrInvalidCursor), errors.As(err, &badInput):
 		invalid(c, err.Error())
 	case errors.Is(err, auth.ErrUnauthenticated):
@@ -203,7 +209,7 @@ func (s *server) serviceError(c *gin.Context, err error) {
 	case errors.Is(err, auth.ErrAccountExists):
 		problem(c, http.StatusConflict, "ACCOUNT_EXISTS", "account already exists", nil)
 	case errors.Is(err, collections.ErrNotFound), errors.Is(err, conversations.ErrNotFound),
-		errors.Is(err, ingest.ErrNotFound), errors.Is(err, tasks.ErrNotFound):
+		errors.Is(err, ingest.ErrNotFound), errors.Is(err, tasks.ErrNotFound), errors.Is(err, notes.ErrNotFound):
 		problem(c, http.StatusNotFound, "NOT_FOUND", "resource not found", nil)
 	case errors.Is(err, idempotency.ErrConflict):
 		problem(c, http.StatusConflict, "IDEMPOTENCY_CONFLICT", err.Error(), nil)
@@ -217,6 +223,12 @@ func (s *server) serviceError(c *gin.Context, err error) {
 		problem(c, http.StatusConflict, "TASK_NOT_RETRYABLE", err.Error(), nil)
 	case errors.As(err, &revision):
 		problem(c, http.StatusConflict, "REVISION_CONFLICT", revision.Error(), gin.H{"current_revision": revision.Current})
+	case errors.As(err, &noteRevision):
+		problem(c, http.StatusConflict, "REVISION_CONFLICT", noteRevision.Error(), gin.H{"current_revision": noteRevision.Current})
+	case errors.Is(err, notes.ErrProposalNotReady):
+		problem(c, http.StatusConflict, "PROPOSAL_NOT_READY", err.Error(), nil)
+	case errors.Is(err, notes.ErrModelUnavailable):
+		problem(c, http.StatusServiceUnavailable, "NOTE_MODEL_UNAVAILABLE", err.Error(), nil)
 	case errors.Is(err, ingest.ErrVersionChanged), errors.Is(err, conversations.ErrVersionChanged):
 		problem(c, http.StatusConflict, "VERSION_CHANGED", err.Error(), nil)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
@@ -244,12 +256,16 @@ func invalid(c *gin.Context, message string) {
 }
 
 func decodeJSON(c *gin.Context, value any) bool {
+	return decodeJSONLimit(c, value, 64<<10)
+}
+
+func decodeJSONLimit(c *gin.Context, value any, bytes int64) bool {
 	contentType, _, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
 	if err != nil || contentType != "application/json" {
 		problem(c, http.StatusUnsupportedMediaType, "VALIDATION_ERROR", "Content-Type must be application/json", nil)
 		return false
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, bytes)
 	decoder := json.NewDecoder(c.Request.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {

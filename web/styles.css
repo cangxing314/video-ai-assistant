@@ -97,6 +97,16 @@ video { object-fit: contain; }
 .note-content ul { margin: 0; padding: 0; list-style: none; }
 .note-content li + li { margin-top: .65rem; }
 .note-content figure { margin: 0 0 .5rem; }
+.note-editor { margin: .65rem 0 .9rem; padding-bottom: .65rem; border-bottom: 1px solid var(--line); }
+.note-editor summary { color: var(--accent); font-weight: 650; }
+#note-baseline .note-content { margin-top: .7rem; }
+#note-edit-form { display: grid; gap: .5rem; margin-top: .65rem; }
+.note-editor select, .note-editor textarea { width: 100%; border: 1px solid var(--line); background: var(--field); color: inherit; border-radius: .55rem; padding: .48rem .7rem; font: inherit; }
+.note-editor textarea { resize: vertical; font-family: ui-monospace, monospace; }
+.draft-proposal { margin-top: .75rem; padding: .75rem; border: 1px solid var(--line); border-radius: .55rem; }
+.draft-proposal h3, .draft-proposal h4 { margin: 0; }
+.draft-proposal pre { max-height: 14rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-answers { margin: 0 0 1rem; }
 .note-content img { display: block; max-width: 100%; max-height: 17rem; border-radius: .45rem; margin-top: .5rem; }
 .product { display: flex; align-items: baseline; gap: .6rem; justify-content: space-between; }
 .product-name { display: grid; font-weight: 600; }

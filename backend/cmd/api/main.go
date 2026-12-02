@@ -29,6 +29,7 @@ import (
 	"videoassistant/backend/internal/conversations"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/modelquota"
+	"videoassistant/backend/internal/notes"
 	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/tasks"
@@ -125,24 +126,29 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 	})
 	gin.SetMode(gin.ReleaseMode)
 	conversationRepo := conversations.NewRepository(db)
-	if agentClient != nil {
-		limits, err := config.LoadModelQuota(envFile)
+	var quota *modelquota.Ledger
+	var limits config.ModelQuotaConfig
+	if agentClient != nil || planner != nil {
+		limits, err = config.LoadModelQuota(envFile)
 		if err != nil {
 			return err
 		}
+		quota = modelquota.New(sqlDB, limits)
+	}
+	if agentClient != nil {
 		checkpoints := redis.NewClient(&redis.Options{
 			Addr: cfg.RedisAddress, Password: cfg.RedisPassword, MaxRetries: -1, ContextTimeoutEnabled: true,
 			DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second,
 		})
 		defer checkpoints.Close()
 		execution := conversations.AgentExecution{Checkpoints: checkpoints, Model: planner,
-			Quota: modelquota.New(sqlDB, limits), RunModelCalls: limits.RunCalls}
+			Quota: quota, RunModelCalls: limits.RunCalls}
 		if search := weblookup.NewClient(agentTools.WebSearchKey); search != nil {
 			execution.Web = search
 		}
 		conversationRepo.WithAgentExecution(execution)
 	}
-	handler := apiserver.New(authService, collectionService, uploadService, conversationRepo,
+	handler := apiserver.New(authService, collectionService, uploadService, conversationRepo, notes.New(db, planner, quota),
 		tasks.NewRepository(db), sqlDB.PingContext, logger, agentTools)
 	api := &http.Server{
 		Addr: cfg.Address, Handler: apiserver.WithWorkspace(handler, os.DirFS(webDir)),
