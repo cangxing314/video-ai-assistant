@@ -147,8 +147,13 @@ func (s *server) requestContext(c *gin.Context) {
 			timeout = ingest.LinkImportRequestTimeout
 		}
 	}
-	_ = http.NewResponseController(c.Writer).SetReadDeadline(start.Add(timeout))
-	_ = http.NewResponseController(c.Writer).SetWriteDeadline(start.Add(timeout + 5*time.Second))
+	controller := http.NewResponseController(c.Writer)
+	if c.Request.Body != nil && c.Request.Body != http.NoBody {
+		_ = controller.SetReadDeadline(start.Add(timeout))
+		defer controller.SetReadDeadline(time.Time{})
+		c.Request.Body = deadlineBody{ReadCloser: c.Request.Body, controller: controller}
+	}
+	_ = controller.SetWriteDeadline(start.Add(timeout + 5*time.Second))
 	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 	defer cancel()
 	c.Request = c.Request.WithContext(observability.WithRequestID(ctx, id))
@@ -163,6 +168,27 @@ func (s *server) requestContext(c *gin.Context) {
 			"route", c.FullPath(), "status", c.Writer.Status(), "duration_ms", time.Since(start).Milliseconds())
 	}()
 	c.Next()
+}
+
+// Keep the deadline while the request body is being read. Once it is consumed
+// net/http starts reading the connection in the background to detect a disconnect.
+type deadlineBody struct {
+	io.ReadCloser
+	controller *http.ResponseController
+}
+
+func (b deadlineBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		_ = b.controller.SetReadDeadline(time.Time{})
+	}
+	return n, err
+}
+
+func (b deadlineBody) Close() error {
+	err := b.ReadCloser.Close()
+	_ = b.controller.SetReadDeadline(time.Time{})
+	return err
 }
 
 func (s *server) requireAuth(c *gin.Context) {

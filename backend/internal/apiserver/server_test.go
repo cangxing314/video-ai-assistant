@@ -12,11 +12,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	gormmysql "gorm.io/driver/mysql"
@@ -50,6 +52,92 @@ func TestHealthAndErrorEnvelope(t *testing.T) {
 	wantStatus(t, request(handler, "POST", "/api/v1/auth/register", "", "", map[string]string{"unknown": "field"}), 400)
 	if strings.Contains(logs.String()+reply.Body.String(), "private database error") {
 		t.Fatal("unexpected database error disclosure")
+	}
+}
+
+func TestRequestDeadlineKeepsHTTP11ConnectionUsable(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+			assertRequestDeadlineKeepsHTTP11ConnectionUsable(t, method)
+		})
+	}
+}
+
+func assertRequestDeadlineKeepsHTTP11ConnectionUsable(t *testing.T, method string) {
+	t.Helper()
+	router := gin.New()
+	api := server{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	originalContexts := make(chan context.Context, 1)
+	router.Handle(method, "/stream", func(c *gin.Context) {
+		originalContexts <- c.Request.Context()
+		api.requestContext(c)
+	}, func(c *gin.Context) {
+		original := <-originalContexts
+		if _, err := io.Copy(io.Discard, c.Request.Body); err != nil {
+			t.Error(err)
+		}
+		c.Header("Content-Type", "text/event-stream")
+		if err := writeProgress(c, "", "ready", []byte("{}")); err != nil {
+			t.Error(err)
+		}
+		<-c.Request.Context().Done()
+		// Allow a socket deadline at the same instant to cancel the original
+		// connection context before the stream finishes.
+		select {
+		case <-original.Done():
+		case <-time.After(250 * time.Millisecond):
+		}
+	})
+	router.PATCH("/note", api.requestContext, func(c *gin.Context) {
+		if err := c.Request.Context().Err(); err != nil {
+			api.serviceError(c, err)
+			return
+		}
+		var input map[string]string
+		if decodeJSON(c, &input) {
+			c.JSON(http.StatusOK, input)
+		}
+	})
+	service := httptest.NewServer(router)
+	defer service.Close()
+	client := service.Client()
+	client.Timeout = 15 * time.Second
+	var input io.Reader
+	if method == http.MethodPost {
+		input = strings.NewReader("request body")
+	}
+	start, err := http.NewRequestWithContext(t.Context(), method, service.URL+"/stream", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := client.Do(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamData, readErr := io.ReadAll(stream.Body)
+	stream.Body.Close()
+	if readErr != nil || stream.StatusCode != http.StatusOK || !bytes.Contains(streamData, []byte("event: ready")) {
+		t.Fatalf("stream response %d %q: %v", stream.StatusCode, streamData, readErr)
+	}
+
+	reused := false
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		reused = info.Reused
+	}})
+	edit, err := http.NewRequestWithContext(ctx, http.MethodPatch, service.URL+"/note", strings.NewReader(`{"title":"edited"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit.Header.Set("Content-Type", "application/json")
+	updated, err := client.Do(edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer updated.Body.Close()
+	body, err := io.ReadAll(updated.Body)
+	if err != nil || !reused || updated.StatusCode != http.StatusOK || !bytes.Contains(body, []byte("edited")) {
+		t.Fatalf("edit after stream deadline, reused=%v: HTTP %d %s (%v)", reused, updated.StatusCode, body, err)
 	}
 }
 
