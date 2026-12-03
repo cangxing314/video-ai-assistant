@@ -21,6 +21,22 @@ func LoadEmbedding(envFile string) (EmbeddingConfig, error) {
 	return loadEmbedding(get)
 }
 
+func LoadAutomaticIndex(envFile string) (*EmbeddingConfig, bool, error) {
+	get, err := environmentLookup(envFile)
+	if err != nil {
+		return nil, false, err
+	}
+	if strings.TrimSpace(get("EMBEDDING_BASE_URL")) != "" || strings.TrimSpace(get("EMBEDDING_MODEL_NAME")) != "" {
+		cfg, err := loadEmbedding(get)
+		return &cfg, err == nil, err
+	}
+	synthetic, err := strconv.ParseBool(withDefault(get("QA_INDEX_SYNTHETIC"), "false"))
+	if err != nil {
+		return nil, false, errors.New("QA_INDEX_SYNTHETIC must be a boolean")
+	}
+	return nil, synthetic, nil
+}
+
 func loadEmbedding(get func(string) string) (EmbeddingConfig, error) {
 	baseURL := strings.TrimSpace(get("EMBEDDING_BASE_URL"))
 	model := strings.TrimSpace(get("EMBEDDING_MODEL_NAME"))

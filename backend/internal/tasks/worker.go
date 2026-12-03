@@ -200,6 +200,9 @@ func (w *Worker) process(ctx context.Context, attempt Attempt) Outcome {
 	if attempt.Stage == StageFrameAnalysis {
 		return w.processFrameAnalysis(ctx, attempt)
 	}
+	if isIndexStage(attempt.Stage) {
+		return w.processIndexStage(ctx, attempt)
+	}
 	if attempt.Stage != StagePrepare {
 		return Outcome{ErrorCode: "UNSUPPORTED_STAGE"}
 	}

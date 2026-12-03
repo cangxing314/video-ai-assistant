@@ -129,7 +129,7 @@ func (r *Repository) readVideoView(ctx context.Context, tx *gorm.DB, owner, id s
 	if video.Transcript.Status == "available" {
 		video.Capabilities = append(video.Capabilities, "text_search")
 	}
-	video.Products = view.productStates(video, byStage, summaryCurrent, r.summaryPlanner != nil)
+	video.Products = view.productStates(video, byStage, summaryCurrent, r.summaryPlanner != nil, r.indexKey != "")
 	return video, nil
 }
 
@@ -138,7 +138,7 @@ type stageTask struct {
 	CreatedAt string `json:"created_at"`
 }
 
-func (view videoView) productStates(video Video, byStage map[string]stageTask, summaryCurrent, summaryConfigured bool) map[string]ProductState {
+func (view videoView) productStates(video Video, byStage map[string]stageTask, summaryCurrent, summaryConfigured, indexConfigured bool) map[string]ProductState {
 	selected := make(map[string]bool)
 	if video.ProcessingPlan != nil {
 		for _, stage := range video.ProcessingPlan.Stages {
@@ -189,9 +189,12 @@ func (view videoView) productStates(video Video, byStage map[string]stageTask, s
 	if view.HasSummary && !summaryCurrent && summaryState.Status == "not_selected" {
 		summaryState.Status = "stale"
 	}
-	indexState := state("publish_transcript_index", view.HasPublishedIndex, true, false)
-	if indexState.Status == "planned" && byStage["build_transcript_index"].ID != "" && byStage["build_transcript_index"].Status != "succeeded" {
-		indexState = state("build_transcript_index", false, true, false)
+	indexState := state(tasks.StageIndexPublish, view.HasPublishedIndex, true, false)
+	if indexState.Status == "planned" && byStage[tasks.StageIndexBuild].ID != "" && byStage[tasks.StageIndexBuild].Status != "succeeded" {
+		indexState = state(tasks.StageIndexBuild, false, true, false)
+	}
+	if indexState.Status == "planned" && !indexConfigured {
+		indexState = ProductState{Status: "unavailable", Reason: "index_provider_not_configured"}
 	}
 	chapters := state(tasks.StageChapters, view.HasChapters, true, false)
 	visual := state(tasks.StageVisualEvidence, view.HasVisualEvidence, true, true)

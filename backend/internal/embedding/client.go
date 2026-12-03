@@ -32,6 +32,8 @@ type Result struct {
 	Usage  modelquota.Usage
 }
 
+func (client *Client) Model() string { return client.model }
+
 func NewClient(baseURL, apiKey, model string, dimension int) (*Client, error) {
 	base, err := url.Parse(baseURL)
 	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" ||

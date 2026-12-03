@@ -21,6 +21,7 @@ import (
 type Repository struct {
 	db             *gorm.DB
 	summaryPlanner *summary.Client
+	indexKey       string
 }
 
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }

@@ -14,13 +14,15 @@
 | 编辑和导出 | 草稿从修订 1 更新至 2。ZIP 保留修改后的 Markdown、指向固定视频版本的时间链接以及两张逐字节一致的 JPEG |
 | 删除和清理 | 删除后素材及笔记导出返回 404。后台一次清理成功，原文件移除，Milvus 对目标构建强一致查询为 0 条向量 |
 
-[自动化检查记录](engineering-evidence/step-18-clean-room.json)
+[首次自动化检查记录](engineering-evidence/step-18-clean-room.json)
+
+2026-12-03 用空库、真实 Redis 和 Milvus 3.0.5 重跑同一条链路。启用合成向量模式后，字幕入库自动创建索引构建任务，核验通过后自动投递发布任务。实测发布修订 1 含两条向量，问答回查两条原字幕证据，编辑后的 ZIP 保留两张原帧。删除后再次核验向量数为零。另用可控 Embedding 和 Milvus 夹具验证后台额度结算及发布重试。 [自动索引复测记录](engineering-evidence/step-18-automatic-index.json)
 
 ## 复试准备
 
 1. 使用独立检出、Docker Compose 项目名、空素材目录以及可用的独立端口。用项目脚本生成该检出下的 `.env`，配置 API、Agent、MySQL、Redis、Milvus 和 MinIO 的端口，设置共享的 `ASSET_STORAGE_DIR`。按后端说明迁移数据库、构建工作区，并启动 API、Worker 和 Python Agent。 [准备入口](preparation.md) [后端启动说明](../backend/README.md) [Agent 启动说明](../agent-service/README.md)
 2. 用带内嵌字幕的 H.264 MP4 作为输入。可用下方命令生成与技术验证相同的两段素材。
-3. 字幕就绪后，目前需用 `index-preview` 生成、核验和发布测试索引。复试时把这一步记为命令行操作，单独记录使用者是否需要准备人协助。 [索引操作](../backend/README.md#预览字幕索引输入)
+3. 在 API 和 Worker 使用同一套索引配置。复试可显式设置 `QA_INDEX_SYNTHETIC=true` 并留空 Embedding 模型。导入时选择问答索引，字幕就绪后由队列构建并发布。 [自动索引配置](../backend/README.md#自动发布问答索引)
 
 ```powershell
 . ./scripts/activate.ps1

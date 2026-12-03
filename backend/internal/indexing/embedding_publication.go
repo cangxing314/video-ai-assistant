@@ -48,7 +48,14 @@ func PublishTranscriptEmbeddingBuild(ctx context.Context, db *sql.DB, endpoint, 
 	if err := lockEmbeddingBuildInput(ctx, tx, versionID, manifest); err != nil {
 		return TranscriptPublication{}, err
 	}
-	return publishVerifiedBuild(ctx, tx, build, expectedRevision)
+	publication, err := publishVerifiedBuild(ctx, tx, build, expectedRevision)
+	if err != nil {
+		return TranscriptPublication{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return TranscriptPublication{}, err
+	}
+	return publication, nil
 }
 
 func readVerifiedEmbeddingBuild(ctx context.Context, db *sql.DB, ownerID, versionID, buildID string) (verifiedTranscriptBuild, transcriptBuildManifest, int, error) {

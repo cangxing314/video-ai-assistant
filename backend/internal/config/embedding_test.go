@@ -29,3 +29,28 @@ func TestLoadEmbeddingUsesFileAndEnvironment(t *testing.T) {
 		t.Fatalf("expected dimension validation, got %v", err)
 	}
 }
+
+func TestAutomaticIndexRequiresModelOrExplicitSyntheticMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	t.Setenv("EMBEDDING_BASE_URL", "")
+	t.Setenv("EMBEDDING_MODEL_NAME", "")
+	t.Setenv("EMBEDDING_DIMENSION", "")
+	t.Setenv("EMBEDDING_API_KEY", "")
+	t.Setenv("QA_INDEX_SYNTHETIC", "")
+	if cfg, enabled, err := LoadAutomaticIndex(path); err != nil || enabled || cfg != nil {
+		t.Fatalf("automatic indexing should start disabled: %v, %t, %v", cfg, enabled, err)
+	}
+	t.Setenv("QA_INDEX_SYNTHETIC", "true")
+	if cfg, enabled, err := LoadAutomaticIndex(path); err != nil || !enabled || cfg != nil {
+		t.Fatalf("explicit synthetic mode was unavailable: %v, %t, %v", cfg, enabled, err)
+	}
+	t.Setenv("EMBEDDING_MODEL_NAME", "configured")
+	if _, _, err := LoadAutomaticIndex(path); err == nil {
+		t.Fatal("partial model settings were accepted")
+	}
+	t.Setenv("EMBEDDING_BASE_URL", "http://127.0.0.1:11434/v1")
+	t.Setenv("EMBEDDING_DIMENSION", "768")
+	if cfg, enabled, err := LoadAutomaticIndex(path); err != nil || !enabled || cfg == nil || cfg.Model != "configured" {
+		t.Fatalf("explicit model settings should take precedence: %v, %t, %v", cfg, enabled, err)
+	}
+}

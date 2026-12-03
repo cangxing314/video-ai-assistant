@@ -22,6 +22,7 @@ import (
 	"videoassistant/backend/internal/cleanup"
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/frames"
+	"videoassistant/backend/internal/indexing"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/modelquota"
 	"videoassistant/backend/internal/storage"
@@ -103,7 +104,11 @@ func run(ctx context.Context, envFile, role string, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		repo = repo.WithSummaryPlanner(summarizer)
+		indexer, err := indexing.ConfiguredTranscriptIndexer(envFile)
+		if err != nil {
+			return err
+		}
+		repo = repo.WithSummaryPlanner(summarizer).WithTranscriptIndexer(indexer)
 		server := asynq.NewServer(options, asynq.Config{
 			Concurrency: cfg.IngestConcurrency, Queues: map[string]int{tasks.QueueName: 1},
 			ShutdownTimeout: 10 * time.Second,

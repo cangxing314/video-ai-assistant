@@ -29,6 +29,7 @@ import (
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/conversations"
 	"videoassistant/backend/internal/evaluation"
+	"videoassistant/backend/internal/indexing"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/modelquota"
 	"videoassistant/backend/internal/notes"
@@ -120,7 +121,11 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 			return err
 		}
 	}
-	uploadService := ingest.NewService(ingest.NewRepository(db).WithSummaryPlanner(planner), fileStore, ingest.Config{
+	indexer, err := indexing.ConfiguredTranscriptIndexer(envFile)
+	if err != nil {
+		return err
+	}
+	uploadService := ingest.NewService(ingest.NewRepository(db).WithSummaryPlanner(planner).WithAutomaticIndex(indexer.Key()), fileStore, ingest.Config{
 		PublicURL: cfg.PublicURL, ProbeBinary: cfg.ProbeBinary, SigningKey: cfg.SigningKey,
 		FFmpegBinary:   cfg.FFmpegBinary,
 		VisionClient:   visionClient,

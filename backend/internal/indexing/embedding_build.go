@@ -51,6 +51,12 @@ func (cfg embeddingBuildConfig) encode() (string, string, error) {
 const embeddingCollectionPrefix = "transcript_embedding_"
 
 func BuildTranscriptEmbeddingIndex(ctx context.Context, db *sql.DB, endpoint, ownerID, versionID string, cfg config.EmbeddingConfig) (TranscriptEmbeddingBuild, error) {
+	return buildTranscriptEmbeddingIndex(ctx, db, endpoint, ownerID, versionID, cfg, nil)
+}
+
+func buildTranscriptEmbeddingIndex(ctx context.Context, db *sql.DB, endpoint, ownerID, versionID string, cfg config.EmbeddingConfig,
+	embed func(context.Context, *embedding.Client, string) (embedding.Result, error),
+) (TranscriptEmbeddingBuild, error) {
 	if cfg.Dimension < 2 || cfg.Dimension > 32768 {
 		return TranscriptEmbeddingBuild{}, errors.New("Milvus FloatVector dimension must be between 2 and 32768")
 	}
@@ -62,6 +68,10 @@ func BuildTranscriptEmbeddingIndex(ctx context.Context, db *sql.DB, endpoint, ow
 	if err != nil {
 		return TranscriptEmbeddingBuild{}, err
 	}
+	embedText := provider.Embed
+	if embed != nil {
+		embedText = func(ctx context.Context, text string) (embedding.Result, error) { return embed(ctx, provider, text) }
+	}
 	segments, err := transcript.ReadSegments(ctx, db, ownerID, versionID)
 	if err != nil {
 		return TranscriptEmbeddingBuild{}, err
@@ -72,7 +82,7 @@ func BuildTranscriptEmbeddingIndex(ctx context.Context, db *sql.DB, endpoint, ow
 	var model string
 	// 先完成模型调用，避免一条字幕向量生成失败时已经开始写入 Milvus。
 	for _, segment := range segments {
-		result, err := provider.Embed(ctx, segment.Text)
+		result, err := embedText(ctx, segment.Text)
 		if err != nil {
 			return TranscriptEmbeddingBuild{}, fmt.Errorf("embed transcript segment %s: %w", segment.ID, err)
 		}

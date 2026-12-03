@@ -11,7 +11,7 @@ import (
 )
 
 // ScheduleSelectedOutputs runs under the caller's version lock.
-func ScheduleSelectedOutputs(ctx context.Context, tx *gorm.DB, client *summary.Client, owner, version string) error {
+func ScheduleSelectedOutputs(ctx context.Context, tx *gorm.DB, client *summary.Client, indexKey, owner, version string) error {
 	plan, err := readVersionPlan(tx, version)
 	if err != nil {
 		return err
@@ -20,6 +20,9 @@ func ScheduleSelectedOutputs(ctx context.Context, tx *gorm.DB, client *summary.C
 		return err
 	}
 	if err := scheduleVisualEvidence(tx, owner, version, plan); err != nil {
+		return err
+	}
+	if err := scheduleIndexBuild(tx, owner, version, indexKey, plan); err != nil {
 		return err
 	}
 	if client == nil || !hasStage(plan, StageSummary) {

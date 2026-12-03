@@ -57,7 +57,14 @@ func PublishTranscriptTestBuild(ctx context.Context, db *sql.DB, endpoint, build
 	if err := lockTestBuildInput(ctx, tx, input); err != nil {
 		return TranscriptPublication{}, err
 	}
-	return publishVerifiedBuild(ctx, tx, build, expectedRevision)
+	publication, err := publishVerifiedBuild(ctx, tx, build, expectedRevision)
+	if err != nil {
+		return TranscriptPublication{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return TranscriptPublication{}, err
+	}
+	return publication, nil
 }
 
 func publishVerifiedBuild(ctx context.Context, tx *sql.Tx, build verifiedTranscriptBuild, expectedRevision uint64) (TranscriptPublication, error) {
@@ -93,9 +100,6 @@ func publishVerifiedBuild(ctx context.Context, tx *sql.Tx, build verifiedTranscr
 		}
 		publication.BuildID = build.id
 		publication.Revision++
-	}
-	if err := tx.Commit(); err != nil {
-		return TranscriptPublication{}, err
 	}
 	return publication, nil
 }

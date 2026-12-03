@@ -11,7 +11,7 @@ go run ./cmd/api -migrate-only
 go run ./cmd/api
 ```
 
-完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索、截图、图文笔记、问答、任务管理和评测。已有数据库需先运行迁移，应用到 `000021`。页面入口与操作见 [素材工作区](../web/README.md)。
+完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索、截图、图文笔记、问答、任务管理和评测。已有数据库需先运行迁移，应用到 `000022`。页面入口与操作见 [素材工作区](../web/README.md)。
 
 B 站单视频试接入使用 [yt-dlp](https://github.com/yt-dlp/yt-dlp)。将已安装的可执行文件路径填入 `BILIBILI_YTDLP_PATH` 后重启 API，放空时链接导入关闭。选择格式合并需要 FFmpeg。下载和确认最长 90 秒，受现有素材大小和时长配置约束。
 
@@ -64,7 +64,7 @@ go run ./cmd/worker
 
 用 `GET /api/v1/videos/{video_id}` 查看素材的 `transcript` 字段。它返回当前版本的文字状态、片段数和已知来源。静音、无音轨、未配置 ASR 和处理失败都有明确原因。字段定义见 [素材文字状态](../docs/api-contract.md#素材文字状态)。
 
-确认时按导入选项保存版本的 `processing_plan`，并在素材详情返回。只选摘要时，计划包含准备和摘要两个阶段，摘要要求有效文字稿。图文笔记会自动加入章节及画面证据，索引构建和发布只有勾选问答索引时才加入计划。当前队列执行 `ingest_prepare`。字段定义见 [处理计划](../docs/api-contract.md#处理计划)。
+确认时按导入选项保存版本的 `processing_plan`，并在素材详情返回。只选摘要时，计划包含准备和摘要两个阶段，摘要要求有效文字稿。图文笔记会自动加入章节及画面证据。选择问答索引后，已配置索引服务的 Worker 在字幕入库后自动构建、核验和发布。已有文字稿的素材可在页面补选。 [处理计划](../docs/api-contract.md#处理计划)
 
 API 和入库 Worker 需要读取同一个本地文件目录。确认返回的 `task_ids` 可用于查询、取消和重试。当前 Worker 启动第一个源文件验证阶段，并把验证结果和任务终态一并提交。运行真实投递故障测试时，在 MySQL 测试配置之外设置 `TASK_TEST_REDIS_PORT`，指向独立的本机测试 Redis。
 
@@ -133,6 +133,12 @@ go run ./cmd/model-usage -reservation $reservationId -actual-tokens $confirmedTo
 ```
 
 API 的 `X-Request-ID` 随新建的处理任务、问答和评测轮次保存，Worker 日志记录对应任务或轮次及执行代次。历史迁移记录的请求 ID 可以为空。故障注入与性能复测见 [第 17 步工程验收](../docs/engineering-step-17.md)。
+
+## 自动发布问答索引
+
+在 API 和 Worker 使用相同的 `EMBEDDING_BASE_URL`、`EMBEDDING_MODEL_NAME`、`EMBEDDING_DIMENSION`、`MILVUS_HOST` 和 `MILVUS_PORT`。需要鉴权时配置 `EMBEDDING_API_KEY`。构建阶段逐条向量化已保存字幕并通过后台模型额度结算。发布阶段复核同一构建，在持有执行权的事务中更新首次发布指针。已有索引继续按现有发布修订提供检索。
+
+本地复试可将 `QA_INDEX_SYNTHETIC=true`，并留空 Embedding 配置。此模式使用确定性测试向量，适合验证构建、发布和证据回查。工作区显示构建和发布状态。暂时性故障由任务队列重试，失败后还可从任务管理单独重试对应阶段。
 
 ## 预览字幕索引输入
 

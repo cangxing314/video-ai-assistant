@@ -49,6 +49,11 @@ export function chatActive(status: string): boolean {
   return ["queued", "running", "retry_wait", "cancel_requested"].includes(status);
 }
 
+export function canRequestQAIndex(transcriptStatus: string, index: {status: string; reason?: string}): boolean {
+  return transcriptStatus === "available" &&
+    (index.status === "not_selected" || index.status === "planned" || index.reason === "INDEX_CONFIGURATION_CHANGED");
+}
+
 function safeLink(input: string): string | undefined {
   try {
     const url = new URL(input);

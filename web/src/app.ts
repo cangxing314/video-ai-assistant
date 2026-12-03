@@ -1,6 +1,6 @@
 import {readEvents, seekTime, timeLabel} from "./protocol.js";
 import {frameAnalysisControls, type FrameAnalysis} from "./frame-analysis.js";
-import {chatActive, chatSections, type ChatRun} from "./chat.js";
+import {canRequestQAIndex, chatActive, chatSections, type ChatRun} from "./chat.js";
 import {noteSelection, replaceDraftChapters, type NoteDraft, type NoteProposal} from "./note-editor.js";
 import {evidenceLocation, renderCollection, workspaceLink, type Collection, type CollectionPage, type EvidenceLocation, type Overview} from "./collection-workspace.js";
 import {createTaskCenter, type Batch, type UploadGrant} from "./task-center.js";
@@ -137,6 +137,9 @@ const reasons: Record<string, string> = {
   chapters_pending: "等待章节", chapters_required: "需要可用章节",
   visual_evidence_pending: "等待章节选图", visual_evidence_required: "需要可用的章节画面",
   summary_model_not_configured: "未配置摘要模型", no_speech: "未检测到有效语音",
+  index_provider_not_configured: "未配置问答索引模型",
+  INDEX_CONFIGURATION_CHANGED: "索引配置已变更，可重新生成",
+  INDEX_BUILD_FAILED: "索引构建失败", INDEX_VERIFICATION_FAILED: "索引核验失败",
   no_audio_track: "原视频没有音轨", asr_not_configured: "未配置语音转写",
   no_subtitle: "原素材没有可用字幕",
 };
@@ -630,7 +633,7 @@ function renderVideo(view: View, video: Video) {
   element("transcript-meta").textContent = video.transcript?.source ? sources[video.transcript.source] ?? "" : "";
   workspace.hidden = false;
   renderProducts(view);
-  selectQAIndex.hidden = product(view, "qa_index").status !== "not_selected" || product(view, "transcript").status !== "available";
+  selectQAIndex.hidden = !canRequestQAIndex(product(view, "transcript").status, product(view, "qa_index"));
   const playable = product(view, "playback").status === "available";
   player.hidden = !player.hasAttribute("src") || !playable;
   playerPlaceholder.hidden = !player.hidden;

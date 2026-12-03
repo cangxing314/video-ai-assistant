@@ -32,6 +32,7 @@ func New(db *sql.DB, limits config.ModelQuotaConfig) *Ledger {
 type Meter struct {
 	ledger                  *Ledger
 	ownerID, taskID, callID string
+	attemptID               string
 	runID, stepKey          string
 	epoch                   uint64
 }
@@ -41,7 +42,11 @@ func (l *Ledger) ForRun(owner, run, step string, epoch uint64) *Meter {
 }
 
 func (l *Ledger) ForAttempt(owner, task, attempt string, epoch uint64) *Meter {
-	return &Meter{ledger: l, ownerID: owner, taskID: task, callID: attempt, epoch: epoch}
+	return &Meter{ledger: l, ownerID: owner, taskID: task, attemptID: attempt, callID: attempt, epoch: epoch}
+}
+
+func (l *Ledger) ForTaskCall(owner, task, attempt string, epoch uint64) *Meter {
+	return &Meter{ledger: l, ownerID: owner, taskID: task, attemptID: attempt, callID: uuid.NewString(), epoch: epoch}
 }
 
 type Usage struct {
@@ -68,9 +73,11 @@ func (m *Meter) Reserve(ctx context.Context, model string, estimate int64) (stri
 		}
 		var task string
 		err = tx.QueryRowContext(ctx, `SELECT p.id FROM processing_tasks p JOIN task_attempts a ON a.task_id = p.id
+			JOIN video_versions vv ON vv.id = p.version_id
+			JOIN videos v ON v.id = vv.video_id AND v.owner_id = p.owner_id AND v.deleted_at IS NULL
 			WHERE p.id = ? AND p.owner_id = ? AND p.status = 'running' AND p.cancel_requested = FALSE
 			AND p.lease_expires_at > UTC_TIMESTAMP(6) AND a.id = ? AND p.execution_epoch = ?
-			AND a.execution_epoch = p.execution_epoch AND a.status = 'running' FOR UPDATE`, m.taskID, owner, m.callID, m.epoch).Scan(&task)
+			AND a.execution_epoch = p.execution_epoch AND a.status = 'running' FOR UPDATE`, m.taskID, owner, m.attemptID, m.epoch).Scan(&task)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrAttemptLost
 		}
@@ -91,7 +98,7 @@ func (m *Meter) Reserve(ctx context.Context, model string, estimate int64) (stri
 		_, err = tx.ExecContext(ctx, `INSERT INTO model_call_reservations
 			(id,task_id,task_attempt_id,owner_id,model,estimated_tokens,reserved_at,deadline_at)
 			VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6),TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP(6)))`,
-			m.callID, task, m.callID, owner, model, estimate, int(RequestTimeout/time.Second))
+			m.callID, task, m.attemptID, owner, model, estimate, int(RequestTimeout/time.Second))
 		return err
 	})
 	return m.callID, err

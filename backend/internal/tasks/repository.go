@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"videoassistant/backend/internal/idempotency"
+	"videoassistant/backend/internal/indexing"
 	"videoassistant/backend/internal/modelquota"
 	"videoassistant/backend/internal/observability"
 	"videoassistant/backend/internal/storage"
@@ -50,6 +51,7 @@ type taskRow struct {
 	RetryCount     uint
 	LeaseExpiresAt *time.Time
 	RequestID      *string
+	IndexBuildID   *string
 }
 
 type Delivery struct {
@@ -59,18 +61,19 @@ type Delivery struct {
 
 type Attempt struct {
 	Delivery
-	ID          string
-	Stage       string
-	Epoch       uint64
-	OwnerID     string
-	VersionID   string
-	InputKey    string
-	SourceKey   string
-	ContentType string
-	Digest      string
-	Size        int64
-	DurationMS  *int64
-	RequestID   *string
+	ID           string
+	Stage        string
+	Epoch        uint64
+	OwnerID      string
+	VersionID    string
+	InputKey     string
+	SourceKey    string
+	ContentType  string
+	Digest       string
+	Size         int64
+	DurationMS   *int64
+	RequestID    *string
+	IndexBuildID *string
 	// nil 表示旧版本尚未保存轨道清单，空列表表示已确认没有字幕轨。
 	SubtitleTracks []MediaTrack
 }
@@ -85,6 +88,8 @@ type Outcome struct {
 	ChapterFrames    []chapterFrameDraft
 	frameStore       *storage.Local
 	FrameAnalysis    *vision.Result
+	indexBuildID     string
+	indexPublication *indexing.PublicationDraft
 }
 
 type ASRSource struct {
@@ -112,6 +117,7 @@ type Repository struct {
 	db             *gorm.DB
 	summaryPlanner *summary.Client
 	modelLedger    *modelquota.Ledger
+	indexer        *indexing.TranscriptIndexer
 }
 
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
@@ -125,6 +131,12 @@ func (r *Repository) WithSummaryPlanner(client *summary.Client) *Repository {
 func (r *Repository) WithModelLedger(ledger *modelquota.Ledger) *Repository {
 	configured := *r
 	configured.modelLedger = ledger
+	return &configured
+}
+
+func (r *Repository) WithTranscriptIndexer(indexer *indexing.TranscriptIndexer) *Repository {
+	configured := *r
+	configured.indexer = indexer
 	return &configured
 }
 
@@ -194,9 +206,10 @@ func (r *Repository) Claim(ctx context.Context, delivery Delivery, lease time.Du
 		attempt := Attempt{Delivery: delivery, ID: uuid.NewString(), Stage: task.Stage, Epoch: task.ExecutionEpoch + 1,
 			OwnerID: task.OwnerID, VersionID: task.VersionID, SourceKey: source.SourceKey, ContentType: source.ContentType, Digest: source.Digest, Size: source.Size,
 			DurationMS: source.DurationMS, RequestID: task.RequestID}
-		if task.Stage == StageSummary || task.Stage == StageFrameAnalysis {
+		if task.Stage == StageSummary || task.Stage == StageFrameAnalysis || isIndexStage(task.Stage) {
 			attempt.InputKey = task.ConfigSHA256
 		}
+		attempt.IndexBuildID = task.IndexBuildID
 		if task.Stage == StagePrepare && source.ContentType == "video/mp4" {
 			attempt.SubtitleTracks, err = readSubtitleTracks(tx, task.VersionID, source)
 			if err != nil {
@@ -244,7 +257,7 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		ownerActive := true
 		if attempt.Stage == StageSummary || attempt.Stage == StageChapters || attempt.Stage == StageVisualEvidence ||
-			attempt.Stage == StageFrameAnalysis || attempt.Stage == StageIllustratedNote || attempt.Stage == StagePrepare {
+			attempt.Stage == StageFrameAnalysis || attempt.Stage == StageIllustratedNote || attempt.Stage == StagePrepare || isIndexStage(attempt.Stage) {
 			// 与取消和补选使用相同的加锁顺序。
 			err := idempotency.LockOwner(tx, attempt.OwnerID)
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -264,7 +277,7 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 			return ErrLeaseLost
 		}
 		if task.Stage != attempt.Stage || task.OwnerID != attempt.OwnerID || task.VersionID != attempt.VersionID ||
-			((task.Stage == StageSummary || task.Stage == StageFrameAnalysis) && task.ConfigSHA256 != attempt.InputKey) {
+			((task.Stage == StageSummary || task.Stage == StageFrameAnalysis || isIndexStage(task.Stage)) && task.ConfigSHA256 != attempt.InputKey) {
 			return ErrLeaseLost
 		}
 		source, err := sourceFor(tx, task)
@@ -291,6 +304,9 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 		}
 		if task.Stage == StageIllustratedNote {
 			return finishIllustratedNote(ctx, tx, task, now, outcome)
+		}
+		if isIndexStage(task.Stage) {
+			return finishIndexStage(ctx, tx, task, now, outcome)
 		}
 		for _, cue := range outcome.SubtitleCues {
 			if source.DurationMS == nil || cue.StartMS < 0 || cue.EndMS <= cue.StartMS || cue.EndMS > *source.DurationMS {
@@ -334,7 +350,7 @@ func (r *Repository) Finish(ctx context.Context, attempt Attempt, outcome Outcom
 			return err
 		}
 		if len(outcome.SubtitleCues) > 0 {
-			return ScheduleSelectedOutputs(ctx, tx, r.summaryPlanner, task.OwnerID, task.VersionID)
+			return ScheduleSelectedOutputs(ctx, tx, r.summaryPlanner, r.indexer.Key(), task.OwnerID, task.VersionID)
 		}
 		return nil
 	})
@@ -408,7 +424,7 @@ func sourceFor(tx *gorm.DB, task taskRow) (sourceRow, error) {
 	}
 	source := sourceRow{DeletedAt: video.DeletedAt}
 	if video.DeletedAt != nil || task.Stage == StageSummary || task.Stage == StageChapters ||
-		task.Stage == StageFrameAnalysis || task.Stage == StageIllustratedNote {
+		task.Stage == StageFrameAnalysis || task.Stage == StageIllustratedNote || isIndexStage(task.Stage) {
 		return source, nil
 	}
 	// A missing binding is handled by the worker as a permanent input error.

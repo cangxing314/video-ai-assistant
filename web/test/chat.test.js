@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {chatActive, chatSections} from "../dist/chat.js";
+import {canRequestQAIndex, chatActive, chatSections} from "../dist/chat.js";
 
 test("chat separates video, model and web evidence", () => {
   const run = {
@@ -31,4 +31,13 @@ test("polling stops at terminal statuses", () => {
   assert.equal(chatActive("running"), true);
   assert.equal(chatActive("cancelled"), false);
   assert.equal(chatActive("partially_succeeded"), false);
+});
+
+test("existing planned index can be started from the workspace", () => {
+  assert.equal(canRequestQAIndex("available", {status: "planned"}), true);
+  assert.equal(canRequestQAIndex("available", {status: "not_selected"}), true);
+  assert.equal(canRequestQAIndex("available", {status: "failed", reason: "INDEX_CONFIGURATION_CHANGED"}), true);
+  assert.equal(canRequestQAIndex("available", {status: "queued"}), false);
+  assert.equal(canRequestQAIndex("available", {status: "available"}), false);
+  assert.equal(canRequestQAIndex("pending", {status: "planned"}), false);
 });

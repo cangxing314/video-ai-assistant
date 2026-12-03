@@ -25,6 +25,7 @@ const statusLabels: Record<string, string> = {
 };
 const stageLabels: Record<string, string> = {
   ingest_prepare: "媒体入库", summary: "摘要", chapters: "章节", chapter_frames: "章节选图",
+  build_transcript_index: "构建问答索引", publish_transcript_index: "发布问答索引",
   illustrated_note: "图文笔记", frame_ocr: "截图 OCR", frame_description: "画面解释",
 };
 const errorLabels: Record<string, string> = {

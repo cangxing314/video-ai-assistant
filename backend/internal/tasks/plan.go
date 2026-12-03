@@ -56,8 +56,8 @@ func PlanIngest(options []string) ProcessingPlan {
 	}
 	if slices.Contains(options, "qa_index") {
 		plan.Stages = append(plan.Stages,
-			PlannedStage{Stage: "build_transcript_index", DependsOn: []string{StagePrepare}, Requires: []string{"transcript"}},
-			PlannedStage{Stage: "publish_transcript_index", DependsOn: []string{"build_transcript_index"}},
+			PlannedStage{Stage: StageIndexBuild, DependsOn: []string{StagePrepare}, Requires: []string{"transcript"}},
+			PlannedStage{Stage: StageIndexPublish, DependsOn: []string{StageIndexBuild}},
 		)
 	}
 	if wantNote {

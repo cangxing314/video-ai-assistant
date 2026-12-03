@@ -16,7 +16,15 @@ import (
 var ErrVersionChanged = errors.New("the video version has changed")
 
 func (r *Repository) WithSummaryPlanner(client *summary.Client) *Repository {
-	return &Repository{db: r.db, summaryPlanner: client}
+	configured := *r
+	configured.summaryPlanner = client
+	return &configured
+}
+
+func (r *Repository) WithAutomaticIndex(key string) *Repository {
+	configured := *r
+	configured.indexKey = key
+	return &configured
 }
 
 func (s *Service) AddProcessingOptions(ctx context.Context, owner, video, version string, options []string) (Video, error) {
@@ -52,7 +60,7 @@ func (s *Service) AddProcessingOptions(ctx context.Context, owner, video, versio
 		}}).Create(additions).Error; err != nil {
 			return err
 		}
-		if err := tasks.ScheduleSelectedOutputs(ctx, tx, s.repo.summaryPlanner, owner, version); err != nil {
+		if err := tasks.ScheduleSelectedOutputs(ctx, tx, s.repo.summaryPlanner, s.repo.indexKey, owner, version); err != nil {
 			return err
 		}
 		if existing != int64(len(options)) {
