@@ -61,4 +61,20 @@ test("local files and links share the catalog import panel", () => {
     assert.ok(panel.includes(`aria-controls="${id}"`));
   }
   assert.match(byID("upload-note"), /\bchecked\b/);
+  assert.match(byID("video-source-url"), /\btype="text"/);
+  assert.match(byID("video-source-url"), /\binputmode="url"/);
+});
+
+test("desktop and narrow media views share one reading column and one note body", () => {
+  const styles = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+  for (const selector of [".catalog-layout", ".workspace-grid"]) {
+    const definitions = styles.split(selector + " {").slice(1).map(part => part.split("}")[0]);
+    assert.equal(definitions.length, 1);
+    assert.match(definitions[0], /grid-template-columns: minmax\(0, 1fr\)/);
+  }
+  assert.ok(html.indexOf('id="upload-panel"') < html.indexOf('id="collection-workspace"'));
+  assert.match(byID("draft-body"), /contenteditable="true"/);
+  assert.match(byID("draft-body"), /aria-multiline="true"/);
+  assert.ok(!html.includes('id="draft-chapter"'));
+  assert.match(byID("select-summary"), /\btype="button"/);
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import test from "node:test";
-import {fileSHA256} from "../dist/upload.js";
+import {fileSHA256, videoLinkFromShare} from "../dist/upload.js";
 import {requestKey} from "../dist/protocol.js";
 
 test("hashes a large upload by slice without buffering the full file", async () => {
@@ -24,4 +24,26 @@ test("stops reading when upload is cancelled", async () => {
 test("request keys only require crypto.getRandomValues", () => {
   assert.match(requestKey(), /^[a-f0-9]{32}$/);
   assert.notEqual(requestKey(), requestKey());
+});
+
+test("recognizes a Bilibili share title with a missing scheme slash and retains the page", () => {
+  assert.deepEqual(videoLinkFromShare("【课程介绍】https:/www.bilibili.com/video/BV1SVkHzwEPF?p=2&share=demo。"), {
+    url: "https://www.bilibili.com/video/BV1SVkHzwEPF?p=2&share=demo",
+  });
+});
+
+test("accepts clean links and extracts a YouTube URL from share text", () => {
+  for (const input of ["https://youtu.be/abcdefghijk", "查看 (youtu.be/abcdefghijk)。"]) {
+    assert.deepEqual(videoLinkFromShare(input), {url: "https://youtu.be/abcdefghijk"});
+  }
+  assert.deepEqual(videoLinkFromShare("https://www.youtube.com/watch?v=abcdefghijk#share"),
+    {url: "https://www.youtube.com/watch?v=abcdefghijk"});
+});
+
+test("distinguishes empty, unsupported and ambiguous share text", () => {
+  assert.match(videoLinkFromShare("  ").error, /请粘贴/);
+  for (const input of ["https://bilibili.com.example.org/video/123", "https://user@youtu.be/abcdefghijk", "无视频链接"]) {
+    assert.match(videoLinkFromShare(input).error, /没有识别到/);
+  }
+  assert.match(videoLinkFromShare("https://youtu.be/abcdefghijk https://youtu.be/01234567890").error, /多个/);
 });

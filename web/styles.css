@@ -127,7 +127,8 @@ details > summary:hover { text-decoration: underline; text-underline-offset: .2e
 .hero-side { display: flex; align-items: center; gap: .65rem; flex: none; }
 
 /* 素材库 */
-.catalog-layout { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+#media-workspace { max-width: 64rem; margin-inline: auto; }
+.catalog-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
 .access { display: grid; gap: 1.25rem; }
 .access-card { padding: 1.2rem 1.4rem; }
 #open-form > label, #upload-panel > summary { font-weight: 700; font-size: 1.02rem; }
@@ -163,17 +164,13 @@ details > summary:hover { text-decoration: underline; text-underline-offset: .2e
 .back-link:hover { border-color: var(--accent); }
 
 /* 工作区 */
-.workspace-grid { display: grid; grid-template-columns: minmax(0, 1fr) 23.5rem; gap: 1.25rem; align-items: start; }
-.study-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+.workspace-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
 .workspace-support { margin-top: 1.25rem; }
 .note-panel { border-top: 3px solid var(--accent); }
 .note-panel .note-content { max-width: 66ch; line-height: 1.75; }
-.note-panel .note-editor textarea { min-height: 14rem; }
 .import-sources { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .8rem; }
 .import-sources [aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); border-color: var(--accent); }
 .workspace-main { display: grid; gap: 1.25rem; min-width: 0; }
-.note-reading { margin-block: 1rem; }
-.note-reading p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .player-card { padding: .7rem; }
 .player-frame { border-radius: 14px; overflow: hidden; background: #0b1622; }
 video, .player-placeholder { display: block; width: 100%; aspect-ratio: 16 / 9; background: #0b1622; }
@@ -274,9 +271,28 @@ button.time:hover:not(:disabled), a.time:hover { background: #cfe1ff; filter: no
 .note-editor { margin: .7rem 0 .9rem; padding-bottom: .7rem; border-bottom: 1px solid var(--line); }
 .note-editor summary { width: fit-content; }
 #note-baseline .note-content { margin-top: .8rem; }
-#note-edit-form { display: grid; gap: .5rem; margin-top: .7rem; }
-.note-editor select, .note-editor textarea { width: 100%; }
-.note-editor textarea { resize: vertical; }
+#note-edit-form { display: grid; gap: .65rem; margin-top: .7rem; }
+.note-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .55rem; }
+.note-toolbar .secondary { padding-inline: .75rem; }
+.note-page {
+  min-height: 17rem; padding: clamp(1rem, 4vw, 3rem); border: 1px solid var(--line);
+  border-radius: var(--radius-sm); background: var(--card);
+}
+.note-page:focus-within { border-color: var(--accent); }
+#draft-title, #draft-body { max-width: 43rem; margin-inline: auto; overflow-wrap: anywhere; }
+#draft-title { margin-block: 0 1.25rem; font-size: clamp(1.35rem, 3vw, 1.9rem); line-height: 1.35; }
+#draft-body { min-height: 9rem; line-height: 1.75; }
+#draft-body :is(h1, h2, h3, h4) { margin-block: 1.25em .5em; }
+#draft-body :is(p, ul, ol, pre, table, blockquote) { margin-block: .45em .9em; }
+#draft-body section > :first-child { margin-top: 0; }
+#draft-body section + section { margin-top: 1.4rem; }
+#draft-body :is(ul, ol) { padding-inline-start: 1.4rem; }
+#draft-body blockquote { padding-inline-start: 1rem; border-inline-start: 3px solid var(--line-2); }
+#draft-body pre { max-width: 100%; overflow: auto; padding: .7rem; background: var(--field); }
+#draft-body table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+#draft-body :is(td, th) { padding: .3rem .5rem; border: 1px solid var(--line); }
+.note-footer { justify-content: flex-end; }
+.note-footer .meta { margin-inline-end: auto; }
 .draft-proposal { margin-top: .8rem; padding: .9rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--field); }
 .draft-proposal h3, .draft-proposal h4 { margin: 0; }
 .draft-proposal pre { max-height: 14rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -313,9 +329,6 @@ button.time:hover:not(:disabled), a.time:hover { background: #cfe1ff; filter: no
 .metrics dt { color: var(--muted); }
 .metrics dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
-@media (max-width: 60rem) {
-  .workspace-grid, .catalog-layout { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 48rem) {
   .shell { width: calc(100% - 2rem); }
   .topbar-inner { gap: .9rem; }

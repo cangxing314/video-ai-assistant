@@ -1,10 +1,11 @@
 import {readEvents, requestKey, seekTime, timeLabel} from "./protocol.js";
 import {canImportTranscript, transcriptReason, type TranscriptState} from "./transcript.js";
 import {authResponseMessage, bindAuthForm, type AuthInput} from "./auth.js";
-import {fileSHA256} from "./upload.js";
+import {fileSHA256, videoLinkFromShare} from "./upload.js";
 import {frameAnalysisControls, type FrameAnalysis} from "./frame-analysis.js";
 import {canRequestQAIndex, chatActive, chatSections, type ChatRun} from "./chat.js";
-import {noteSelection, replaceDraftChapters, type NoteDraft, type NoteProposal} from "./note-editor.js";
+import {loadNoteDocument, noteRewriteSelection, plainNoteMarkdown, readNoteDocument, renderNoteMarkdown,
+  saveNoteDocument, type NoteDraft, type NoteProposal} from "./note-editor.js";
 import {evidenceLocation, renderCollection, workspaceLink, type Collection, type CollectionPage, type EvidenceLocation, type Overview} from "./collection-workspace.js";
 import {createTaskCenter, errorText as linkErrorText, type Batch, type LinkImport, type UploadGrant} from "./task-center.js";
 import {createEvaluationPage} from "./evaluation.js";
@@ -37,7 +38,8 @@ type ChatState = {
   answerRun?: string;
 };
 type DraftEditor = {
-  note: NoteDraft; chapter: string; changes: Map<string, string>; busy: boolean; proposal?: NoteProposal;
+  note: NoteDraft; chapter: string; originals: ReadonlyMap<string, string>; rendered: ReadonlyMap<string, string>;
+  busy: boolean; dirty: boolean; selection?: ReturnType<typeof noteRewriteSelection>; proposal?: NoteProposal;
   retry?: {body: string; key: string};
 };
 type View = {
@@ -73,6 +75,7 @@ const productList = element("products");
 const transcriptList = element("transcript");
 const chaptersList = element("chapters");
 const selectChapters = element<HTMLButtonElement>("select-chapters");
+const selectSummary = element<HTMLButtonElement>("select-summary");
 const summaryText = element("summary");
 const framePanel = element("frame-panel");
 const frameList = element("frames");
@@ -89,12 +92,13 @@ const chatRefresh = element<HTMLButtonElement>("chat-refresh");
 const chatAnswer = element("chat-answer");
 const selectQAIndex = element<HTMLButtonElement>("select-qa-index");
 const chatAttach = element<HTMLButtonElement>("chat-attach-note");
-const noteEditor = element<HTMLDetailsElement>("note-editor");
+const noteEditor = element("note-editor");
 const noteAnswers = element("note-answers");
 const draftForm = element<HTMLFormElement>("note-edit-form");
-const draftTitle = element<HTMLInputElement>("draft-title");
-const draftChapter = element<HTMLSelectElement>("draft-chapter");
-const draftBody = element<HTMLTextAreaElement>("draft-body");
+const draftTitle = element("draft-title");
+const draftBody = element("draft-body");
+const draftFormat = element("draft-format");
+const draftCopy = element<HTMLButtonElement>("draft-copy");
 const draftInstruction = element<HTMLInputElement>("draft-instruction");
 const draftSave = element<HTMLButtonElement>("draft-save");
 const draftReload = element<HTMLButtonElement>("draft-reload");
@@ -667,7 +671,10 @@ function renderVideo(view: View, video: Video) {
   element("transcript-meta").textContent = video.transcript?.source ? sources[video.transcript.source] ?? "" : "";
   workspace.hidden = false;
   renderProducts(view);
-  selectQAIndex.hidden = !canRequestQAIndex(product(view, "transcript").status, product(view, "qa_index"));
+  const index = product(view, "qa_index");
+  selectQAIndex.hidden = !canRequestQAIndex(product(view, "transcript").status, index);
+  notice("chat-index-message", !selectQAIndex.hidden ? "先生成问答索引，才能按问题查找字幕。" :
+    ["queued", "running", "retry_wait"].includes(index.status) ? "正在生成问答索引。就绪后即可检索字幕。" : "");
   const playable = product(view, "playback").status === "available";
   player.hidden = !player.hasAttribute("src") || !playable;
   playerPlaceholder.hidden = !player.hidden;
@@ -1089,10 +1096,12 @@ function renderContents(view: View) {
     });
   }
   const summary = product(view, "summary");
+  selectSummary.hidden = product(view, "transcript").status !== "available" ||
+    !["planned", "not_selected"].includes(summary.status);
   if (summary.status !== "available") {
     view.summaryLoaded = false;
     summaryText.textContent = "";
-    notice("summary-message", describe(summary));
+    notice("summary-message", summary.status === "planned" ? "摘要尚未启动。点击「生成摘要」开始处理。" : describe(summary));
   } else if (!view.summaryLoaded) {
     view.summaryLoaded = true;
     void loadContents<Summary>(view, "summary", (result) => { summaryText.textContent = result.summary; });
@@ -1165,11 +1174,10 @@ async function loadNote(view: View) {
       }
     }
     notice("note-message", "");
-    if (noteBaseline.hidden) noteBaseline.open = true;
     noteBaseline.hidden = false;
     try {
       const draft = await json<NoteDraft>("/notes/"+documentNote.id, view.token, {signal: view.controller.signal});
-      if (active() && draft.version_id === version) setDraft(view, draft);
+      if (active() && draft.version_id === version && !view.editor?.dirty && !view.editor?.busy) setDraft(view, draft);
     } catch (error) {
       if (active()) notice("note-message", errorMessage(error), true);
     }
@@ -1182,11 +1190,11 @@ async function loadNote(view: View) {
 
 function resetDraft() {
   noteEditor.hidden = true;
-  noteEditor.open = false;
   noteBaseline.hidden = true;
   noteBaseline.open = false;
-  element("note-reading").hidden = true;
-  element("note-reading").replaceChildren();
+  draftTitle.replaceChildren();
+  draftBody.replaceChildren();
+  draftReload.hidden = true;
   noteAnswers.hidden = true;
   noteAnswers.replaceChildren();
   element("draft-proposal").hidden = true;
@@ -1200,27 +1208,11 @@ function resetDraft() {
 function setDraft(view: View, note: NoteDraft, chapterID?: string) {
   const chapter = note.chapters.find(item => item.id === chapterID) ?? note.chapters[0];
   if (!chapter) return;
-  view.editor = {note, chapter: chapter.id, changes: new Map(), busy: false};
-  const reading = element("note-reading");
-  reading.hidden = note.revision <= 1;
-  reading.replaceChildren();
-  if (note.revision > 1) {
-    noteBaseline.open = false;
-    for (const item of note.chapters) {
-      const section = document.createElement("section");
-      const title = document.createElement("h3");
-      const text = document.createElement("p");
-      title.textContent = item.title;
-      text.textContent = item.body_markdown;
-      section.append(title, text);
-      reading.append(section);
-    }
-  }
-  draftTitle.value = note.title;
-  draftChapter.replaceChildren(...note.chapters.map(item => new Option(item.title, item.id)));
-  draftChapter.value = chapter.id;
-  draftBody.value = chapter.body_markdown;
+  const originals = loadNoteDocument(draftBody, note.body_markdown);
+  view.editor = {note, chapter: chapter.id, originals, rendered: readNoteDocument(draftBody, originals), busy: false, dirty: false};
+  draftTitle.textContent = note.title;
   draftInstruction.value = "";
+  draftReload.hidden = true;
   element("draft-revision").textContent = "修订 " + note.revision;
   element("draft-proposal").hidden = true;
   noteEditor.hidden = false;
@@ -1259,9 +1251,10 @@ exportNote.addEventListener("click", async () => {
   }
 });
 
-function draftDirty(editor: DraftEditor): boolean {
-  return draftTitle.value.trim() !== editor.note.title ||
-    replaceDraftChapters(editor.note.body_markdown, editor.changes) !== editor.note.body_markdown;
+function draftValues(editor: DraftEditor) {
+  return {title: (draftTitle.textContent ?? "").replace(/\s*\n\s*/g, " ").trim(), revision: editor.note.revision,
+    body_markdown: saveNoteDocument(editor.note.body_markdown, editor.originals, editor.rendered,
+      readNoteDocument(draftBody, editor.originals))};
 }
 
 function updateDraftControls(view: View) {
@@ -1269,30 +1262,84 @@ function updateDraftControls(view: View) {
   const answer = view.chat?.answerRun;
   chatAttach.hidden = !editor || !answer || editor.note.answers.some(item => item.run_id === answer);
   if (!editor) return;
-  const dirty = draftDirty(editor);
-  const locked = editor.busy || dirty;
-  draftTitle.disabled = draftChapter.disabled = draftBody.disabled = draftInstruction.disabled = draftReload.disabled = editor.busy;
-  draftSave.disabled = editor.busy || !dirty || !draftTitle.value.trim();
-  draftRegenerate.disabled = locked;
-  draftRewrite.disabled = locked || !noteSelection(draftBody.value, draftBody.selectionStart, draftBody.selectionEnd);
+  const locked = editor.busy || editor.dirty;
+  draftTitle.contentEditable = editor.busy ? "false" : "plaintext-only";
+  draftBody.contentEditable = editor.busy ? "false" : "true";
+  draftInstruction.disabled = draftReload.disabled = draftCopy.disabled = editor.busy;
+  const title = draftTitle.textContent?.trim() ?? "";
+  draftSave.disabled = editor.busy || !editor.dirty || !title || Array.from(title).length > 255;
+  draftRegenerate.disabled = locked || !editor.chapter;
+  draftRewrite.disabled = locked || !editor.selection;
   draftApply.disabled = locked || editor.proposal?.status !== "ready" || editor.proposal.base_revision !== editor.note.revision;
   chatAttach.disabled = locked;
-  chatAttach.title = dirty ? "请先保存笔记" : "";
+  chatAttach.title = editor.dirty ? "请先保存笔记" : "";
 }
 
-draftForm.addEventListener("input", () => {
+function draftChanged() {
   const view = current, editor = view?.editor;
   if (!view || !editor) return;
-  editor.changes.set(editor.chapter, draftBody.value);
+  const values = draftValues(editor);
+  editor.dirty = values.title !== editor.note.title || values.body_markdown !== editor.note.body_markdown;
+  updateDraftControls(view);
+}
+
+for (const surface of [draftTitle, draftBody]) surface.addEventListener("input", draftChanged);
+draftTitle.addEventListener("keydown", event => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  event.preventDefault();
+  draftBody.focus();
+});
+draftBody.addEventListener("paste", event => {
+  event.preventDefault();
+  const text = event.clipboardData?.getData("text/plain");
+  if (text) document.execCommand("insertHTML", false, renderNoteMarkdown(text));
+});
+draftBody.addEventListener("drop", event => event.preventDefault());
+draftFormat.addEventListener("pointerdown", event => {
+  if (event.target instanceof Element && event.target.closest("button")) event.preventDefault();
+});
+draftFormat.addEventListener("click", event => {
+  const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>("[data-command]");
+  const command = button && button.dataset.command;
+  if (!command || current?.editor?.busy || !draftBody.contains(window.getSelection()?.anchorNode ?? null)) return;
+  document.execCommand(command, false, button.dataset.value);
+  draftChanged();
+});
+document.addEventListener("selectionchange", () => {
+  const view = current, editor = view?.editor;
+  const selection = window.getSelection();
+  if (!view || !editor || !selection?.anchorNode || !draftBody.contains(selection.anchorNode)) return;
+  const section = (node: Node | null) => node?.parentElement?.closest<HTMLElement>("[data-note-chapter]") ??
+    (node instanceof HTMLElement ? node.closest<HTMLElement>("[data-note-chapter]") : null);
+  const anchor = section(selection.anchorNode);
+  editor.chapter = anchor?.dataset.noteChapter ?? editor.note.chapters[0]?.id ?? "";
+  const chapter = editor.note.chapters.find(item => item.id === editor.chapter);
+  editor.selection = anchor && anchor === section(selection.focusNode) && chapter ?
+    noteRewriteSelection(chapter.body_markdown, selection.toString()) : undefined;
   updateDraftControls(view);
 });
-draftBody.addEventListener("select", () => { if (current) updateDraftControls(current); });
-draftChapter.addEventListener("change", () => {
-  const view = current, editor = view?.editor;
-  if (!view || !editor) return;
-  editor.chapter = draftChapter.value;
-  draftBody.value = editor.changes.get(editor.chapter) ?? editor.note.chapters.find(item => item.id === editor.chapter)?.body_markdown ?? "";
-  updateDraftControls(view);
+draftBody.addEventListener("click", event => {
+  const view = current, note = view?.editor?.note;
+  const link = event.target instanceof Element ? event.target.closest("a") : null;
+  if (!view || !note || !link || product(view, "playback").status !== "available") return;
+  const href = link.getAttribute("href") ?? "";
+  const ref = note.evidence.find(item => href === `/api/v1/notes/${note.id}/evidence/transcript/${item.id}` ||
+    href === `/api/v1/notes/${note.id}/frames/${item.id}/image`);
+  const time = ref?.start_ms ?? (ref?.timestamp_us === undefined ? undefined : ref.timestamp_us / 1000);
+  if (time === undefined) return;
+  event.preventDefault();
+  jump(view, time);
+});
+draftCopy.addEventListener("click", async () => {
+  const editor = current?.editor;
+  if (!editor) return;
+  const values = draftValues(editor);
+  try {
+    await navigator.clipboard.writeText(plainNoteMarkdown(values.title, values.body_markdown));
+    notice("draft-message", "已复制 Markdown。");
+  } catch {
+    notice("draft-message", "浏览器无法写入剪贴板，可以导出笔记 ZIP。", true);
+  }
 });
 
 async function changeDraft(action: (view: View, editor: DraftEditor, signal: AbortSignal) => Promise<NoteDraft | void>, message: string) {
@@ -1310,7 +1357,7 @@ async function changeDraft(action: (view: View, editor: DraftEditor, signal: Abo
     if (current !== view || view.editor !== editor) return;
     const conflict = error instanceof ApiError && error.status === 409;
     notice("draft-message", conflict ? "已保存稿的修订发生变化，当前输入仍保留。可载入已保存稿后继续。" : errorMessage(error), true);
-    noteEditor.open = true;
+    if (conflict) draftReload.hidden = false;
   } finally {
     editor.busy = false;
     if (current === view) updateDraftControls(view);
@@ -1321,15 +1368,14 @@ draftForm.addEventListener("submit", event => {
   event.preventDefault();
   void changeDraft((view, editor, signal) => json<NoteDraft>("/notes/"+editor.note.id, view.token, {
     method: "PATCH", signal,
-    body: JSON.stringify({title: draftTitle.value, revision: editor.note.revision,
-      body_markdown: replaceDraftChapters(editor.note.body_markdown, editor.changes)}),
+    body: JSON.stringify(draftValues(editor)),
   }), "正在保存笔记…");
 });
 draftReload.addEventListener("click", () => void changeDraft((view, editor, signal) =>
   json<NoteDraft>("/notes/"+editor.note.id, view.token, {signal}), "正在载入已保存稿…"));
 
 function previewDraft(kind: "rewrite_selection" | "regenerate_chapter") {
-  const offsets = kind === "rewrite_selection" ? noteSelection(draftBody.value, draftBody.selectionStart, draftBody.selectionEnd) : undefined;
+  const offsets = kind === "rewrite_selection" ? current?.editor?.selection : undefined;
   if (kind === "rewrite_selection" && !offsets) return;
   void changeDraft(async (view, editor, signal) => {
     const body = JSON.stringify({kind, chapter_id: editor.chapter, revision: editor.note.revision, instruction: draftInstruction.value, ...offsets});
@@ -1366,7 +1412,6 @@ draftApply.addEventListener("click", () => void changeDraft((view, editor, signa
 chatAttach.addEventListener("click", () => void changeDraft(async (view, editor, signal) => {
   const run = view.chat?.answerRun;
   if (!run) return;
-  noteEditor.open = true;
   return json<NoteDraft>("/notes/"+editor.note.id+"/answers/"+run, view.token, {
     method: "PUT", signal, body: JSON.stringify({revision: editor.note.revision}),
   });
@@ -1463,6 +1508,10 @@ async function checkLinkImport() {
 
 fileChoice.addEventListener("click", () => chooseImport("file"));
 linkChoice.addEventListener("click", () => chooseImport("link"));
+linkInput.addEventListener("input", () => {
+  if (linkInput.hasAttribute("aria-invalid")) notice("link-import-message", "");
+  linkInput.removeAttribute("aria-invalid");
+});
 assetInput.addEventListener("change", () => {
   const files = Array.from(assetInput.files ?? []);
   uploadNote.disabled = files.length > 0 && files.every(file => !file.name.toLowerCase().endsWith(".mp4"));
@@ -1470,13 +1519,20 @@ assetInput.addEventListener("change", () => {
 linkForm.addEventListener("submit", async event => {
   event.preventDefault();
   if (linkBusy || !token || linkSubmit.disabled) return;
+  const link = videoLinkFromShare(linkInput.value);
+  if ("error" in link) {
+    linkInput.setAttribute("aria-invalid", "true");
+    notice("link-import-message", link.error, true);
+    linkInput.focus();
+    return;
+  }
   const form = new FormData(linkForm);
   const options = form.getAll("option");
   if (!options.length) {
     notice("link-import-message", "请至少选择一种生成内容。", true);
     return;
   }
-  const body = JSON.stringify({url: linkInput.value.trim(), processing_options: options});
+  const body = JSON.stringify({url: link.url, processing_options: options});
   const signal = session.signal;
   if (linkRetry?.body !== body) linkRetry = {body, key: requestKey()};
   linkBusy = true;
@@ -1668,6 +1724,7 @@ async function selectProduct(option: string, button: HTMLButtonElement, output: 
   }
 }
 selectChapters.addEventListener("click", () => selectProduct("chapters", selectChapters, "chapters-message"));
+selectSummary.addEventListener("click", () => selectProduct("summary", selectSummary, "summary-message"));
 selectNote.addEventListener("click", () => selectProduct("illustrated_note", selectNote, "note-message"));
 selectQAIndex.addEventListener("click", () => selectProduct("qa_index", selectQAIndex, "chat-message"));
 element("sync").addEventListener("click", () => {
