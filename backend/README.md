@@ -84,13 +84,19 @@ go run ./cmd/audio-preview -input $videoPath -output $wavPath
 
 ## 验证语音转写
 
-`asr-preview` 读取 `ASR_MODEL_BASE_URL`、`ASR_MODEL_NAME` 和可选的 `ASR_MODEL_API_KEY`。Base URL 填到 API 前缀，例如 `/v1`。选用支持 `verbose_json` 与片段时间戳的 OpenAI 兼容转写服务。
+`asr-preview` 和入库 Worker 读取同一份 ASR 配置。使用 OpenAI 兼容转写服务时，`ASR_MODEL_BASE_URL` 填 API 前缀（例如 `/v1`），模型需要支持 `verbose_json` 和片段时间戳。
 
 ```powershell
 go run ./cmd/asr-preview -input $wavPath
 ```
 
-命令接收前一步生成的 WAV。25 MB 以内直接发送，超过时按每段最多 10 分钟顺序转写。每段时间戳加上该段在原音频中的起点，输出统一的 `start_ms` 和 `end_ms`。多段识别出不同语言时保留 `languages` 列表。全零 PCM 不发请求，全部无文字时返回 `no_speech`。命令和入库任务都使用 10 分钟的执行超时。
+命令接收前一步生成的 WAV。OpenAI 兼容服务的 25 MB 以内音频直接发送，超过时按每段最多 10 分钟顺序转写并对齐原视频时间戳。全零 PCM 在本地跳过，全部无文字时返回 `no_speech`。命令和入库任务都使用 10 分钟的执行超时。
+
+### 阿里云百炼录音转写
+
+将 `ASR_MODEL_NAME` 设为 `qwen-audio-3.1-asr-flash-filetrans`，北京地区可使用 `https://dashscope.aliyuncs.com/api/v1`。使用一份仅授予该模型权限的百炼 Key。Windows 可通过 `ASR_MODEL_KEY_FILE` 指向用 DPAPI `CurrentUser` 加密的二进制文件，路径相对配置文件。其他部署可通过服务进程的 `ASR_MODEL_API_KEY` 环境变量提供密钥。
+
+Worker 将无内嵌字幕的视频音轨提取为 WAV，上传到阿里云私有临时存储，再下载转写结果。单次最多 30 分钟音频。Worker 使用 HTTPS 并拒绝重定向，只有模型 API 请求携带百炼 Key。失败后由用户决定是否重试已提交的请求。启用后重新导入缺少文字稿的视频即可生成带时间戳的文字稿。 [阿里云转写接口](https://help.aliyun.com/zh/model-studio/qwen-audio-asr-filetrans-http-api)
 
 ## 预览摘要
 

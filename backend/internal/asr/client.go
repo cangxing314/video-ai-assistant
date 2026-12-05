@@ -24,6 +24,7 @@ const chunkPCMBytes = 10 * 60 * 1000 * pcmBytesPerMS
 type Client struct {
 	endpoint, apiKey, model string
 	http                    *http.Client
+	dashScope               *dashScopeClient
 }
 
 type Transcript struct {
@@ -42,6 +43,13 @@ type Segment struct {
 }
 
 func NewClient(baseURL, apiKey, model string) (*Client, error) {
+	if model == dashScopeModel {
+		client, err := newDashScopeClient(baseURL, apiKey)
+		if err != nil {
+			return nil, err
+		}
+		return &Client{model: model, dashScope: client}, nil
+	}
 	base, err := url.Parse(baseURL)
 	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" ||
 		base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
@@ -61,6 +69,9 @@ func NewClient(baseURL, apiKey, model string) (*Client, error) {
 }
 
 func (client *Client) Transcribe(ctx context.Context, audio io.ReadSeeker) (Transcript, error) {
+	if client.dashScope != nil {
+		return client.dashScope.Transcribe(ctx, audio)
+	}
 	if err := ctx.Err(); err != nil {
 		return Transcript{}, err
 	}
