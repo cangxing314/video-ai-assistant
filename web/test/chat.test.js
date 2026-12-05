@@ -19,6 +19,7 @@ test("chat separates video, model and web evidence", () => {
   };
   const sections = chatSections(run, "video");
   assert.deepEqual(sections.map(section => section.label), ["原视频依据", "模型补充", "网页依据"]);
+  assert.deepEqual(sections.map(section => section.kind), ["evidence", "model", "web"]);
   assert.deepEqual(sections[0].quotes.map(quote => quote.time), [1220, 999]);
   assert.equal(sections[1].quotes[0].text, "通用解释");
   assert.equal(sections[2].quotes[0].url, "https://example.org/fixture");

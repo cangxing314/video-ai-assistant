@@ -13,7 +13,7 @@
   <header class="topbar">
     <div class="shell topbar-inner">
       <a class="brand" href="/"><span class="brand-icon" aria-hidden="true"></span> 视频助手</a>
-      <nav id="workspace-nav" class="actions" aria-label="工作区导航" hidden>
+      <nav id="workspace-nav" class="workspace-nav" aria-label="工作区导航" hidden>
         <a id="media-nav" href="/">素材工作区</a>
         <a id="tasks-nav" href="/?view=tasks">导入与处理</a>
         <a id="evaluation-nav" href="/?view=evaluation">问答评测</a>
@@ -27,8 +27,8 @@
         <img class="cover-image" src="/workspace/coast.webp" alt="" fetchpriority="high">
         <div class="viewfinder" aria-hidden="true"></div>
         <div class="cover-caption">
-          <p class="cover-title">素材工作区</p>
-          <p class="cover-description">回看视频，检索字幕，整理图文笔记。</p>
+          <p class="cover-title">让每条结论回到原片</p>
+          <p class="cover-description">导入视频，定位原话，把证据整理成可以回看的笔记。</p>
           <div class="film-ruler" aria-hidden="true"></div>
         </div>
       </div>
@@ -169,61 +169,72 @@
         </section>
       </section>
       <div id="media-workspace">
-      <header class="library-cover">
-        <h1>素材工作区</h1>
-        <p>导入视频和字幕，按合集整理素材。</p>
-      </header>
-      <div class="access">
-        <form id="open-form" class="card access-card">
-          <label for="video-id">打开已有素材</label>
-          <div class="field-row">
-            <input id="video-id" name="video" placeholder="素材 ID" required>
-            <button class="secondary" type="submit">打开</button>
+        <div id="catalog">
+          <header class="library-cover">
+            <div class="library-title">
+              <h1>素材工作区</h1>
+              <p>导入视频，定位原话，把证据整理成可以回看的笔记。</p>
+            </div>
+            <div class="library-still" aria-hidden="true">
+              <span class="still-frame"></span>
+              <span class="still-time">00:22</span>
+            </div>
+          </header>
+          <div class="catalog-layout">
+            <section id="collection-workspace" class="card panel collection-workspace" aria-labelledby="collection-heading">
+              <div class="panel-heading">
+                <h2 id="collection-heading">合集总览</h2>
+                <button id="export-collection" class="secondary" type="button" hidden>导出合集 ZIP</button>
+              </div>
+              <label for="collection-select">选择合集</label>
+              <div class="field-row">
+                <select id="collection-select"><option value="">选择已有合集</option></select>
+                <button id="collection-more" class="secondary" type="button" hidden>加载更多合集</button>
+                <button id="collection-refresh" class="secondary" type="button" hidden>刷新合集</button>
+              </div>
+              <p id="collection-message" class="notice" role="status"></p>
+              <ol id="collection-members" class="collection-members"></ol>
+              <details id="new-collection">
+                <summary>新建合集</summary>
+                <form id="collection-form" class="field-row">
+                  <input id="collection-name" name="title" aria-label="合集名称" maxlength="255" placeholder="合集名称" required>
+                  <button class="secondary" type="submit">创建</button>
+                </form>
+                <p id="collection-create-message" class="notice" role="status"></p>
+              </details>
+            </section>
+            <div class="access">
+              <details id="upload-panel" class="card access-card" open>
+                <summary><span class="upload-mark" aria-hidden="true">↑</span><span>导入素材<small>视频文件或独立字幕</small></span></summary>
+                <form id="upload-form">
+                  <label for="asset-file">MP4、SRT 或 WebVTT（可多选）</label>
+                  <input id="asset-file" name="file" type="file" accept=".mp4,.srt,.vtt" multiple required>
+                  <p class="meta">选择合集后可一次导入最多 10 个文件。</p>
+                  <label for="asset-title">素材标题</label>
+                  <input id="asset-title" name="title" maxlength="255" placeholder="默认使用文件名">
+                  <fieldset>
+                    <legend>生成产物</legend>
+                    <label><input name="option" type="checkbox" value="chapters" checked> 章节</label>
+                    <label><input name="option" type="checkbox" value="summary"> 摘要</label>
+                    <label><input name="option" type="checkbox" value="illustrated_note"> 图文笔记</label>
+                    <label><input name="option" type="checkbox" value="qa_index"> 问答索引</label>
+                  </fieldset>
+                  <button type="submit">上传并确认</button>
+                  <progress id="upload-progress" max="100" value="0" hidden>正在导入</progress>
+                </form>
+                <p id="upload-message" class="notice" role="status"></p>
+              </details>
+              <form id="open-form" class="card access-card">
+                <label for="video-id">打开已有素材</label>
+                <div class="field-row">
+                  <input id="video-id" name="video" placeholder="素材 ID" required>
+                  <button class="secondary" type="submit">打开</button>
+                </div>
+              </form>
+            </div>
           </div>
-        </form>
-        <details id="upload-panel" class="card access-card">
-          <summary><span class="upload-mark" aria-hidden="true">↑</span><span>导入素材<small>视频文件或独立字幕</small></span></summary>
-          <form id="upload-form">
-            <label for="asset-file">MP4、SRT 或 WebVTT（可多选）</label>
-            <input id="asset-file" name="file" type="file" accept=".mp4,.srt,.vtt" multiple required>
-            <p class="meta">选择合集后可一次导入最多 10 个文件。</p>
-            <label for="asset-title">素材标题</label>
-            <input id="asset-title" name="title" maxlength="255" placeholder="默认使用文件名">
-            <fieldset>
-              <legend>生成产物</legend>
-              <label><input name="option" type="checkbox" value="chapters" checked> 章节</label>
-              <label><input name="option" type="checkbox" value="summary"> 摘要</label>
-              <label><input name="option" type="checkbox" value="illustrated_note"> 图文笔记</label>
-              <label><input name="option" type="checkbox" value="qa_index"> 问答索引</label>
-            </fieldset>
-            <button type="submit">上传并确认</button>
-          </form>
-          <p id="upload-message" class="notice" role="status"></p>
-        </details>
-      </div>
-
-      <section id="collection-workspace" class="card panel collection-workspace" aria-labelledby="collection-heading">
-        <div class="panel-heading">
-          <h2 id="collection-heading">合集总览</h2>
-          <button id="export-collection" class="secondary" type="button" hidden>导出合集 ZIP</button>
         </div>
-        <label for="collection-select">选择合集</label>
-        <div class="field-row">
-          <select id="collection-select"><option value="">选择已有合集</option></select>
-          <button id="collection-more" class="secondary" type="button" hidden>加载更多合集</button>
-          <button id="collection-refresh" class="secondary" type="button" hidden>刷新合集</button>
-        </div>
-        <p id="collection-message" class="notice" role="status"></p>
-        <ol id="collection-members" class="collection-members"></ol>
-        <details id="new-collection">
-          <summary>新建合集</summary>
-          <form id="collection-form" class="field-row">
-            <input id="collection-name" name="title" aria-label="合集名称" maxlength="255" placeholder="合集名称" required>
-            <button class="secondary" type="submit">创建</button>
-          </form>
-          <p id="collection-create-message" class="notice" role="status"></p>
-        </details>
-      </section>
+      <a id="catalog-back" class="back-link" href="/" hidden>返回素材库</a>
       <section id="evidence-playback" class="card panel" aria-labelledby="evidence-heading" hidden>
         <div class="panel-heading">
           <h2 id="evidence-heading">笔记引用回看</h2>
@@ -243,107 +254,26 @@
             <button id="sync" class="secondary" type="button">刷新</button>
           </div>
         </div>
+        <nav class="section-nav" aria-label="本素材分区">
+          <a href="#transcript-heading">文字稿</a>
+          <a href="#chat-heading">问答</a>
+          <a href="#chapters-heading">章节</a>
+          <a href="#summary-heading">摘要</a>
+          <a href="#note-heading">笔记</a>
+        </nav>
         <div class="workspace-grid">
-          <div class="main-column">
-            <section class="card player-card" aria-label="素材播放">
-              <video id="player" controls playsinline preload="metadata" aria-label="原视频播放器" hidden></video>
-              <div id="player-placeholder" class="player-placeholder">
-                <span class="play-shape" aria-hidden="true"></span>
-                <p id="player-message"></p>
-              </div>
-              <p id="seek-status" class="sr-only" role="status"></p>
-            </section>
-            <section class="card panel" aria-labelledby="chat-heading">
+          <section class="card player-card workspace-player" aria-label="素材播放">
+            <video id="player" controls playsinline preload="metadata" aria-label="原视频播放器" hidden></video>
+            <div id="player-placeholder" class="player-placeholder">
+              <span class="play-shape" aria-hidden="true"></span>
+              <p id="player-message" role="status"></p>
+            </div>
+            <p id="seek-status" class="sr-only" role="status"></p>
+          </section>
+          <aside class="evidence-rail" aria-label="文字稿与产物状态">
+            <section class="card panel transcript-panel" aria-labelledby="transcript-heading">
               <div class="panel-heading">
-                <h2 id="chat-heading">素材问答</h2>
-                <button id="select-qa-index" class="secondary" type="button" hidden>生成问答索引</button>
-              </div>
-              <form id="chat-form" class="chat-form">
-                <label for="chat-question">问题</label>
-                <input id="chat-question" maxlength="8000" placeholder="向当前素材提问" required>
-                <div class="actions">
-                  <label><input id="chat-web" type="checkbox" aria-describedby="chat-web-help"> 允许本轮联网</label>
-                  <button id="chat-submit" type="submit" disabled>提问</button>
-                  <button id="chat-cancel" class="secondary" type="button" hidden>取消本轮</button>
-                  <button id="chat-refresh" class="secondary" type="button" hidden>重查进度</button>
-                  <button id="chat-attach-note" class="secondary" type="button" hidden>加入笔记</button>
-                </div>
-                <p id="chat-web-help" class="meta">开启后，问题可能发送给网页搜索服务。</p>
-              </form>
-              <p id="chat-message" class="notice" role="status"></p>
-              <div id="chat-answer" class="chat-answer"></div>
-            </section>
-            <section id="frame-panel" class="card panel" aria-labelledby="frames-heading" hidden>
-              <div class="panel-heading">
-                <h2 id="frames-heading">截图</h2>
-                <button id="capture-frame" class="secondary" type="button" disabled>截取当前画面</button>
-              </div>
-              <p id="frames-message" class="notice" role="status"></p>
-              <ul id="frames" class="frame-grid"></ul>
-            </section>
-            <section class="card panel" aria-labelledby="chapters-heading">
-              <div class="panel-heading"><h2 id="chapters-heading">章节</h2>
-                <button id="select-chapters" class="secondary" type="button" hidden>生成章节</button>
-              </div>
-              <p id="chapters-message" class="notice" role="status"></p>
-              <ol id="chapters" class="timeline"></ol>
-            </section>
-            <section class="card panel" aria-labelledby="summary-heading">
-              <h2 id="summary-heading">摘要</h2>
-              <p id="summary-message" class="notice" role="status"></p>
-              <div id="summary" class="summary-text"></div>
-            </section>
-            <section class="card panel" aria-labelledby="note-heading">
-              <div class="panel-heading">
-                <h2 id="note-heading">图文笔记</h2>
-                <div class="actions">
-                  <button id="select-note" class="secondary" type="button" hidden>生成图文笔记</button>
-                  <button id="export-note" class="secondary" type="button" hidden>导出笔记 ZIP</button>
-                </div>
-              </div>
-              <p id="note-message" class="notice" role="status"></p>
-              <details id="note-editor" class="note-editor" hidden>
-                <summary>编辑笔记</summary>
-                <form id="note-edit-form">
-                  <label for="draft-title">笔记标题</label>
-                  <input id="draft-title" maxlength="255" required>
-                  <label for="draft-chapter">章节</label>
-                  <select id="draft-chapter"></select>
-                  <label for="draft-body">章节 Markdown</label>
-                  <textarea id="draft-body" rows="9" spellcheck="false"></textarea>
-                  <div class="actions">
-                    <button id="draft-save" type="submit">保存笔记</button>
-                    <button id="draft-reload" class="secondary" type="button">载入已保存稿</button>
-                    <span id="draft-revision" class="meta"></span>
-                  </div>
-                  <label for="draft-instruction">改写要求（可选）</label>
-                  <input id="draft-instruction" maxlength="1000" placeholder="例如，精简为便于复习的表述">
-                  <div class="actions">
-                    <button id="draft-rewrite" class="secondary" type="button">改写选段</button>
-                    <button id="draft-regenerate" class="secondary" type="button">重生成本章</button>
-                  </div>
-                </form>
-                <p id="draft-message" class="notice" role="status"></p>
-                <section id="draft-proposal" class="draft-proposal" aria-labelledby="draft-proposal-heading" hidden>
-                  <h3 id="draft-proposal-heading">提案预览</h3>
-                  <h4>原内容</h4>
-                  <pre id="draft-before"></pre>
-                  <h4>替换内容</h4>
-                  <pre id="draft-after"></pre>
-                  <button id="draft-apply" type="button">应用提案</button>
-                </section>
-              </details>
-              <section id="note-answers" class="note-content note-answers" aria-label="已加入的问答" hidden></section>
-              <details id="note-baseline" class="note-editor" hidden>
-                <summary>查看原始笔记依据</summary>
-                <div id="note-content" class="note-content"></div>
-              </details>
-            </section>
-          </div>
-          <aside class="side-column">
-            <section class="card panel" aria-labelledby="transcript-heading">
-              <div class="panel-heading">
-                <h2 id="transcript-heading">文字稿</h2><span id="transcript-meta" class="meta"></span>
+                <h2 id="transcript-heading" tabindex="-1">文字稿</h2><span id="transcript-meta" class="meta"></span>
               </div>
               <form id="search-form" role="search" class="field-row">
                 <input id="keyword" name="q" maxlength="120" type="search" aria-label="关键词" placeholder="搜索文字稿">
@@ -361,11 +291,97 @@
               <ol id="transcript" class="timeline transcript"></ol>
               <button id="next-page" class="secondary" type="button" hidden>加载更多</button>
             </section>
-            <section class="card panel" aria-labelledby="products-heading">
-              <h2 id="products-heading">产物状态</h2>
+            <section class="card panel products-panel" aria-labelledby="products-heading">
+              <h2 id="products-heading" tabindex="-1">产物状态</h2>
               <ul id="products" class="products"></ul>
             </section>
           </aside>
+          <section class="card panel workspace-chat" aria-labelledby="chat-heading">
+            <div class="panel-heading">
+              <h2 id="chat-heading" tabindex="-1">素材问答</h2>
+              <button id="select-qa-index" class="secondary" type="button" hidden>生成问答索引</button>
+            </div>
+            <form id="chat-form" class="chat-form">
+              <label for="chat-question">问题</label>
+              <input id="chat-question" maxlength="8000" placeholder="向当前素材提问" required>
+              <div class="actions">
+                <label><input id="chat-web" type="checkbox" aria-describedby="chat-web-help"> 允许本轮联网</label>
+                <button id="chat-submit" type="submit" disabled>提问</button>
+                <button id="chat-cancel" class="secondary" type="button" hidden>取消本轮</button>
+                <button id="chat-refresh" class="secondary" type="button" hidden>重查进度</button>
+                <button id="chat-attach-note" class="secondary" type="button" hidden>加入笔记</button>
+              </div>
+              <p id="chat-web-help" class="meta">开启后，问题可能发送给网页搜索服务。</p>
+            </form>
+            <p id="chat-message" class="notice" role="status"></p>
+            <div id="chat-answer" class="chat-answer"></div>
+          </section>
+          <section id="frame-panel" class="card panel" aria-labelledby="frames-heading" hidden>
+            <div class="panel-heading">
+              <h2 id="frames-heading" tabindex="-1">截图</h2>
+              <button id="capture-frame" class="secondary" type="button" disabled>截取当前画面</button>
+            </div>
+            <p id="frames-message" class="notice" role="status"></p>
+            <ul id="frames" class="frame-grid"></ul>
+          </section>
+          <section class="card panel" aria-labelledby="chapters-heading">
+            <div class="panel-heading"><h2 id="chapters-heading" tabindex="-1">章节</h2>
+              <button id="select-chapters" class="secondary" type="button" hidden>生成章节</button>
+            </div>
+            <p id="chapters-message" class="notice" role="status"></p>
+            <ol id="chapters" class="timeline"></ol>
+          </section>
+          <section class="card panel" aria-labelledby="summary-heading">
+            <h2 id="summary-heading" tabindex="-1">摘要</h2>
+            <p id="summary-message" class="notice" role="status"></p>
+            <div id="summary" class="summary-text"></div>
+          </section>
+          <section class="card panel" aria-labelledby="note-heading">
+            <div class="panel-heading">
+              <h2 id="note-heading" tabindex="-1">图文笔记</h2>
+              <div class="actions">
+                <button id="select-note" class="secondary" type="button" hidden>生成图文笔记</button>
+                <button id="export-note" class="secondary" type="button" hidden>导出笔记 ZIP</button>
+              </div>
+            </div>
+            <p id="note-message" class="notice" role="status"></p>
+            <details id="note-editor" class="note-editor" hidden>
+              <summary>编辑笔记</summary>
+              <form id="note-edit-form">
+                <label for="draft-title">笔记标题</label>
+                <input id="draft-title" maxlength="255" required>
+                <label for="draft-chapter">章节</label>
+                <select id="draft-chapter"></select>
+                <label for="draft-body">章节 Markdown</label>
+                <textarea id="draft-body" rows="9" spellcheck="false"></textarea>
+                <div class="actions">
+                  <button id="draft-save" type="submit">保存笔记</button>
+                  <button id="draft-reload" class="secondary" type="button">载入已保存稿</button>
+                  <span id="draft-revision" class="meta"></span>
+                </div>
+                <label for="draft-instruction">改写要求（可选）</label>
+                <input id="draft-instruction" maxlength="1000" placeholder="例如，精简为便于复习的表述">
+                <div class="actions">
+                  <button id="draft-rewrite" class="secondary" type="button">改写选段</button>
+                  <button id="draft-regenerate" class="secondary" type="button">重生成本章</button>
+                </div>
+              </form>
+              <p id="draft-message" class="notice" role="status"></p>
+              <section id="draft-proposal" class="draft-proposal" aria-labelledby="draft-proposal-heading" hidden>
+                <h3 id="draft-proposal-heading">提案预览</h3>
+                <h4>原内容</h4>
+                <pre id="draft-before"></pre>
+                <h4>替换内容</h4>
+                <pre id="draft-after"></pre>
+                <button id="draft-apply" type="button">应用提案</button>
+              </section>
+            </details>
+            <section id="note-answers" class="note-content note-answers" aria-label="已加入的问答" hidden></section>
+            <details id="note-baseline" class="note-editor" hidden>
+              <summary>查看原始笔记依据</summary>
+              <div id="note-content" class="note-content"></div>
+            </details>
+          </section>
         </div>
       </section>
       </div>

@@ -17,7 +17,7 @@ export type ChatRun = {
 };
 
 export type ChatQuote = {text: string; url?: string; title?: string; time?: number};
-export type ChatSection = {label: string; quotes: ChatQuote[]};
+export type ChatSection = {label: string; kind: "evidence" | "model" | "web"; quotes: ChatQuote[]};
 
 export function chatSections(run: ChatRun, video: string): ChatSection[] {
   const result = run.result;
@@ -32,13 +32,13 @@ export function chatSections(run: ChatRun, video: string): ChatSection[] {
   for (const frame of result.collaboration?.frames ?? []) {
     originals.push({text: frame.text, time: frame.video_id === video ? Math.floor(frame.timestamp_us / 1000) : undefined});
   }
-  if (originals.length) sections.push({label: "原视频依据", quotes: originals});
+  if (originals.length) sections.push({label: "原视频依据", kind: "evidence", quotes: originals});
   const extra = result.additions;
   if (extra?.supplementary_explanation && extra.supplement_status === "completed") {
-    sections.push({label: "模型补充", quotes: [{text: extra.supplementary_explanation}]});
+    sections.push({label: "模型补充", kind: "model", quotes: [{text: extra.supplementary_explanation}]});
   }
   if (extra?.web_grounded?.length) {
-    sections.push({label: "网页依据", quotes: extra.web_grounded.map(source => ({
+    sections.push({label: "网页依据", kind: "web", quotes: extra.web_grounded.map(source => ({
       text: source.excerpt, title: source.title, url: safeLink(source.url),
     }))});
   }

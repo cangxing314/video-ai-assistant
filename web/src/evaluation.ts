@@ -46,6 +46,7 @@ type Dependencies = {
 
 const modes: Record<string, string> = {single: "单 Agent", fixed: "固定流程", multi: "动态协作"};
 const splits: Record<string, string> = {development: "开发集", holdout: "留出集", all: "全部用例"};
+const usageLabels: Record<string, string> = {actual: "实测", estimated: "估算", reserved: "预占", unknown: "待核对"};
 const statuses: Record<string, string> = {
   queued: "排队", running: "运行中", succeeded: "成功", partially_succeeded: "部分成功",
   failed: "失败", timed_out: "超时", cancelled: "已取消", completed_with_failures: "已完成，有未成功用例",
@@ -90,10 +91,45 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTM
   return el;
 }
 
+function pill(value: string): HTMLSpanElement {
+  const tag = node("span", status(value));
+  tag.className = "pill";
+  tag.dataset.state = value;
+  return tag;
+}
+
 function timeReference(video: string, version: string, time: number, label: string) {
   const link = node("a", label);
+  link.className = "time";
   link.href = workspaceLink(new URL(location.origin), video, version, time).href;
   return link;
+}
+
+function safeLink(input: string): string | undefined {
+  try {
+    const url = new URL(input);
+    if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch {
+    return;
+  }
+}
+
+function sourceBlock(kind: "answer" | "evidence" | "model" | "web", title: string): HTMLElement {
+  const block = node("section");
+  block.className = "answer-source";
+  block.dataset.source = kind;
+  block.append(node("h4", title));
+  return block;
+}
+
+function field(labelText: string, control: HTMLElement, id: string): HTMLElement {
+  const wrapper = node("div");
+  wrapper.className = "review-field";
+  const label = node("label", labelText);
+  label.htmlFor = id;
+  control.id = id;
+  wrapper.append(label, control);
+  return wrapper;
 }
 
 export function createEvaluationPage(deps: Dependencies) {
@@ -116,6 +152,10 @@ export function createEvaluationPage(deps: Dependencies) {
   let lastImport: {body: string; key: string} | undefined;
   const chosen = new Set<string>();
   const creationKeys = new Map<string, string>();
+  const say = (text: string, error = false) => {
+    message.textContent = text;
+    message.dataset.error = String(error);
+  };
 
   function button(label: string, action: (state: NonNullable<typeof active>) => Promise<void>) {
     const control = node("button", label);
@@ -129,10 +169,10 @@ export function createEvaluationPage(deps: Dependencies) {
     const state = active;
     if (!state) return;
     control.disabled = true;
-    message.textContent = "";
+    say("");
     try { await action(state); }
     catch (error) {
-      if (!state.controller.signal.aborted) message.textContent = deps.error(error);
+      if (!state.controller.signal.aborted) say(deps.error(error), true);
     } finally { if (state === active) control.disabled = false; }
   }
 
@@ -169,7 +209,7 @@ export function createEvaluationPage(deps: Dependencies) {
       actions.className = "task-line";
       actions.append(checkbox, button(mode(item) + " · " + (names.get(item.dataset_version_id) ?? item.dataset_version_id),
         async state => { shown = [item.id]; await loadReport(state); }),
-        node("span", status(item.status) + " · " + splits[item.config_snapshot.split]));
+        pill(item.status), node("span", splits[item.config_snapshot.split]));
       row.append(actions);
       return row;
     }));
@@ -179,44 +219,86 @@ export function createEvaluationPage(deps: Dependencies) {
 
   function outputDetails(result: CaseResult) {
     const view = node("details");
-    view.append(node("summary", result.case.case_id + " · " + status(result.status) + " · " + elapsed(result.execution_ms)),
-      node("p", splits[result.case.split] + " · " + (result.case.provenance === "human_verified" ? "人工核验素材" : "合成用例")),
-      node("p", result.case.input.instruction), node("p", result.case.expected.rubric),
-      node("p", "素材版本 " + result.material.version_id + " · 索引 " + (result.material.transcript_index?.build_id ?? "无已发布索引")),
-      node("p", "排队 " + elapsed(result.queue_ms) + " · 证据工具 " + result.tool_calls + " · 网页查询 " + result.web_queries));
+    const summary = node("summary");
+    summary.className = "result-summary";
+    summary.append(node("strong", result.case.case_id), pill(result.status), node("span", elapsed(result.execution_ms)));
+    const facts = node("dl");
+    facts.className = "metrics";
+    const fact = (term: string, value: string) => { facts.append(node("dt", term), node("dd", value)); };
+    fact("用例", splits[result.case.split] + " · " + (result.case.provenance === "human_verified" ? "人工核验素材" : "合成用例"));
+    fact("问题", result.case.input.instruction);
+    fact("评分标准", result.case.expected.rubric);
+    fact("素材", "版本 " + result.material.version_id + " · 索引 " + (result.material.transcript_index?.build_id ?? "无已发布索引"));
+    fact("耗时", "排队 " + elapsed(result.queue_ms) + " · 证据工具 " + result.tool_calls + " · 网页查询 " + result.web_queries);
+    view.append(summary, facts);
     if (result.error_code) view.append(node("p", result.error_code));
     if (result.attempts.length) {
       const attempts = node("ul");
+      attempts.className = "task-list task-attempts";
       for (const attempt of result.attempts) {
-        attempts.append(node("li", "执行代次 " + attempt.execution_epoch + " · " + status(attempt.status) + " · " +
-          new Date(attempt.started_at).toLocaleString() + (attempt.finished_at ? " 至 " + new Date(attempt.finished_at).toLocaleString() : "")));
+        const row = node("li", undefined);
+        row.className = "task-attempt";
+        row.append(node("span", "执行代次 " + attempt.execution_epoch + " · " +
+          new Date(attempt.started_at).toLocaleString() + (attempt.finished_at ? " 至 " + new Date(attempt.finished_at).toLocaleString() : "")),
+          pill(attempt.status));
+        attempts.append(row);
       }
       view.append(attempts);
     }
     const usage = Object.entries(result.usage);
-    if (usage.length) view.append(node("p", usage.map(([key, value]) => key + " " + value.calls + " 次 / " + value.tokens + " token").join(" · ")));
+    if (usage.length) {
+      view.append(node("p", "模型用量 · " + usage.map(([key, value]) =>
+        (usageLabels[key] ?? key) + " " + value.calls + " 次 / " + value.tokens + " token").join(" · ")));
+    }
     if (result.output) {
       const output = result.output;
-      view.append(node("p", [output.answer.message, ...output.answer.excerpts.map(item => item.text)].join("\n")));
-      for (const quote of output.evidence) {
-        const p = node("p");
-        p.append(timeReference(quote.video_id, quote.version_id, quote.start_ms, timeLabel(quote.start_ms)), " · ", quote.text);
-        view.append(p);
+      const answer = sourceBlock("answer", "回答");
+      answer.append(node("p", [output.answer.message, ...output.answer.excerpts.map(item => item.text)].join("\n")));
+      view.append(answer);
+      const frames = output.collaboration?.frames ?? [];
+      if (output.evidence.length || frames.length) {
+        const evidence = sourceBlock("evidence", "原视频依据");
+        for (const quote of output.evidence) {
+          const p = node("p");
+          p.append(timeReference(quote.video_id, quote.version_id, quote.start_ms, timeLabel(quote.start_ms)), " · ", quote.text);
+          evidence.append(p);
+        }
+        for (const frame of frames) {
+          const p = node("p");
+          p.append(timeReference(frame.video_id, frame.version_id, Math.floor(frame.timestamp_us / 1000), "画面 " + timeLabel(frame.timestamp_us / 1000)),
+            " · ", frame.text);
+          evidence.append(p);
+        }
+        view.append(evidence);
       }
-      for (const frame of output.collaboration?.frames ?? []) {
-        const p = node("p");
-        p.append(timeReference(frame.video_id, frame.version_id, Math.floor(frame.timestamp_us / 1000), "画面 " + timeLabel(frame.timestamp_us / 1000)),
-          " · ", frame.text);
-        view.append(p);
+      if (output.additions?.supplementary_explanation) {
+        const model = sourceBlock("model", "模型补充");
+        model.append(node("p", output.additions.supplementary_explanation));
+        view.append(model);
       }
-      if (output.additions?.supplementary_explanation) view.append(node("p", "模型补充 · " + output.additions.supplementary_explanation));
-      for (const source of output.additions?.web_grounded ?? []) {
-        view.append(node("p", "网页依据 · " + source.title + "\n" + source.url + "\n" + source.excerpt));
+      const grounded = output.additions?.web_grounded ?? [];
+      if (grounded.length) {
+        const web = sourceBlock("web", "网页依据");
+        for (const source of grounded) {
+          const p = node("p");
+          p.append(node("strong", source.title), node("br"));
+          const href = safeLink(source.url);
+          if (href) {
+            const link = node("a", source.url);
+            link.href = href;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            p.append(link);
+          } else p.append(source.url);
+          p.append(node("br"), source.excerpt);
+          web.append(p);
+        }
+        view.append(web);
       }
     }
     if (result.diagnostics) {
       const d = result.diagnostics;
-      view.append(node("p", "时间范围命中 " + rate(d.reference_coverage) + " · 关键词 " + d.keyword_matches + "/" + d.keyword_total +
+      view.append(node("p", "诊断 · 时间范围命中 " + rate(d.reference_coverage) + " · 关键词 " + d.keyword_matches + "/" + d.keyword_total +
         " · 画面证据 " + d.frame_count + " · 冲突 " + d.conflict_count +
         " · " + (d.abstained ? "已拒答" : "已回答") + (d.expected_abstain ? " · 预期拒答" : "")));
     }
@@ -225,24 +307,26 @@ export function createEvaluationPage(deps: Dependencies) {
 
   function reviewForm(report: Report, result: CaseResult) {
     const form = node("form");
-    const select = (label: string, value?: boolean) => {
+    const select = (value?: boolean) => {
       const control = node("select");
       control.required = true;
-      control.setAttribute("aria-label", label);
-      control.append(new Option(label, ""), new Option("是", "yes"), new Option("否", "no"));
+      control.append(new Option("请选择", ""), new Option("是", "yes"), new Option("否", "no"));
       control.value = value === undefined ? "" : value ? "yes" : "no";
       return control;
     };
-    const correct = select("回答正确", result.human?.correct);
-    const support = select("引用支持回答", result.human?.evidence_supported);
+    const correct = select(result.human?.correct);
+    const support = select(result.human?.evidence_supported);
     const notes = node("textarea");
     notes.maxLength = 4000;
     notes.rows = 2;
-    notes.placeholder = "评分备注";
-    notes.setAttribute("aria-label", "评分备注");
+    notes.placeholder = "记录判定理由，便于复核";
     notes.value = result.human?.notes ?? "";
     const save = node("button", "保存人工评分");
-    form.append(correct, support, notes, save);
+    form.append(
+      field("回答正确", correct, "review-correct-" + result.id),
+      field("引用支持回答", support, "review-support-" + result.id),
+      field("评分备注", notes, "review-notes-" + result.id),
+      save);
     form.addEventListener("submit", event => {
       event.preventDefault();
       void perform(save, async ({token, controller: {signal}}) => {
@@ -252,7 +336,7 @@ export function createEvaluationPage(deps: Dependencies) {
           }),
         });
         if (!signal.aborted) {
-          message.textContent = "人工评分已保存。";
+          say("人工评分已保存。");
           if (active) await loadReport(active);
         }
       });
@@ -260,20 +344,31 @@ export function createEvaluationPage(deps: Dependencies) {
     return form;
   }
 
-  function metrics(report: Report) {
+  function metrics(report: Report): HTMLElement {
     const m = report.metrics;
-    return node("p", "人工已评 " + m.reviewed + "/" + m.total + " · 正确 " + m.correct + " · 引用支持 " + m.evidence_supported +
-      " · 时间范围命中 " + rate(m.coverage_mean) + "（" + m.coverage_scored + " 条） · 排队 P50/P95 " + elapsed(m.queue_p50_ms) + " / " +
-      elapsed(m.queue_p95_ms) + " · 执行 P50/P95 " + elapsed(m.execution_p50_ms) + " / " + elapsed(m.execution_p95_ms) +
-      " · 证据工具 " + m.tool_calls + " · 网页查询 " + m.web_queries + " · 模型调用 " + m.model_calls +
-      " · token 实测/估算/未知/预占 " + [m.actual_tokens, m.estimated_tokens, m.unknown_tokens, m.reserved_tokens].join("/"));
+    const list = node("dl");
+    list.className = "metrics";
+    const add = (term: string, value: string) => { list.append(node("dt", term), node("dd", value)); };
+    add("人工已评", m.reviewed + " / " + m.total);
+    add("正确", String(m.correct));
+    add("引用支持", String(m.evidence_supported));
+    add("时间范围命中", rate(m.coverage_mean) + "（" + m.coverage_scored + " 条）");
+    add("排队 P50 / P95", elapsed(m.queue_p50_ms) + " / " + elapsed(m.queue_p95_ms));
+    add("执行 P50 / P95", elapsed(m.execution_p50_ms) + " / " + elapsed(m.execution_p95_ms));
+    add("证据工具", String(m.tool_calls));
+    add("网页查询", String(m.web_queries));
+    add("模型调用", String(m.model_calls));
+    add("token 实测 / 估算 / 未知 / 预占", [m.actual_tokens, m.estimated_tokens, m.unknown_tokens, m.reserved_tokens].join(" / "));
+    return list;
   }
 
   function renderReport(report: Report) {
     reportPending = report.counts.queued + report.counts.running > 0;
     const header = node("div");
     header.className = "panel-heading";
-    header.append(node("h2", mode(report) + " · " + status(report.status)), button("导出 CSV", async state => {
+    const heading = node("h2");
+    heading.append(mode(report) + " · ", pill(report.status));
+    header.append(heading, button("导出 CSV", async state => {
       await deps.download("/eval/experiments/" + report.id + "/export", "experiment-" + report.id + ".csv", state.token, state.controller.signal);
     }));
     if (report.status === "queued" || report.status === "running") {
@@ -305,30 +400,41 @@ export function createEvaluationPage(deps: Dependencies) {
   function renderComparison(data: Comparison) {
     reportPending = data.reports.some(report => report.counts.queued + report.counts.running > 0);
     const table = node("table");
+    const caption = node("caption", "同一用例在不同实验下的回答、耗时与人工评分");
+    caption.className = "sr-only";
     const header = node("tr");
-    header.append(node("th", "用例"));
+    const caseHeader = node("th", "用例");
+    caseHeader.scope = "col";
+    header.append(caseHeader);
     for (const report of data.reports) {
       const toggles = report.config_snapshot;
-      header.append(node("th", mode(report) + " · 画面" + (toggles.visual_enabled ? "开" : "关") +
-        " · 联网" + (toggles.web_enabled ? "开" : "关")));
+      const cell = node("th", mode(report) + " · 画面" + (toggles.visual_enabled ? "开" : "关") +
+        " · 联网" + (toggles.web_enabled ? "开" : "关"));
+      cell.scope = "col";
+      header.append(cell);
     }
     const head = node("thead");
     head.append(header);
     const body = node("tbody");
     for (const {key, results} of comparisonRows(data.reports)) {
       const row = node("tr");
-      row.append(node("th", key));
+      const rowHeader = node("th", key);
+      rowHeader.scope = "row";
+      row.append(rowHeader);
       for (const result of results) {
         const cell = node("td");
         if (result) {
-          cell.append(node("p", status(result.status) + " · " + elapsed(result.execution_ms) + " · " +
-            (result.human ? result.human.correct ? "人工判定正确" : "人工判定错误" : "待人工评分")), outputDetails(result));
+          const status_ = node("p");
+          status_.className = "result-summary";
+          status_.append(pill(result.status), node("span", elapsed(result.execution_ms)),
+            node("span", result.human ? result.human.correct ? "人工判定正确" : "人工判定错误" : "待人工评分"));
+          cell.append(status_, outputDetails(result));
         } else cell.append("无记录");
         row.append(cell);
       }
       body.append(row);
     }
-    table.append(head, body);
+    table.append(caption, head, body);
     const scroll = node("div");
     scroll.className = "evaluation-table";
     scroll.append(table);
@@ -367,10 +473,10 @@ export function createEvaluationPage(deps: Dependencies) {
     void perform(importForm.querySelector("button")!, async state => {
       const form = new FormData(importForm);
       const file = form.get("cases");
-      if (!(file instanceof File) || file.size > 8 << 20) { message.textContent = "请选择不超过 8 MiB 的 JSONL 文件。"; return; }
+      if (!(file instanceof File) || file.size > 8 << 20) { say("请选择不超过 8 MiB 的 JSONL 文件。", true); return; }
       let input: ReturnType<typeof parseEvaluationInput>;
       try { input = parseEvaluationInput(await file.text(), String(form.get("materials") ?? "")); }
-      catch (error) { message.textContent = (error as Error).message; return; }
+      catch (error) { say((error as Error).message, true); return; }
       const body = JSON.stringify({name: String(form.get("name") ?? "").trim(), ...input});
       if (lastImport?.body !== body) lastImport = {body, key: crypto.randomUUID()};
       const dataset = await deps.json<Dataset>("/eval/datasets/import", state.token, {
@@ -379,7 +485,7 @@ export function createEvaluationPage(deps: Dependencies) {
       if (state.controller.signal.aborted) return;
       lastImport = undefined;
       importForm.reset();
-      message.textContent = "已导入 " + dataset.case_count + " 条用例。";
+      say("已导入 " + dataset.case_count + " 条用例。");
       await refreshLists(state, dataset.version_id);
     });
   });
@@ -405,7 +511,7 @@ export function createEvaluationPage(deps: Dependencies) {
       chosen.clear();
       for (const id of ids) chosen.add(id);
       shown = ids;
-      message.textContent = "实验已进入评测队列。";
+      say("实验已进入评测队列。");
       await refreshLists(state);
       await loadReport(state);
     });
@@ -439,7 +545,8 @@ export function createEvaluationPage(deps: Dependencies) {
     createForm.reset();
     createButton.disabled = true;
     updateCompare();
-    availability.textContent = message.textContent = "";
+    availability.textContent = "";
+    say("");
   }
 
   return {close, show(token: string) {
@@ -451,7 +558,7 @@ export function createEvaluationPage(deps: Dependencies) {
       if (active !== state || busy || !reportPending || !shown.length || detail.querySelector("form :focus")) return;
       busy = true;
       try { await loadReport(state, true); }
-      catch (error) { if (!state.controller.signal.aborted) message.textContent = deps.error(error); }
+      catch (error) { if (!state.controller.signal.aborted) say(deps.error(error), true); }
       finally { if (active === state) busy = false; }
     }, 6000);
   }};

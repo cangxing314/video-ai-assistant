@@ -37,3 +37,19 @@ test("task and evaluation entry points lead to named pages with a purpose and a 
   assert.ok(tags.some(tag => tag.startsWith("<a ") && tag.includes('href="/#upload-panel"')));
   assert.match(byID("upload-panel"), /^<details\b/);
 });
+
+test("the workspace keeps one evidence rail, a way back to the catalog and focusable section targets", () => {
+  assert.match(byID("catalog-back"), /\bhref="\/"/);
+  assert.match(byID("catalog-back"), /\bhidden\b/);
+  assert.match(byID("upload-progress"), /^<progress\b/);
+  assert.match(byID("upload-progress"), /\bhidden\b/);
+  assert.match(byID("player-message"), /\brole="status"/);
+  const rail = tags.filter(tag => tag.includes('class="evidence-rail"'));
+  assert.equal(rail.length, 1, "the workspace must keep a single evidence rail");
+  const nav = tags.find(tag => tag.includes('class="section-nav"'));
+  assert.ok(nav, "the workspace needs in-page section navigation");
+  for (const target of ["transcript-heading", "chat-heading", "chapters-heading", "summary-heading", "note-heading"]) {
+    assert.ok(html.includes(`href="#${target}"`), target + " needs a section link");
+    assert.match(byID(target), /\btabindex="-1"/);
+  }
+});

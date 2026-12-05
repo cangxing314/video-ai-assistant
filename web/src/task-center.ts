@@ -75,7 +75,18 @@ function videoLink(id: string, title: string): HTMLAnchorElement {
 
 function statusText(status: string): string { return statusLabels[status] ?? status; }
 
+function statusPill(status: string): HTMLSpanElement {
+  const pill = element("span", statusText(status), "pill");
+  pill.dataset.state = status;
+  return pill;
+}
+
 function errorText(code: string): string { return errorLabels[code] ?? code; }
+
+function announce(target: HTMLElement, text: string, error = false) {
+  target.textContent = text;
+  target.dataset.error = String(error);
+}
 
 export function createTaskCenter(staff: TaskCenterDependencies) {
   const byID = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -89,6 +100,8 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
   const message = byID("history-message");
   const linkMessage = byID("link-import-message");
   const availability = byID("link-availability");
+  const say = (text: string, error = false) => announce(message, text, error);
+  const sayLink = (text: string, error = false) => announce(linkMessage, text, error);
   const batchMore = byID<HTMLButtonElement>("batch-history-more");
   const taskMore = byID<HTMLButtonElement>("processing-history-more");
   const linkMore = byID<HTMLButtonElement>("link-history-more");
@@ -104,9 +117,9 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
       const signal = active?.controller.signal;
       if (!signal) return;
       button.disabled = true;
-      message.textContent = "";
+      say("");
       try { await perform(signal); }
-      catch (error) { if (!signal.aborted) message.textContent = staff.error(error); }
+      catch (error) { if (!signal.aborted) say(staff.error(error), true); }
       finally { button.disabled = false; }
     });
     return button;
@@ -128,7 +141,7 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
   function renderTask(task: Task, includeVideo: boolean): HTMLElement {
     const wrapper = element("div", undefined, "task-rows");
     const title = element("div", undefined, "task-line");
-    title.append(element("strong", stageLabels[task.stage] ?? task.stage), element("span", statusText(task.status), "pill"));
+    title.append(element("strong", stageLabels[task.stage] ?? task.stage), statusPill(task.status));
     wrapper.append(title);
     if (includeVideo) wrapper.append(videoLink(task.video_id, task.video_title));
     if (task.error_code) wrapper.append(element("span", errorText(task.error_code), "task-error"));
@@ -147,7 +160,7 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
     if (controls.childElementCount) wrapper.append(controls);
     const history = element("details");
     history.append(element("summary", "尝试记录 · " + task.attempt_count));
-    const attempts = element("ul", undefined, "task-list");
+    const attempts = element("ul", undefined, "task-list task-attempts");
     history.append(attempts);
     history.addEventListener("toggle", async () => {
       const signal = active?.controller.signal;
@@ -155,10 +168,14 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
       try {
         const response = await get<{items: Attempt[]}>("/tasks/" + task.id + "/attempts", signal);
         if (signal.aborted) return;
-        attempts.replaceChildren(...response.items.map(attempt => element("li",
-          "第 " + attempt.attempt_no + " 次 · " + statusText(attempt.status) + " · " +
-          new Date(attempt.started_at).toLocaleString() + (attempt.error_code ? " · " + errorText(attempt.error_code) : ""))));
-        if (!attempts.childElementCount) attempts.append(element("li", "尚未执行。", "meta"));
+        attempts.replaceChildren(...response.items.map(attempt => {
+          const row = element("li", undefined, "task-attempt");
+          row.append(element("span", "第 " + attempt.attempt_no + " 次 · " + new Date(attempt.started_at).toLocaleString()),
+            statusPill(attempt.status));
+          if (attempt.error_code) row.append(element("span", errorText(attempt.error_code), "task-error"));
+          return row;
+        }));
+        if (!attempts.childElementCount) attempts.append(element("li", "尚未执行。", "meta task-empty"));
       } catch (error) {
         if (!signal.aborted) attempts.replaceChildren(element("li", staff.error(error), "task-error"));
       }
@@ -193,7 +210,7 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
       const row = element("li");
       const header = element("div", undefined, "task-line");
       const title = item.ordinal + ". " + item.title;
-      header.append(item.video_id ? videoLink(item.video_id, title) : element("strong", title), element("span", statusText(item.status), "pill"));
+      header.append(item.video_id ? videoLink(item.video_id, title) : element("strong", title), statusPill(item.status));
       row.append(header);
       if (item.error_code) row.append(element("p", errorText(item.error_code), "task-error"));
       const itemActions = element("div", undefined, "actions");
@@ -210,7 +227,7 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
         file.setAttribute("aria-label", "补传原文件 " + item.title);
         itemActions.append(file, action("补传并确认", async signal => {
           const selected = file.files?.[0];
-          if (!selected) { message.textContent = "请选择这一项原来使用的文件。"; return; }
+          if (!selected) { say("请选择这一项原来使用的文件。", true); return; }
           const grant = await get<UploadGrant>("/uploads/" + item.upload_id, signal);
           await staff.upload(selected, grant, signal);
           await post(path + "/items/" + item.id + "/confirm", signal, true);
@@ -254,7 +271,7 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
 
   function writePage<T>(list: HTMLElement, more: HTMLButtonElement, page: Page<T>, render: (item: T) => HTMLElement, append: boolean, empty: string) {
     if (!append) list.replaceChildren();
-    if (!page.items.length && !list.childElementCount) list.append(element("li", empty, "meta"));
+    if (!page.items.length && !list.childElementCount) list.append(element("li", empty, "meta task-empty"));
     for (const item of page.items) list.append(render(item));
     more.dataset.cursor = page.next_cursor ?? "";
     more.hidden = !page.next_cursor;
@@ -292,8 +309,10 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
     availability.textContent = page.enabled ? "支持可公开下载的 BV 或 av 单视频链接。" : "服务端尚未启用 B 站下载器。";
     writePage(links, linkMore, page, entry => {
       const row = element("li");
-      row.append(entry.video_id ? videoLink(entry.video_id, entry.title ?? entry.source_url) : element("strong", entry.title ?? entry.source_url),
-        element("div", statusText(entry.status), "meta"));
+      const header = element("div", undefined, "task-line");
+      header.append(entry.video_id ? videoLink(entry.video_id, entry.title ?? entry.source_url) : element("strong", entry.title ?? entry.source_url),
+        statusPill(entry.status));
+      row.append(header);
       if (entry.error_code) row.append(element("p", errorText(entry.error_code), "task-error"));
       if (entry.status === "failed" && page.enabled) row.append(action("重新填写链接", () => {
         linkInput.value = entry.source_url;
@@ -309,7 +328,7 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
     const signal = state.controller.signal;
     const checks = await Promise.allSettled([loadBatches(signal), loadTasks(signal), loadLinks(signal), loadBatch(state)]);
     const failure = checks.find(result => result.status === "rejected");
-    if (!signal.aborted && failure?.status === "rejected") message.textContent = staff.error(failure.reason);
+    if (!signal.aborted && failure?.status === "rejected") say(staff.error(failure.reason), true);
   }
 
   async function pollBatch() {
@@ -317,7 +336,7 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
     if (!state || state.loading || !state.batch) return;
     state.loading = true;
     try { await loadBatch(state); }
-    catch (error) { if (!state.controller.signal.aborted) message.textContent = staff.error(error); }
+    catch (error) { if (!state.controller.signal.aborted) say(staff.error(error), true); }
     finally { state.loading = false; }
   }
 
@@ -327,7 +346,7 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
       if (!signal || !button.dataset.cursor) return;
       button.disabled = true;
       try { await load(signal, button.dataset.cursor); }
-      catch (error) { if (!signal.aborted) message.textContent = staff.error(error); }
+      catch (error) { if (!signal.aborted) say(staff.error(error), true); }
       finally { button.disabled = false; }
     });
   }
@@ -338,7 +357,7 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
   byID("history-refresh").addEventListener("click", () => void refresh());
   filter.addEventListener("change", () => {
     const signal = active?.controller.signal;
-    if (signal) void loadTasks(signal).catch(error => { if (!signal.aborted) message.textContent = staff.error(error); });
+    if (signal) void loadTasks(signal).catch(error => { if (!signal.aborted) say(staff.error(error), true); });
   });
   linkForm.addEventListener("submit", async event => {
     event.preventDefault();
@@ -346,20 +365,20 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
     if (!signal) return;
     const form = new FormData(linkForm);
     const options = form.getAll("option");
-    if (!options.length) { linkMessage.textContent = "请至少选择一种产物。"; return; }
+    if (!options.length) { sayLink("请至少选择一种产物。", true); return; }
     const submit = linkForm.querySelector("button")!;
     submit.disabled = true;
-    linkMessage.textContent = "正在从 B 站下载并校验视频…";
+    sayLink("正在从 B 站下载并校验视频…");
     try {
       const entry = await post<LinkImport>("/link-imports", signal, true,
         JSON.stringify({url: linkInput.value.trim(), processing_options: options}));
       if (signal.aborted) return;
-      linkMessage.textContent = entry.error_code ? errorText(entry.error_code) :
-        entry.status === "succeeded" ? "已确认素材，处理阶段已排队。" : "下载仍在进行，可刷新查看状态。";
+      sayLink(entry.error_code ? errorText(entry.error_code) :
+        entry.status === "succeeded" ? "已确认素材，处理阶段已排队。" : "下载仍在进行，可刷新查看状态。", Boolean(entry.error_code));
       if (entry.status === "succeeded") linkForm.reset();
       await refresh();
     } catch (error) {
-      if (!signal.aborted) linkMessage.textContent = staff.error(error);
+      if (!signal.aborted) sayLink(staff.error(error), true);
     } finally { submit.disabled = false; }
   });
 
@@ -374,7 +393,9 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
     batchDetails.hidden = true;
     linkForm.hidden = true;
     linkForm.reset();
-    availability.textContent = linkMessage.textContent = message.textContent = "";
+    availability.textContent = "";
+    say("");
+    sayLink("");
   }
 
   return {

@@ -110,6 +110,9 @@ const collectionMembers = element<HTMLOListElement>("collection-members");
 const evidencePanel = element("evidence-playback");
 const evidenceVideo = element<HTMLVideoElement>("evidence-video");
 const mediaWorkspace = element("media-workspace");
+const catalog = element("catalog");
+const catalogBack = element<HTMLAnchorElement>("catalog-back");
+const uploadProgress = element<HTMLProgressElement>("upload-progress");
 const taskPanel = element("task-center");
 const mediaNav = element<HTMLAnchorElement>("media-nav");
 const tasksNav = element<HTMLAnchorElement>("tasks-nav");
@@ -462,6 +465,7 @@ function openVideo(id: string) {
   player.removeAttribute("src");
   player.load();
   workspace.hidden = true;
+  showCatalog(true);
   transcriptList.replaceChildren();
   chaptersList.replaceChildren();
   clearImages(frameList);
@@ -485,10 +489,16 @@ function openVideo(id: string) {
     framesRequested: false, frameBusy: false, frameRequest: 0, noteLoaded: false,
   };
   current = view;
+  showCatalog(false);
   notice("workspace-message", "正在读取素材…");
-  connection("正在连接");
+  connection("正在连接", "pending");
   queueRefresh(view);
   void followProgress(view);
+}
+
+function showCatalog(visible: boolean) {
+  catalog.hidden = !visible;
+  catalogBack.hidden = visible;
 }
 
 function videoJSON<T>(view: View, suffix = ""): Promise<T> {
@@ -518,6 +528,7 @@ async function refresh(view: View) {
             player.removeAttribute("src");
             player.load();
             workspace.hidden = true;
+            showCatalog(true);
           }
           notice("workspace-message", errorMessage(error), true);
         }
@@ -528,10 +539,12 @@ async function refresh(view: View) {
   }
 }
 
-function connection(message: string, connected = false) {
+type ConnectionState = "pending" | "connected" | "retry" | "unavailable";
+
+function connection(message: string, state: ConnectionState) {
   const tag = element("connection");
   tag.textContent = message;
-  tag.dataset.state = connected ? "connected" : "";
+  tag.dataset.state = state;
 }
 
 async function followProgress(view: View) {
@@ -554,7 +567,7 @@ async function followProgress(view: View) {
           break;
         }
         if (event.event === "progress.ready") {
-          connection("进度已连接", true);
+          connection("进度已连接", "connected");
           delay = 500;
         }
         if (event.id) {
@@ -571,13 +584,13 @@ async function followProgress(view: View) {
         continue;
       }
       if (error instanceof ApiError && error.status === 404) {
-        connection("进度不可访问");
+        connection("进度不可访问", "unavailable");
         queueRefresh(view);
         return;
       }
     }
     if (signal.aborted) return;
-    connection("正在重连");
+    connection("正在重连", "retry");
     await new Promise(resolve => setTimeout(resolve, delay));
     delay = Math.min(delay * 2, 5000);
   }
@@ -828,6 +841,8 @@ function answerSections(view: View, run: ChatRun): DocumentFragment {
   const fragment = document.createDocumentFragment();
   for (const section of chatSections(run, view.id)) {
     const block = document.createElement("section");
+    block.className = "answer-source";
+    block.dataset.source = section.kind;
     const title = document.createElement("h3");
     title.textContent = section.label;
     block.append(title);
@@ -1377,6 +1392,19 @@ async function transferUpload(file: File, upload: UploadGrant, signal: AbortSign
 
 const uploadTypes: Record<string, string> = {mp4: "video/mp4", srt: "application/x-subrip", vtt: "text/vtt"};
 
+function uploadStep(text: string, percent: number) {
+  notice("upload-message", text);
+  uploadProgress.hidden = false;
+  uploadProgress.value = percent;
+  uploadProgress.setAttribute("aria-valuetext", text);
+}
+
+function uploadReset() {
+  uploadProgress.hidden = true;
+  uploadProgress.value = 0;
+  uploadProgress.removeAttribute("aria-valuetext");
+}
+
 uploadForm.addEventListener("submit", async event => {
   event.preventDefault();
   const form = new FormData(uploadForm);
@@ -1406,7 +1434,7 @@ uploadForm.addEventListener("submit", async event => {
   try {
     const prepared: {file: File; upload: UploadGrant; selection: object}[] = [];
     for (const [index, file] of files.entries()) {
-      notice("upload-message", "正在准备文件 " + (index + 1) + " / " + files.length + "…");
+      uploadStep("正在准备文件 " + (index + 1) + " / " + files.length + "…", Math.round((index / files.length) * 30));
       const suffix = file.name.split(".").pop()!.toLowerCase();
       const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
       const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -1423,11 +1451,11 @@ uploadForm.addEventListener("submit", async event => {
       batchID = batch.id;
     }
     for (const [index, item] of prepared.entries()) {
-      notice("upload-message", "正在上传文件 " + (index + 1) + " / " + files.length + "…");
+      uploadStep("正在上传文件 " + (index + 1) + " / " + files.length + "…", 30 + Math.round(((index + 1) / files.length) * 60));
       try { await transferUpload(item.file, item.upload, signal); }
       catch (error) { if (!batchID || signal.aborted) throw error; }
     }
-    notice("upload-message", "正在确认已上传素材…");
+    uploadStep("正在确认已上传素材…", 95);
     if (batchID) {
       await json<Batch>("/import-batches/" + batchID + "/confirm", bearer, post({}));
       navigateTasks(batchID);
@@ -1444,8 +1472,20 @@ uploadForm.addEventListener("submit", async event => {
       else notice("upload-message", errorMessage(error), true);
     }
   } finally {
+    uploadReset();
     setFormBusy(uploadForm, false);
   }
+});
+
+catalogBack.addEventListener("click", event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  const url = new URL(location.href);
+  url.searchParams.delete("video");
+  url.searchParams.delete("version");
+  url.searchParams.delete("t");
+  if (url.href !== location.href) history.pushState(null, "", url);
+  readLocation();
 });
 
 openForm.addEventListener("submit", event => {
