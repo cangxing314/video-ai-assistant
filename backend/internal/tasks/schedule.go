@@ -19,7 +19,7 @@ func ScheduleSelectedOutputs(ctx context.Context, tx *gorm.DB, client *summary.C
 	if err := scheduleChapters(tx, owner, version, plan); err != nil {
 		return err
 	}
-	if err := scheduleVisualEvidence(tx, owner, version, plan); err != nil {
+	if err := scheduleNoteAfterChapters(tx, owner, version, plan); err != nil {
 		return err
 	}
 	if err := scheduleIndexBuild(tx, owner, version, indexKey, plan); err != nil {

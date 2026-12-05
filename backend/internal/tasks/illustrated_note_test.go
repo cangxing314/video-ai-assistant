@@ -21,7 +21,7 @@ func TestBuildNoteUsesAuthorizedOriginalEvidenceAndStableBlockIDs(t *testing.T) 
 		{ID: "cue-a", StartMS: 1000, EndMS: 2000, Text: "原始\n  字幕"},
 		{ID: "cue-b", StartMS: 2500, EndMS: 3500, Text: "第二章"},
 	}
-	note, err := buildNote(version, "Fixture", chapters, selected, cues, []frames.Frame{image})
+	note, err := buildNote(version, "Fixture", chapters, selected, cues, []frames.Frame{image}, false)
 	if err != nil || len(note.Chapters) != 2 || note.Revision != 1 {
 		t.Fatalf("unexpected note: %+v %v", note, err)
 	}
@@ -30,16 +30,21 @@ func TestBuildNoteUsesAuthorizedOriginalEvidenceAndStableBlockIDs(t *testing.T) 
 		*note.Chapters[0].Blocks[1].Evidence.TimestampUS != image.TimestampUS || note.Chapters[1].VisualReason != "near_duplicate" {
 		t.Fatalf("note lost traceable source information: %+v", note)
 	}
-	again, _ := buildNote(version, "Fixture", chapters, selected, cues, []frames.Frame{image})
+	again, _ := buildNote(version, "Fixture", chapters, selected, cues, []frames.Frame{image}, false)
 	if !reflect.DeepEqual(again, note) {
 		t.Fatal("same note input should keep exact block IDs")
 	}
 	tampered := image
 	tampered.VersionID = "other-version"
-	if _, err := buildNote(version, "Fixture", chapters, selected, cues, []frames.Frame{tampered}); !errors.Is(err, errNoteEvidenceChanged) {
+	if _, err := buildNote(version, "Fixture", chapters, selected, cues, []frames.Frame{tampered}, false); !errors.Is(err, errNoteEvidenceChanged) {
 		t.Fatalf("accepted a frame from another version: %v", err)
 	}
-	if _, err := buildNote(version, "Fixture", chapters, selected, cues[1:], []frames.Frame{image}); !errors.Is(err, errNoteEvidenceChanged) {
+	if _, err := buildNote(version, "Fixture", chapters, selected, cues[1:], []frames.Frame{image}, false); !errors.Is(err, errNoteEvidenceChanged) {
 		t.Fatalf("accepted a missing subtitle reference: %v", err)
+	}
+	plain, err := buildNote(version, "Fixture", chapters, nil, cues, nil, true)
+	if err != nil || len(plain.Chapters) != 2 || plain.Generator != TextNoteGenerator ||
+		len(plain.Chapters[0].Blocks) != 1 || !reflect.DeepEqual(plain.Chapters[0].Blocks[0], first) {
+		t.Fatalf("text note did not preserve subtitle evidence: %+v %v", plain, err)
 	}
 }

@@ -142,6 +142,34 @@ func TestSelectedSummaryAndProcessingOptionSupplement(t *testing.T) {
 	}
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM usage_events WHERE status='settled' AND usage_source='reconciled' AND tokens=32")
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM transcript_summaries")
+
+	plain, _ := confirm("text_note", "text-note")
+	plainPath := "/api/v1/videos/" + plain.ID
+	plainVersion := plain.Transcript.VersionID
+	view := func() ingest.Video {
+		t.Helper()
+		reply := request(handler, "GET", plainPath, token, "", nil)
+		wantStatus(t, reply, 200)
+		return readResponse[ingest.Video](t, reply)
+	}
+	process(view().Products["chapters"].TaskID)
+	process(view().Products["illustrated_note"].TaskID)
+	reply = request(handler, "GET", plainPath+"/illustrated-note", token, "", nil)
+	wantStatus(t, reply, 200)
+	note := readResponse[tasks.NoteDocument](t, reply)
+	if note.Generator != tasks.TextNoteGenerator || len(note.Chapters) == 0 || len(note.Chapters[0].Blocks) == 0 ||
+		note.Chapters[0].Blocks[0].Kind != "excerpt" || view().Products["visual_evidence"].Status != "not_selected" {
+		t.Fatalf("text note should provide subtitle evidence without screenshot tasks: %+v", note)
+	}
+	// Simulate a transcript beyond the former 24 KiB limit without calling the fixture model.
+	dbExec(t, db, "UPDATE segments SET content = REPEAT('x', 30000) WHERE version_id = ?", plainVersion)
+	reply = request(handler, "PUT", plainPath+"/versions/"+plainVersion+"/processing-options", token, "", map[string][]string{
+		"processing_options": {"summary"},
+	})
+	wantStatus(t, reply, 200)
+	if got := readResponse[ingest.Video](t, reply).Products["summary"]; got.TaskID == "" {
+		t.Fatalf("long transcript summary did not enter the queue: %+v", got)
+	}
 }
 
 func TestModelQuotaSerializesReservationsAndRecoversUnknown(t *testing.T) {

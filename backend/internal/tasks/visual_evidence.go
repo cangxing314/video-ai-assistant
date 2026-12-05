@@ -137,7 +137,7 @@ func finishVisualEvidence(ctx context.Context, tx *gorm.DB, task taskRow, now ti
 	if err := finishSucceeded(tx, task, now); err != nil {
 		return err
 	}
-	return scheduleIllustratedNote(tx, task.OwnerID, task.VersionID)
+	return scheduleNote(tx, task.OwnerID, task.VersionID, NoteGenerator)
 }
 
 func readChapterItems(db *gorm.DB, version string) ([]Chapter, error) {

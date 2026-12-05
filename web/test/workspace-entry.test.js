@@ -46,8 +46,10 @@ test("video, transcript and notes lead the study view and keep focusable section
   assert.match(byID("player-message"), /\brole="status"/);
   const study = html.slice(html.indexOf('class="workspace-grid study-grid"'), html.indexOf('class="workspace-grid workspace-support"'));
   for (const id of ["player", "transcript-heading", "note-heading"]) assert.ok(study.includes(`id="${id}"`));
-  const nav = tags.find(tag => tag.includes('class="section-nav"'));
+  const nav = tags.find(tag => tag.includes('class="section-nav study-nav"'));
   assert.ok(nav, "the workspace needs in-page section navigation");
+  assert.ok(study.indexOf('id="player"') < study.indexOf('id="capture-frame"'));
+  assert.ok(study.indexOf('id="capture-frame"') < study.indexOf('id="transcript-heading"'));
   for (const target of ["transcript-heading", "chat-heading", "chapters-heading", "summary-heading", "note-heading"]) {
     assert.ok(html.includes(`href="#${target}"`), target + " needs a section link");
     assert.match(byID(target), /\btabindex="-1"/);
@@ -60,7 +62,9 @@ test("local files and links share the catalog import panel", () => {
     assert.ok(panel.includes(`id="${id}"`));
     assert.ok(panel.includes(`aria-controls="${id}"`));
   }
-  assert.match(byID("upload-note"), /\bchecked\b/);
+  assert.match(byID("upload-note"), /^<select\b/);
+  assert.match(byID("link-note-format"), /^<select\b/);
+  assert.equal((panel.match(/value="text_note"/g) ?? []).length, 2);
   assert.match(byID("video-source-url"), /\btype="text"/);
   assert.match(byID("video-source-url"), /\binputmode="url"/);
 });

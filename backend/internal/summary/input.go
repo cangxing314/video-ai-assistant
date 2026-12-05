@@ -11,7 +11,7 @@ import (
 	"videoassistant/backend/internal/transcript"
 )
 
-const maxTranscriptBytes = 24 << 10
+const maxTranscriptBytes = 96 << 10
 
 var ErrInputChanged = errors.New("summary input changed since it was prepared")
 var ErrTranscriptTooLarge = errors.New("transcript is too large for a single summary request")

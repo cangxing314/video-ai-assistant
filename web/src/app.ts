@@ -83,6 +83,7 @@ const captureButton = element<HTMLButtonElement>("capture-frame");
 const noteContent = element("note-content");
 const noteBaseline = element<HTMLDetailsElement>("note-baseline");
 const selectNote = element<HTMLButtonElement>("select-note");
+const selectTextNote = element<HTMLButtonElement>("select-text-note");
 const chatForm = element<HTMLFormElement>("chat-form");
 const chatQuestion = element<HTMLInputElement>("chat-question");
 const chatWeb = element<HTMLInputElement>("chat-web");
@@ -161,7 +162,7 @@ const sources: Record<string, string> = {
 };
 const products = [
   ["playback", "原视频"], ["transcript", "文字稿"], ["chapters", "章节"], ["summary", "摘要"],
-  ["key_points", "要点"], ["qa_index", "问答索引"], ["visual_evidence", "画面证据"], ["illustrated_note", "图文笔记"],
+  ["qa_index", "问答索引"], ["visual_evidence", "画面证据"], ["illustrated_note", "学习笔记"],
 ];
 
 class ApiError extends Error {
@@ -1111,7 +1112,9 @@ function renderContents(view: View) {
 
 function renderNote(view: View) {
   const state = product(view, "illustrated_note");
-  selectNote.hidden = state.status !== "not_selected" || product(view, "playback").status !== "available";
+  const canChooseNote = state.status === "not_selected" && product(view, "transcript").status === "available";
+  selectTextNote.hidden = !canChooseNote;
+  selectNote.hidden = !canChooseNote || product(view, "playback").status !== "available";
   if (state.status !== "available") {
     view.noteLoaded = false;
     noteBaseline.hidden = true;
@@ -1478,7 +1481,7 @@ const linkSubmit = element<HTMLButtonElement>("import-link");
 const fileChoice = element<HTMLButtonElement>("choose-file");
 const linkChoice = element<HTMLButtonElement>("choose-link");
 const assetInput = element<HTMLInputElement>("asset-file");
-const uploadNote = element<HTMLInputElement>("upload-note");
+const uploadNote = element<HTMLSelectElement>("upload-note");
 let linkBusy = false;
 let linkRetry: {body: string; key: string} | undefined;
 
@@ -1514,8 +1517,16 @@ linkInput.addEventListener("input", () => {
 });
 assetInput.addEventListener("change", () => {
   const files = Array.from(assetInput.files ?? []);
-  uploadNote.disabled = files.length > 0 && files.every(file => !file.name.toLowerCase().endsWith(".mp4"));
+  const onlySubtitles = files.length > 0 && files.every(file => !file.name.toLowerCase().endsWith(".mp4"));
+  uploadNote.options[0].disabled = onlySubtitles;
+  if (onlySubtitles && uploadNote.value === "illustrated_note") uploadNote.value = "text_note";
 });
+function selectedOutputs(form: FormData): string[] {
+  const options = form.getAll("option").map(String);
+  const note = form.get("note_format");
+  if (note === "illustrated_note" || note === "text_note") options.push(note);
+  return options;
+}
 linkForm.addEventListener("submit", async event => {
   event.preventDefault();
   if (linkBusy || !token || linkSubmit.disabled) return;
@@ -1527,7 +1538,7 @@ linkForm.addEventListener("submit", async event => {
     return;
   }
   const form = new FormData(linkForm);
-  const options = form.getAll("option");
+  const options = selectedOutputs(form);
   if (!options.length) {
     notice("link-import-message", "请至少选择一种生成内容。", true);
     return;
@@ -1593,7 +1604,7 @@ uploadForm.addEventListener("submit", async event => {
   }
   const signal = session.signal;
   const bearer = token;
-  const options = form.getAll("option");
+  const options = selectedOutputs(form);
   if (!options.length) {
     notice("upload-message", "请至少选择一种产物。", true);
     return;
@@ -1622,7 +1633,7 @@ uploadForm.addEventListener("submit", async event => {
       const upload = await json<UploadGrant>("/uploads", bearer,
         post({filename: file.name, content_type: uploadTypes[suffix], size_bytes: file.size, sha256}));
       const title = (files.length === 1 ? String(form.get("title") ?? "").trim() : "") || file.name;
-      const plainOptions = options.filter(option => option !== "illustrated_note");
+      const plainOptions = options.map(option => option === "illustrated_note" ? "text_note" : option);
       prepared.push({file, upload, selection: {
         upload_id: upload.id, title, source_kind: suffix === "mp4" ? "video" : "subtitle",
         processing_options: suffix === "mp4" ? options : plainOptions.length ? plainOptions : ["chapters"],
@@ -1647,7 +1658,7 @@ uploadForm.addEventListener("submit", async event => {
       navigate(video.id);
     }
     uploadForm.reset();
-    uploadNote.disabled = false;
+    uploadNote.options[0].disabled = false;
     element<HTMLDetailsElement>("upload-panel").open = false;
     notice("upload-message", "");
   } catch (error) {
@@ -1691,16 +1702,19 @@ captureButton.addEventListener("click", async () => {
   const atMS = Math.min(duration - 1, Math.floor(player.currentTime * 1000));
   view.frameBusy = true;
   updateCaptureButton();
-  notice("frames-message", "正在截取原视频画面…");
+  notice("capture-message", "正在截取原视频画面…");
   try {
     const capture = await json<CapturedFrame>("/videos/" + view.id + "/frames", view.token, {
       method: "POST", body: JSON.stringify({version_id: version, at_ms: atMS}), signal: view.controller.signal,
     });
-    if (view === current && view.version === version) await loadFrames(view, capture);
+    if (view === current && view.version === version) {
+      notice("capture-message", "已保存截图 " + timeLabel(capture.timestamp_us / 1000) + "。");
+      await loadFrames(view, capture);
+    }
   } catch (error) {
     if (view !== current || view.version !== version) return;
     if (error instanceof ApiError && error.status === 409) queueRefresh(view);
-    else notice("frames-message", errorMessage(error), true);
+    notice("capture-message", errorMessage(error), true);
   } finally {
     if (view === current && view.version === version) {
       view.frameBusy = false;
@@ -1712,6 +1726,7 @@ async function selectProduct(option: string, button: HTMLButtonElement, output: 
   const view = current;
   if (!view?.version) return;
   button.disabled = true;
+  if (option === "summary") notice(output, "正在提交摘要任务…");
   try {
     await json<Video>("/videos/" + view.id + "/versions/" + view.version + "/processing-options", view.token, {
       method: "PUT", body: JSON.stringify({processing_options: [option]}), signal: view.controller.signal,
@@ -1726,6 +1741,7 @@ async function selectProduct(option: string, button: HTMLButtonElement, output: 
 selectChapters.addEventListener("click", () => selectProduct("chapters", selectChapters, "chapters-message"));
 selectSummary.addEventListener("click", () => selectProduct("summary", selectSummary, "summary-message"));
 selectNote.addEventListener("click", () => selectProduct("illustrated_note", selectNote, "note-message"));
+selectTextNote.addEventListener("click", () => selectProduct("text_note", selectTextNote, "note-message"));
 selectQAIndex.addEventListener("click", () => selectProduct("qa_index", selectQAIndex, "chat-message"));
 element("sync").addEventListener("click", () => {
   if (!current) return;

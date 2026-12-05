@@ -201,9 +201,13 @@ func (view videoView) productStates(video Video, byStage map[string]stageTask, s
 	if visual.Status == "planned" && !view.HasChapters {
 		visual = waitingFor(chapters, "chapters")
 	}
-	note := state(tasks.StageIllustratedNote, view.HasNote, true, true)
-	if note.Status == "planned" && !view.HasVisualEvidence {
-		note = waitingFor(visual, "visual_evidence")
+	note := state(tasks.StageIllustratedNote, view.HasNote, true, selected[tasks.StageVisualEvidence])
+	if note.Status == "planned" {
+		if selected[tasks.StageVisualEvidence] && !view.HasVisualEvidence {
+			note = waitingFor(visual, "visual_evidence")
+		} else if !view.HasChapters {
+			note = waitingFor(chapters, "chapters")
+		}
 	}
 	return map[string]ProductState{
 		"playback": playback, "transcript": transcriptState, "summary": summaryState,

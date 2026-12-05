@@ -120,8 +120,8 @@ func TestSummaryPreviewUsesOwnedStoredTranscript(t *testing.T) {
 	assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM index_publications")
 	assertSQLCount(t, db, 0, "SELECT COUNT(*) FROM transcript_summaries")
 
-	dbExec(t, db, "UPDATE segments SET content = ? WHERE version_id = ? AND modality = 'transcript' AND ordinal = 0", strings.Repeat("长", 10000), versionID)
-	if _, err := client.GenerateForVersion(t.Context(), db, owner.ID, versionID, ""); err == nil || !strings.Contains(err.Error(), "too large") || calls.Load() != 1 {
+	dbExec(t, db, "UPDATE segments SET content = ? WHERE version_id = ? AND modality = 'transcript' AND ordinal = 0", strings.Repeat("长", 40000), versionID)
+	if _, err := client.GenerateForVersion(t.Context(), db, owner.ID, versionID, ""); !errors.Is(err, summary.ErrTranscriptTooLarge) || calls.Load() != 1 {
 		t.Fatalf("overlong transcript should fail before the request, got %v (%d calls)", err, calls.Load())
 	}
 	dbExec(t, db, "UPDATE segments SET content = ? WHERE version_id = ? AND modality = 'transcript' AND ordinal = 0", first, versionID)

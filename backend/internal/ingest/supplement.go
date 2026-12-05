@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -11,6 +12,7 @@ import (
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/tasks"
+	"videoassistant/backend/internal/transcript"
 )
 
 var ErrVersionChanged = errors.New("the video version has changed")
@@ -45,6 +47,15 @@ func (s *Service) AddProcessingOptions(ctx context.Context, owner, video, versio
 		}
 		if current.VersionID == nil || *current.VersionID != version {
 			return ErrVersionChanged
+		}
+		if s.repo.summaryPlanner != nil && slices.Contains(options, "summary") {
+			_, err := s.repo.summaryPlanner.DescribeInput(ctx, tx.Statement.ConnPool, owner, version)
+			if errors.Is(err, summary.ErrTranscriptTooLarge) {
+				return InvalidInput("文字稿超过单次摘要的大小上限，请缩短素材后重试。")
+			}
+			if err != nil && !errors.Is(err, transcript.ErrNoTranscript) {
+				return err
+			}
 		}
 		var existing int64
 		if err := tx.Table("version_processing_options").Where("version_id = ? AND option_name IN ?", version, options).

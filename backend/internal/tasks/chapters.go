@@ -75,7 +75,7 @@ func finishChapters(ctx context.Context, tx *gorm.DB, task taskRow, now time.Tim
 	if err != nil {
 		return err
 	}
-	return scheduleVisualEvidence(tx, task.OwnerID, task.VersionID, plan)
+	return scheduleNoteAfterChapters(tx, task.OwnerID, task.VersionID, plan)
 }
 
 // Input is a private copy of the immutable version transcript. The chapter

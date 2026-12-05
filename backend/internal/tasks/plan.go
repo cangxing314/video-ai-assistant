@@ -45,7 +45,8 @@ func hasStage(plan *ProcessingPlan, name string) bool {
 
 func PlanIngest(options []string) ProcessingPlan {
 	plan := ProcessingPlan{Revision: 1, Stages: []PlannedStage{{Stage: StagePrepare}}}
-	wantNote := slices.Contains(options, "illustrated_note")
+	wantImages := slices.Contains(options, "illustrated_note")
+	wantNote := wantImages || slices.Contains(options, "text_note")
 	for _, stage := range []string{StageSummary, "key_points", StageChapters} {
 		if slices.Contains(options, stage) || (stage == StageChapters && wantNote) {
 			// 准备阶段也可能在没有字幕的情况下成功，文字产物另行要求有效文字稿。
@@ -61,10 +62,12 @@ func PlanIngest(options []string) ProcessingPlan {
 		)
 	}
 	if wantNote {
-		plan.Stages = append(plan.Stages,
-			PlannedStage{Stage: StageVisualEvidence, DependsOn: []string{StageChapters}, Requires: []string{"video"}},
-			PlannedStage{Stage: StageIllustratedNote, DependsOn: []string{StageChapters, StageVisualEvidence}},
-		)
+		dependencies := []string{StageChapters}
+		if wantImages {
+			plan.Stages = append(plan.Stages, PlannedStage{Stage: StageVisualEvidence, DependsOn: []string{StageChapters}, Requires: []string{"video"}})
+			dependencies = append(dependencies, StageVisualEvidence)
+		}
+		plan.Stages = append(plan.Stages, PlannedStage{Stage: StageIllustratedNote, DependsOn: dependencies})
 	}
 	return plan
 }

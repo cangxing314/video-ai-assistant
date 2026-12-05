@@ -5818,6 +5818,7 @@
             "key_points",
             "chapters",
             "illustrated_note",
+            "text_note",
             "qa_index"
           ]
         }

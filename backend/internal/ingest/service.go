@@ -369,7 +369,7 @@ func normalizeOptions(values []string) ([]string, error) {
 	options := make(map[string]bool)
 	for _, option := range values {
 		switch option {
-		case "summary", "key_points", "chapters", "illustrated_note", "qa_index":
+		case "summary", "key_points", "chapters", "illustrated_note", "text_note", "qa_index":
 		default:
 			return nil, InvalidInput("invalid processing option")
 		}
@@ -377,6 +377,9 @@ func normalizeOptions(values []string) ([]string, error) {
 			return nil, InvalidInput("processing_options must be unique")
 		}
 		options[option] = true
+	}
+	if options["illustrated_note"] && options["text_note"] {
+		return nil, InvalidInput("请选择纯文字或带截图的笔记。")
 	}
 	result := append([]string(nil), values...)
 	sort.Strings(result)

@@ -181,6 +181,10 @@ video { object-fit: contain; }
 .section-nav { display: flex; flex-wrap: wrap; gap: .5rem; padding: .8rem .3rem .2rem; }
 .section-nav a { padding: .35rem .85rem; border-radius: 999px; background: var(--bg); color: var(--ink-2); text-decoration: none; font-size: .85rem; font-weight: 600; }
 .section-nav a:hover { background: var(--accent-soft); color: var(--accent); }
+.study-nav { position: sticky; top: 3.9rem; z-index: 2; flex-wrap: nowrap; overflow-x: auto; padding: .55rem .25rem; background: var(--bg); }
+.study-nav a { flex-shrink: 0; }
+#workspace :is(h2[tabindex], #player) { scroll-margin-top: 3.25rem; }
+.player-actions { padding: .55rem .25rem .1rem; }
 .transcript { max-height: 30rem; overflow: auto; scrollbar-width: thin; }
 #next-page { margin-top: .6rem; }
 .timeline, .products { list-style: none; padding: 0; margin: .5rem 0 0; }
@@ -337,6 +341,7 @@ button.time:hover:not(:disabled), a.time:hover { background: #cfe1ff; filter: no
   .panel-heading { flex-wrap: wrap; }
 }
 @media (max-width: 36rem) {
+  .study-nav { top: 6.1rem; }
   main { padding-top: 1rem; }
   .topbar-inner { flex-wrap: wrap; min-height: 3.6rem; padding-block: .65rem; gap: .5rem; }
   .workspace-nav { order: 1; width: 100%; justify-content: space-between; }

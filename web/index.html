@@ -177,10 +177,15 @@
                   <fieldset>
                     <legend>生成内容</legend>
                     <label><input name="option" type="checkbox" value="chapters" checked> 章节</label>
-                    <label><input name="option" type="checkbox" value="illustrated_note" checked> 图文笔记</label>
                     <label><input name="option" type="checkbox" value="summary"> 摘要</label>
                     <label><input name="option" type="checkbox" value="qa_index"> 问答索引</label>
                   </fieldset>
+                  <label for="link-note-format">笔记样式</label>
+                  <select id="link-note-format" name="note_format">
+                    <option value="illustrated_note">笔记带截图</option>
+                    <option value="text_note">纯文字笔记</option>
+                    <option value="">不生成笔记</option>
+                  </select>
                   <button id="import-link" type="submit" disabled>导入视频</button>
                   <p id="link-import-message" class="notice" role="status"></p>
                 </form>
@@ -194,9 +199,14 @@
                     <legend>生成产物</legend>
                     <label><input name="option" type="checkbox" value="chapters" checked> 章节</label>
                     <label><input name="option" type="checkbox" value="summary"> 摘要</label>
-                    <label><input id="upload-note" name="option" type="checkbox" value="illustrated_note" checked> 图文笔记</label>
                     <label><input name="option" type="checkbox" value="qa_index"> 问答索引</label>
                   </fieldset>
+                  <label for="upload-note">笔记样式</label>
+                  <select id="upload-note" name="note_format">
+                    <option value="illustrated_note">笔记带截图</option>
+                    <option value="text_note">纯文字笔记</option>
+                    <option value="">不生成笔记</option>
+                  </select>
                   <button type="submit">上传并确认</button>
                   <progress id="upload-progress" max="100" value="0" hidden>正在导入</progress>
                 </form>
@@ -260,6 +270,15 @@
             </div>
           </header>
 
+          <nav class="section-nav study-nav" aria-label="本素材分区">
+            <a href="#player">播放</a>
+            <a href="#transcript-heading">文字稿</a>
+            <a href="#note-heading">笔记</a>
+            <a href="#chat-heading">问答</a>
+            <a href="#frames-heading">截图</a>
+            <a href="#chapters-heading">章节与要点</a>
+            <a href="#summary-heading">摘要</a>
+          </nav>
           <div class="workspace-grid study-grid">
             <div class="workspace-main">
               <section class="card player-card" aria-label="素材播放">
@@ -271,13 +290,10 @@
                   </div>
                 </div>
                 <p id="seek-status" class="sr-only" role="status"></p>
-                <nav class="section-nav" aria-label="本素材分区">
-                  <a href="#transcript-heading">文字稿</a>
-                  <a href="#note-heading">图文笔记</a>
-                  <a href="#chat-heading">问答</a>
-                  <a href="#chapters-heading">章节</a>
-                  <a href="#summary-heading">摘要</a>
-                </nav>
+                <div class="player-actions actions">
+                  <button id="capture-frame" class="secondary" type="button" disabled>截取当前画面</button>
+                  <span id="capture-message" class="notice" role="status"></span>
+                </div>
               </section>
 
               <section class="card panel transcript-panel" aria-labelledby="transcript-heading">
@@ -304,9 +320,10 @@
             </div>
             <section class="card panel note-panel" aria-labelledby="note-heading">
               <div class="panel-heading">
-                <h2 id="note-heading" tabindex="-1">图文笔记</h2>
+                  <h2 id="note-heading" tabindex="-1">学习笔记</h2>
                 <div class="actions">
-                  <button id="select-note" class="secondary" type="button" hidden>生成图文笔记</button>
+                  <button id="select-note" class="secondary" type="button" hidden>生成带图笔记</button>
+                  <button id="select-text-note" class="secondary" type="button" hidden>生成纯文字笔记</button>
                   <button id="export-note" class="secondary" type="button" hidden>导出笔记 ZIP</button>
                 </div>
               </div>
@@ -315,10 +332,10 @@
                 <form id="note-edit-form">
                   <div class="note-toolbar" role="group" aria-label="笔记编辑工具">
                     <div id="draft-format" class="actions">
-                      <button class="secondary" type="button" data-command="bold"><strong>加粗</strong></button>
-                      <button class="secondary" type="button" data-command="formatBlock" data-value="h2">标题</button>
-                      <button class="secondary" type="button" data-command="formatBlock" data-value="p">正文</button>
-                      <button class="secondary" type="button" data-command="insertUnorderedList">列表</button>
+                      <button class="secondary" type="button" data-command="bold" title="将选中的文字加粗"><strong>加粗</strong></button>
+                      <button class="secondary" type="button" data-command="formatBlock" data-value="h2" title="将光标所在段落改成二级标题">标题</button>
+                      <button class="secondary" type="button" data-command="formatBlock" data-value="p" title="将当前段落改回普通正文">正文</button>
+                      <button class="secondary" type="button" data-command="insertUnorderedList" title="将当前段落改成项目列表">列表</button>
                     </div>
                     <button id="draft-save" type="submit">保存笔记</button>
                   </div>
@@ -386,7 +403,6 @@
               <section id="frame-panel" class="card panel" aria-labelledby="frames-heading" hidden>
                 <div class="panel-heading">
                   <h2 id="frames-heading" tabindex="-1">截图</h2>
-                  <button id="capture-frame" class="secondary" type="button" disabled>截取当前画面</button>
                 </div>
                 <p id="frames-message" class="notice" role="status"></p>
                 <ul id="frames" class="frame-grid"></ul>
@@ -394,7 +410,7 @@
 
               <section class="card panel" aria-labelledby="chapters-heading">
                 <div class="panel-heading">
-                  <h2 id="chapters-heading" tabindex="-1">章节</h2>
+                  <h2 id="chapters-heading" tabindex="-1">章节与要点</h2>
                   <button id="select-chapters" class="secondary" type="button" hidden>生成章节</button>
                 </div>
                 <p id="chapters-message" class="notice" role="status"></p>
