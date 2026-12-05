@@ -49,7 +49,7 @@
         <header class="hero">
           <div class="hero-main">
             <h1 id="evaluation-heading">问答评测</h1>
-            <p id="evaluation-purpose" class="hero-lede">用同一组视频问题对比不同问答方式的回答质量、耗时和模型用量。</p>
+            <p id="evaluation-purpose" class="hero-lede">用同一组视频问题比较不同问答方式的回答质量、耗时和模型用量。适合测试问答效果。</p>
           </div>
           <div class="hero-side">
             <button id="evaluation-refresh" class="secondary" type="button">刷新结果</button>
@@ -124,7 +124,7 @@
           <section class="card panel" aria-labelledby="batches-heading">
             <h2 id="batches-heading">导入批次</h2>
             <p class="panel-help">查看每批文件的上传结果。上传中断时，可以在批次详情里补传原文件。</p>
-            <a class="task-import-link" href="/#upload-panel">导入本地文件</a>
+            <a class="task-import-link" href="/#upload-panel">导入素材</a>
             <ul id="batch-history" class="task-list"></ul>
             <button id="batch-history-more" class="secondary" type="button" hidden>更早的批次</button>
             <div id="batch-details" hidden></div>
@@ -147,21 +147,7 @@
           </section>
         </div>
         <section class="card panel task-links" aria-labelledby="links-heading">
-          <h2 id="links-heading">B 站单视频导入</h2>
-          <p id="link-availability" class="meta"></p>
-          <form id="link-import-form" hidden>
-            <label for="bilibili-url">B 站视频链接</label>
-            <input id="bilibili-url" name="url" type="url" maxlength="2048" placeholder="https://www.bilibili.com/video/…" required>
-            <fieldset>
-              <legend>生成产物</legend>
-              <label><input name="option" type="checkbox" value="chapters" checked> 章节</label>
-              <label><input name="option" type="checkbox" value="summary"> 摘要</label>
-              <label><input name="option" type="checkbox" value="illustrated_note"> 图文笔记</label>
-              <label><input name="option" type="checkbox" value="qa_index"> 问答索引</label>
-            </fieldset>
-            <button type="submit">导入视频</button>
-          </form>
-          <p id="link-import-message" class="notice" role="status"></p>
+          <h2 id="links-heading">链接导入记录</h2>
           <ul id="link-history" class="task-list"></ul>
           <button id="link-history-more" class="secondary" type="button" hidden>更早的链接</button>
         </section>
@@ -200,7 +186,25 @@
             </section>
             <div class="access">
               <details id="upload-panel" class="card access-card" open>
-                <summary><span class="upload-mark" aria-hidden="true">↑</span><span>导入素材<small>视频文件或独立字幕</small></span></summary>
+                <summary><span class="upload-mark" aria-hidden="true">↑</span><span>导入素材<small>视频链接、本地视频或字幕</small></span></summary>
+                <div class="import-sources" role="group" aria-label="导入来源">
+                  <button id="choose-file" class="secondary" type="button" aria-pressed="true" aria-controls="upload-form">本地文件</button>
+                  <button id="choose-link" class="secondary" type="button" aria-pressed="false" aria-controls="link-import-form">视频链接</button>
+                </div>
+                <form id="link-import-form" hidden>
+                  <label for="video-source-url">视频链接</label>
+                  <input id="video-source-url" name="url" type="url" maxlength="2048" placeholder="粘贴 B 站或 YouTube 单视频链接" required>
+                  <p id="link-availability" class="meta" role="status">正在检查链接导入…</p>
+                  <fieldset>
+                    <legend>生成内容</legend>
+                    <label><input name="option" type="checkbox" value="chapters" checked> 章节</label>
+                    <label><input name="option" type="checkbox" value="illustrated_note" checked> 图文笔记</label>
+                    <label><input name="option" type="checkbox" value="summary"> 摘要</label>
+                    <label><input name="option" type="checkbox" value="qa_index"> 问答索引</label>
+                  </fieldset>
+                  <button id="import-link" type="submit" disabled>导入视频</button>
+                  <p id="link-import-message" class="notice" role="status"></p>
+                </form>
                 <form id="upload-form">
                   <label for="asset-file">MP4、SRT 或 WebVTT（可多选）</label>
                   <input id="asset-file" name="file" type="file" accept=".mp4,.srt,.vtt" multiple required>
@@ -211,7 +215,7 @@
                     <legend>生成产物</legend>
                     <label><input name="option" type="checkbox" value="chapters" checked> 章节</label>
                     <label><input name="option" type="checkbox" value="summary"> 摘要</label>
-                    <label><input name="option" type="checkbox" value="illustrated_note"> 图文笔记</label>
+                    <label><input id="upload-note" name="option" type="checkbox" value="illustrated_note" checked> 图文笔记</label>
                     <label><input name="option" type="checkbox" value="qa_index"> 问答索引</label>
                   </fieldset>
                   <button type="submit">上传并确认</button>
@@ -255,7 +259,7 @@
             </div>
           </header>
 
-          <div class="workspace-grid">
+          <div class="workspace-grid study-grid">
             <div class="workspace-main">
               <section class="card player-card" aria-label="素材播放">
                 <div class="player-frame">
@@ -268,13 +272,86 @@
                 <p id="seek-status" class="sr-only" role="status"></p>
                 <nav class="section-nav" aria-label="本素材分区">
                   <a href="#transcript-heading">文字稿</a>
+                  <a href="#note-heading">图文笔记</a>
                   <a href="#chat-heading">问答</a>
                   <a href="#chapters-heading">章节</a>
                   <a href="#summary-heading">摘要</a>
-                  <a href="#note-heading">笔记</a>
                 </nav>
               </section>
 
+              <section class="card panel transcript-panel" aria-labelledby="transcript-heading">
+                <div class="panel-heading">
+                  <h2 id="transcript-heading" tabindex="-1">文字稿</h2>
+                  <span id="transcript-meta" class="meta"></span>
+                </div>
+                <form id="search-form" role="search" class="field-row">
+                  <input id="keyword" name="q" maxlength="120" type="search" aria-label="关键词" placeholder="搜索文字稿">
+                  <button class="secondary" type="submit">搜索</button>
+                </form>
+                <p id="transcript-message" class="notice" role="status"></p>
+                <div id="transcript-recovery" hidden>
+                  <p>已有 SRT 或 VTT 字幕？可以把它们导入为独立素材，用时间戳搜索文字。若要在同一素材里回看画面，请导入带内嵌文字字幕的 MP4。</p>
+                  <details id="transcript-asr-setup" hidden>
+                    <summary>如何启用语音转写</summary>
+                    <p>在项目的 .env 中设置 <code>ASR_MODEL_BASE_URL</code> 和 <code>ASR_MODEL_NAME</code>，按服务要求填写 <code>ASR_MODEL_API_KEY</code>。重启后台 Worker 后重新导入视频。</p>
+                  </details>
+                  <a href="/#upload-panel">导入字幕或带字幕的视频</a>
+                </div>
+                <ol id="transcript" class="timeline transcript"></ol>
+                <button id="next-page" class="secondary" type="button" hidden>加载更多</button>
+              </section>
+            </div>
+            <section class="card panel note-panel" aria-labelledby="note-heading">
+              <div class="panel-heading">
+                <h2 id="note-heading" tabindex="-1">图文笔记</h2>
+                <div class="actions">
+                  <button id="select-note" class="secondary" type="button" hidden>生成图文笔记</button>
+                  <button id="export-note" class="secondary" type="button" hidden>导出笔记 ZIP</button>
+                </div>
+              </div>
+              <p id="note-message" class="notice" role="status"></p>
+              <details id="note-editor" class="note-editor" hidden>
+                <summary>编辑笔记</summary>
+                <form id="note-edit-form">
+                  <label for="draft-title">笔记标题</label>
+                  <input id="draft-title" maxlength="255" required>
+                  <label for="draft-chapter">章节</label>
+                  <select id="draft-chapter"></select>
+                  <label for="draft-body">章节 Markdown</label>
+                  <textarea id="draft-body" rows="9" spellcheck="false"></textarea>
+                  <div class="actions">
+                    <button id="draft-save" type="submit">保存笔记</button>
+                    <button id="draft-reload" class="secondary" type="button">载入已保存稿</button>
+                    <span id="draft-revision" class="meta"></span>
+                  </div>
+                  <label for="draft-instruction">改写要求（可选）</label>
+                  <input id="draft-instruction" maxlength="1000" placeholder="例如，精简为便于复习的表述">
+                  <div class="actions">
+                    <button id="draft-rewrite" class="secondary" type="button">改写选段</button>
+                    <button id="draft-regenerate" class="secondary" type="button">重生成本章</button>
+                  </div>
+                </form>
+                <p id="draft-message" class="notice" role="status"></p>
+                <section id="draft-proposal" class="draft-proposal" aria-labelledby="draft-proposal-heading" hidden>
+                  <h3 id="draft-proposal-heading">提案预览</h3>
+                  <h4>原内容</h4>
+                  <pre id="draft-before"></pre>
+                  <h4>替换内容</h4>
+                  <pre id="draft-after"></pre>
+                  <button id="draft-apply" type="button">应用提案</button>
+                </section>
+              </details>
+              <section id="note-reading" class="note-content note-reading" aria-label="已保存的笔记正文" hidden></section>
+              <section id="note-answers" class="note-content note-answers" aria-label="已加入的问答" hidden></section>
+              <details id="note-baseline" class="note-editor" hidden>
+                <summary>原始字幕与画面</summary>
+                <div id="note-content" class="note-content"></div>
+              </details>
+            </section>
+          </div>
+
+          <div class="workspace-grid workspace-support">
+            <div class="workspace-main">
               <section class="card panel" aria-labelledby="chat-heading">
                 <div class="panel-heading">
                   <h2 id="chat-heading" tabindex="-1">素材问答</h2>
@@ -319,83 +396,11 @@
                 <p id="summary-message" class="notice" role="status"></p>
                 <div id="summary" class="summary-text"></div>
               </section>
-
-              <section class="card panel" aria-labelledby="note-heading">
-                <div class="panel-heading">
-                  <h2 id="note-heading" tabindex="-1">图文笔记</h2>
-                  <div class="actions">
-                    <button id="select-note" class="secondary" type="button" hidden>生成图文笔记</button>
-                    <button id="export-note" class="secondary" type="button" hidden>导出笔记 ZIP</button>
-                  </div>
-                </div>
-                <p id="note-message" class="notice" role="status"></p>
-                <details id="note-editor" class="note-editor" hidden>
-                  <summary>编辑笔记</summary>
-                  <form id="note-edit-form">
-                    <label for="draft-title">笔记标题</label>
-                    <input id="draft-title" maxlength="255" required>
-                    <label for="draft-chapter">章节</label>
-                    <select id="draft-chapter"></select>
-                    <label for="draft-body">章节 Markdown</label>
-                    <textarea id="draft-body" rows="9" spellcheck="false"></textarea>
-                    <div class="actions">
-                      <button id="draft-save" type="submit">保存笔记</button>
-                      <button id="draft-reload" class="secondary" type="button">载入已保存稿</button>
-                      <span id="draft-revision" class="meta"></span>
-                    </div>
-                    <label for="draft-instruction">改写要求（可选）</label>
-                    <input id="draft-instruction" maxlength="1000" placeholder="例如，精简为便于复习的表述">
-                    <div class="actions">
-                      <button id="draft-rewrite" class="secondary" type="button">改写选段</button>
-                      <button id="draft-regenerate" class="secondary" type="button">重生成本章</button>
-                    </div>
-                  </form>
-                  <p id="draft-message" class="notice" role="status"></p>
-                  <section id="draft-proposal" class="draft-proposal" aria-labelledby="draft-proposal-heading" hidden>
-                    <h3 id="draft-proposal-heading">提案预览</h3>
-                    <h4>原内容</h4>
-                    <pre id="draft-before"></pre>
-                    <h4>替换内容</h4>
-                    <pre id="draft-after"></pre>
-                    <button id="draft-apply" type="button">应用提案</button>
-                  </section>
-                </details>
-                <section id="note-answers" class="note-content note-answers" aria-label="已加入的问答" hidden></section>
-                <details id="note-baseline" class="note-editor" hidden>
-                  <summary>查看原始笔记依据</summary>
-                  <div id="note-content" class="note-content"></div>
-                </details>
-              </section>
             </div>
-
-            <aside class="evidence-rail" aria-label="文字稿与产物状态">
-              <section class="card panel transcript-panel" aria-labelledby="transcript-heading">
-                <div class="panel-heading">
-                  <h2 id="transcript-heading" tabindex="-1">文字稿</h2>
-                  <span id="transcript-meta" class="meta"></span>
-                </div>
-                <form id="search-form" role="search" class="field-row">
-                  <input id="keyword" name="q" maxlength="120" type="search" aria-label="关键词" placeholder="搜索文字稿">
-                  <button class="secondary" type="submit">搜索</button>
-                </form>
-                <p id="transcript-message" class="notice" role="status"></p>
-                <div id="transcript-recovery" hidden>
-                  <p>已有 SRT 或 VTT 字幕？可以把它们导入为独立素材，用时间戳搜索文字。若要在同一素材里回看画面，请导入带内嵌文字字幕的 MP4。</p>
-                  <details id="transcript-asr-setup" hidden>
-                    <summary>如何启用语音转写</summary>
-                    <p>在项目的 .env 中设置 <code>ASR_MODEL_BASE_URL</code> 和 <code>ASR_MODEL_NAME</code>，按服务要求填写 <code>ASR_MODEL_API_KEY</code>。重启后台 Worker 后重新导入视频。</p>
-                  </details>
-                  <a href="/#upload-panel">导入字幕或带字幕的视频</a>
-                </div>
-                <ol id="transcript" class="timeline transcript"></ol>
-                <button id="next-page" class="secondary" type="button" hidden>加载更多</button>
-              </section>
-
-              <section class="card panel products-panel" aria-labelledby="products-heading">
-                <h2 id="products-heading" tabindex="-1">产物状态</h2>
-                <ul id="products" class="products"></ul>
-              </section>
-            </aside>
+            <section class="card panel products-panel" aria-labelledby="products-heading">
+              <h2 id="products-heading" tabindex="-1">产物状态</h2>
+              <ul id="products" class="products"></ul>
+            </section>
           </div>
         </section>
       </div>

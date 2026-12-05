@@ -129,7 +129,7 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 		PublicURL: cfg.PublicURL, ProbeBinary: cfg.ProbeBinary, SigningKey: cfg.SigningKey,
 		FFmpegBinary:   cfg.FFmpegBinary,
 		VisionClient:   visionClient,
-		LinkDownloader: ingest.NewBilibiliDownloader(cfg.BilibiliDownloader, cfg.FFmpegBinary),
+		LinkDownloader: ingest.NewVideoLinkDownloader(cfg.VideoLinkDownloader, cfg.FFmpegBinary),
 		MaxBytes:       cfg.MaxVideoBytes, MaxDurationMS: cfg.MaxVideoDurationMS,
 	})
 	gin.SetMode(gin.ReleaseMode)

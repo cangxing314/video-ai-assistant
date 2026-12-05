@@ -13,7 +13,7 @@ go run ./cmd/api
 
 完成素材工作区的 TypeScript 构建后，API 根地址提供播放器、文字稿搜索、截图、图文笔记、问答、任务管理和评测。已有数据库需先运行迁移，应用到 `000022`。页面入口与操作见 [素材工作区](../web/README.md)。
 
-B 站单视频试接入使用 [yt-dlp](https://github.com/yt-dlp/yt-dlp)。将已安装的可执行文件路径填入 `BILIBILI_YTDLP_PATH` 后重启 API，放空时链接导入关闭。选择格式合并需要 FFmpeg。下载和确认最长 90 秒，受现有素材大小和时长配置约束。
+配置 `VIDEO_YTDLP_PATH` 并重启 API 后，素材工作区可以导入 B 站和 YouTube 的公开单视频。已有部署也可继续使用 `BILIBILI_YTDLP_PATH`。链接处理最长 90 秒，遵循素材大小和时长上限。格式合并使用 FFmpeg。YouTube 下载需要可执行的 Node.js 和包含 EJS 脚本的 yt-dlp 发行包。 [yt-dlp 安装说明](https://github.com/yt-dlp/yt-dlp#installation) · [YouTube 运行时说明](https://github.com/yt-dlp/yt-dlp/wiki/EJS)
 
 Go API 使用独立的评测执行池处理 Python Agent 实验，`EVAL_CONCURRENCY` 默认为 1。交互问答与评测分开领取 MySQL 队列。配置 Agent 服务后可创建实验。 [用例与运行说明](../evaluation/README.md)
 

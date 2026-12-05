@@ -164,8 +164,16 @@ details > summary:hover { text-decoration: underline; text-underline-offset: .2e
 
 /* 工作区 */
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 1fr) 23.5rem; gap: 1.25rem; align-items: start; }
+.study-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+.workspace-support { margin-top: 1.25rem; }
+.note-panel { border-top: 3px solid var(--accent); }
+.note-panel .note-content { max-width: 66ch; line-height: 1.75; }
+.note-panel .note-editor textarea { min-height: 14rem; }
+.import-sources { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .8rem; }
+.import-sources [aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); border-color: var(--accent); }
 .workspace-main { display: grid; gap: 1.25rem; min-width: 0; }
-.evidence-rail { display: grid; gap: 1.25rem; position: sticky; top: 5rem; min-width: 0; }
+.note-reading { margin-block: 1rem; }
+.note-reading p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .player-card { padding: .7rem; }
 .player-frame { border-radius: 14px; overflow: hidden; background: #0b1622; }
 video, .player-placeholder { display: block; width: 100%; aspect-ratio: 16 / 9; background: #0b1622; }
@@ -307,7 +315,6 @@ button.time:hover:not(:disabled), a.time:hover { background: #cfe1ff; filter: no
 
 @media (max-width: 60rem) {
   .workspace-grid, .catalog-layout { grid-template-columns: minmax(0, 1fr); }
-  .evidence-rail { position: static; }
 }
 @media (max-width: 48rem) {
   .shell { width: calc(100% - 2rem); }

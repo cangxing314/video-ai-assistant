@@ -3,10 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && esbuild src/upload.ts --bundle --format=esm --outfile=dist/upload.js",
     "test": "npm run build && node --test test/*.test.js"
   },
   "devDependencies": {
+    "@noble/hashes": "2.4.0",
+    "esbuild": "0.28.2",
     "typescript": "5.9.3"
   }
 }

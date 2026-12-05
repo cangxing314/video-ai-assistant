@@ -2286,7 +2286,7 @@
           "imports"
         ],
         "summary": "listLinkImports",
-        "description": "Read persisted Bilibili import outcomes.",
+        "description": "Read persisted video link import outcomes.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2344,7 +2344,7 @@
           "imports"
         ],
         "summary": "importBilibiliVideo",
-        "description": "Try one Bilibili video and persist the download or validation outcome.",
+        "description": "Import a public Bilibili or YouTube video and persist the outcome.",
         "responses": {
           "202": {
             "description": "Success",

@@ -76,11 +76,11 @@ func (s *server) listLinkImports(c *gin.Context) {
 	}
 }
 
-func (s *server) importBilibili(c *gin.Context) {
+func (s *server) importVideoLink(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	var input ingest.LinkImportInput
 	if decodeJSON(c, &input) {
-		result, err := s.ingest.ImportBilibili(c.Request.Context(), c.GetString(ownerIDKey), c.GetHeader("Idempotency-Key"), input)
+		result, err := s.ingest.ImportVideoLink(c.Request.Context(), c.GetString(ownerIDKey), c.GetHeader("Idempotency-Key"), input)
 		s.noteResponse(c, http.StatusAccepted, result, err)
 	}
 }

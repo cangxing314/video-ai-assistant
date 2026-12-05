@@ -38,18 +38,27 @@ test("task and evaluation entry points lead to named pages with a purpose and a 
   assert.match(byID("upload-panel"), /^<details\b/);
 });
 
-test("the workspace keeps one evidence rail, a way back to the catalog and focusable section targets", () => {
+test("video, transcript and notes lead the study view and keep focusable section targets", () => {
   assert.match(byID("catalog-back"), /\bhref="\/"/);
   assert.match(byID("catalog-back"), /\bhidden\b/);
   assert.match(byID("upload-progress"), /^<progress\b/);
   assert.match(byID("upload-progress"), /\bhidden\b/);
   assert.match(byID("player-message"), /\brole="status"/);
-  const rail = tags.filter(tag => tag.includes('class="evidence-rail"'));
-  assert.equal(rail.length, 1, "the workspace must keep a single evidence rail");
+  const study = html.slice(html.indexOf('class="workspace-grid study-grid"'), html.indexOf('class="workspace-grid workspace-support"'));
+  for (const id of ["player", "transcript-heading", "note-heading"]) assert.ok(study.includes(`id="${id}"`));
   const nav = tags.find(tag => tag.includes('class="section-nav"'));
   assert.ok(nav, "the workspace needs in-page section navigation");
   for (const target of ["transcript-heading", "chat-heading", "chapters-heading", "summary-heading", "note-heading"]) {
     assert.ok(html.includes(`href="#${target}"`), target + " needs a section link");
     assert.match(byID(target), /\btabindex="-1"/);
   }
+});
+
+test("local files and links share the catalog import panel", () => {
+  const panel = html.match(/<details id="upload-panel"[^>]*>([\s\S]*?)<\/details>/)[1];
+  for (const id of ["upload-form", "link-import-form"]) {
+    assert.ok(panel.includes(`id="${id}"`));
+    assert.ok(panel.includes(`aria-controls="${id}"`));
+  }
+  assert.match(byID("upload-note"), /\bchecked\b/);
 });

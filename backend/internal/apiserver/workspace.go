@@ -14,6 +14,7 @@ func WithWorkspace(api http.Handler, files fs.FS) http.Handler {
 		"/workspace/coast.webp": "coast.webp",
 		"/workspace/app.js":     "dist/app.js", "/workspace/protocol.js": "dist/protocol.js",
 		"/workspace/auth.js":                 "dist/auth.js",
+		"/workspace/upload.js":               "dist/upload.js",
 		"/workspace/transcript.js":           "dist/transcript.js",
 		"/workspace/frame-analysis.js":       "dist/frame-analysis.js",
 		"/workspace/chat.js":                 "dist/chat.js",

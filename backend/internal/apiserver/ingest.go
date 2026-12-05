@@ -36,7 +36,7 @@ func (s *server) registerIngestRoutes(router *gin.Engine, api, collections *gin.
 	collections.POST("/:collection_id/import-batches", s.createBatch)
 	api.GET("/import-batches", s.requireAuth, s.listImportBatches)
 	api.GET("/link-imports", s.requireAuth, s.listLinkImports)
-	api.POST("/link-imports", s.requireAuth, s.importBilibili)
+	api.POST("/link-imports", s.requireAuth, s.importVideoLink)
 	batches := api.Group("/import-batches/:batch_id", s.requireAuth)
 	batches.GET("", s.getBatch)
 	batches.POST("/confirm", s.confirmBatch)

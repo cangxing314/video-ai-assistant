@@ -1,3 +1,5 @@
+import {requestKey} from "./protocol.js";
+
 export type UploadGrant = {id: string; upload_url: string; headers: Record<string, string>};
 export type BatchItem = {
   id: string; upload_id: string; ordinal: number; title: string; status: string; error_code: string | null;
@@ -10,7 +12,7 @@ type Task = {
   attempt_count: number; error_code: string | null;
 };
 type Attempt = {attempt_no: number; status: string; error_code: string | null; started_at: string; finished_at: string | null};
-type LinkImport = {id: string; source_url: string; video_id: string | null; title: string | null; status: string; error_code: string | null};
+export type LinkImport = {id: string; source_url: string; video_id: string | null; title: string | null; status: string; error_code: string | null};
 type Page<T> = {items: T[]; next_cursor: string | null};
 type TaskCenterDependencies = {
   json<T>(path: string, token: string, init?: RequestInit): Promise<T>;
@@ -33,14 +35,14 @@ const errorLabels: Record<string, string> = {
   UPLOAD_EXPIRED: "上传授权已过期，请重新导入文件。",
   INVALID_MEDIA: "媒体内容无效，请重新导入可用的原文件。",
   MEDIA_TOO_LONG: "视频超过当前配置的时长上限。",
-  LINK_IMPORT_DISABLED: "服务端尚未配置 B 站下载器。",
+  LINK_IMPORT_DISABLED: "服务端尚未配置视频链接下载器。",
   LINK_IMPORT_BUSY: "另一条链接正在下载，请稍后重试。",
   LINK_DOWNLOADER_UNAVAILABLE: "服务端找不到下载器。",
   LINK_LOGIN_REQUIRED: "平台要求登录或相应的访问资格。",
   LINK_ACCESS_RESTRICTED: "平台限制了链接访问。",
   LINK_VIDEO_UNAVAILABLE: "平台视频不可用或已删除。",
-  LINK_NETWORK_ERROR: "连接 B 站或媒体服务器失败。",
-  LINK_TIMEOUT: "链接下载超过试接入的时间上限。",
+  LINK_NETWORK_ERROR: "连接视频平台或媒体服务器失败。",
+  LINK_TIMEOUT: "链接下载超过时间上限。",
   LINK_INTERRUPTED: "下载在确认素材前中断，可以重新提交链接。",
   LINK_TOO_LARGE: "下载的视频超过文件大小上限。",
   LINK_DOWNLOAD_FAILED: "下载器未取得可导入的 MP4。",
@@ -81,7 +83,7 @@ function statusPill(status: string): HTMLSpanElement {
   return pill;
 }
 
-function errorText(code: string): string { return errorLabels[code] ?? code; }
+export function errorText(code: string): string { return errorLabels[code] ?? code; }
 
 function announce(target: HTMLElement, text: string, error = false) {
   target.textContent = text;
@@ -95,13 +97,8 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
   const links = byID<HTMLUListElement>("link-history");
   const batchDetails = byID("batch-details");
   const filter = byID<HTMLSelectElement>("task-filter");
-  const linkForm = byID<HTMLFormElement>("link-import-form");
-  const linkInput = byID<HTMLInputElement>("bilibili-url");
   const message = byID("history-message");
-  const linkMessage = byID("link-import-message");
-  const availability = byID("link-availability");
   const say = (text: string, error = false) => announce(message, text, error);
-  const sayLink = (text: string, error = false) => announce(linkMessage, text, error);
   const batchMore = byID<HTMLButtonElement>("batch-history-more");
   const taskMore = byID<HTMLButtonElement>("processing-history-more");
   const linkMore = byID<HTMLButtonElement>("link-history-more");
@@ -131,7 +128,7 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
 
   async function post<T>(path: string, signal: AbortSignal, idempotent: boolean, body?: string): Promise<T> {
     const key = path + (body ?? "");
-    if (idempotent && !retryKeys.has(key)) retryKeys.set(key, crypto.randomUUID());
+    if (idempotent && !retryKeys.has(key)) retryKeys.set(key, requestKey());
     const headers = idempotent ? {"Idempotency-Key": retryKeys.get(key)!} : undefined;
     const result = await staff.json<T>(path, active?.token ?? "", {method: "POST", headers, body, signal});
     retryKeys.delete(key);
@@ -305,8 +302,6 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
   async function loadLinks(signal: AbortSignal, cursor = "") {
     const page = await get<Page<LinkImport> & {enabled: boolean}>("/link-imports" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""), signal);
     if (signal.aborted) return;
-    linkForm.hidden = !page.enabled;
-    availability.textContent = page.enabled ? "支持可公开下载的 BV 或 av 单视频链接。" : "服务端尚未启用 B 站下载器。";
     writePage(links, linkMore, page, entry => {
       const row = element("li");
       const header = element("div", undefined, "task-line");
@@ -314,10 +309,11 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
         statusPill(entry.status));
       row.append(header);
       if (entry.error_code) row.append(element("p", errorText(entry.error_code), "task-error"));
-      if (entry.status === "failed" && page.enabled) row.append(action("重新填写链接", () => {
-        linkInput.value = entry.source_url;
-        linkInput.focus();
-      }));
+      if (entry.status === "failed" && page.enabled) {
+        const retry = element("a", "重新填写链接");
+        retry.href = "/?source=" + encodeURIComponent(entry.source_url) + "#upload-panel";
+        row.append(retry);
+      }
       return row;
     }, Boolean(cursor), "暂无链接导入记录。");
   }
@@ -359,29 +355,6 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
     const signal = active?.controller.signal;
     if (signal) void loadTasks(signal).catch(error => { if (!signal.aborted) say(staff.error(error), true); });
   });
-  linkForm.addEventListener("submit", async event => {
-    event.preventDefault();
-    const signal = active?.controller.signal;
-    if (!signal) return;
-    const form = new FormData(linkForm);
-    const options = form.getAll("option");
-    if (!options.length) { sayLink("请至少选择一种产物。", true); return; }
-    const submit = linkForm.querySelector("button")!;
-    submit.disabled = true;
-    sayLink("正在从 B 站下载并校验视频…");
-    try {
-      const entry = await post<LinkImport>("/link-imports", signal, true,
-        JSON.stringify({url: linkInput.value.trim(), processing_options: options}));
-      if (signal.aborted) return;
-      sayLink(entry.error_code ? errorText(entry.error_code) :
-        entry.status === "succeeded" ? "已确认素材，处理阶段已排队。" : "下载仍在进行，可刷新查看状态。", Boolean(entry.error_code));
-      if (entry.status === "succeeded") linkForm.reset();
-      await refresh();
-    } catch (error) {
-      if (!signal.aborted) sayLink(staff.error(error), true);
-    } finally { submit.disabled = false; }
-  });
-
   function close() {
     active?.controller.abort();
     active = undefined;
@@ -391,11 +364,7 @@ export function createTaskCenter(staff: TaskCenterDependencies) {
     for (const list of [batches, processing, links, batchDetails]) list.replaceChildren();
     for (const button of [batchMore, taskMore, linkMore]) button.hidden = true;
     batchDetails.hidden = true;
-    linkForm.hidden = true;
-    linkForm.reset();
-    availability.textContent = "";
     say("");
-    sayLink("");
   }
 
   return {

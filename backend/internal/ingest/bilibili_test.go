@@ -10,6 +10,27 @@ import (
 	"time"
 )
 
+func TestVideoLinkCanonicalizesPublicYouTubeLinks(t *testing.T) {
+	for _, input := range []string{
+		"https://youtu.be/dQw4w9WgXcQ?si=tracking", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=removed",
+		"https://m.youtube.com/shorts/dQw4w9WgXcQ",
+	} {
+		url, id, platform, err := videoLink(input)
+		if err != nil || url != "https://www.youtube.com/watch?v=dQw4w9WgXcQ" || id != "dQw4w9WgXcQ" || platform != "youtube" {
+			t.Errorf("failed to normalize %q: %v", input, err)
+		}
+	}
+	for _, input := range []string{
+		"https://youtube.com:443/watch?v=dQw4w9WgXcQ", "https://youtube.com@localhost/watch?v=dQw4w9WgXcQ",
+		"https://youtube.com.example.com/watch?v=dQw4w9WgXcQ", "https://youtube.com/playlist?list=playlist",
+		"https://youtu.be/dQw4w9WgXcQ/extra", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&v=x",
+	} {
+		if _, _, _, err := videoLink(input); err == nil {
+			t.Errorf("accepted unsupported URL %q", input)
+		}
+	}
+}
+
 func TestBilibiliURLAcceptsOnlyCanonicalSingleVideo(t *testing.T) {
 	got, id, err := bilibiliURL("http://bilibili.com/video/BV13x41117TL/?spm_id_from=333&p=002#timestamp")
 	if err != nil || id != "BV13x41117TL" || got != "https://www.bilibili.com/video/BV13x41117TL?p=2" {
@@ -74,7 +95,7 @@ func TestLiveBilibiliMP4(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), linkDownloadTimeout)
 	defer cancel()
 	path := filepath.Join(t.TempDir(), "bilibili.mp4")
-	title, err := NewBilibiliDownloader(binary, "ffmpeg").Download(ctx, canonical, path, 524288000, 1800000)
+	title, err := NewVideoLinkDownloader(binary, "ffmpeg").Download(ctx, canonical, path, 524288000, 1800000)
 	if err != nil {
 		t.Fatal(err)
 	}

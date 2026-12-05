@@ -1,11 +1,12 @@
-import {readEvents, seekTime, timeLabel} from "./protocol.js";
+import {readEvents, requestKey, seekTime, timeLabel} from "./protocol.js";
 import {canImportTranscript, transcriptReason, type TranscriptState} from "./transcript.js";
 import {authResponseMessage, bindAuthForm, type AuthInput} from "./auth.js";
+import {fileSHA256} from "./upload.js";
 import {frameAnalysisControls, type FrameAnalysis} from "./frame-analysis.js";
 import {canRequestQAIndex, chatActive, chatSections, type ChatRun} from "./chat.js";
 import {noteSelection, replaceDraftChapters, type NoteDraft, type NoteProposal} from "./note-editor.js";
 import {evidenceLocation, renderCollection, workspaceLink, type Collection, type CollectionPage, type EvidenceLocation, type Overview} from "./collection-workspace.js";
-import {createTaskCenter, type Batch, type UploadGrant} from "./task-center.js";
+import {createTaskCenter, errorText as linkErrorText, type Batch, type LinkImport, type UploadGrant} from "./task-center.js";
 import {createEvaluationPage} from "./evaluation.js";
 
 type Product = TranscriptState;
@@ -207,6 +208,10 @@ function showSession(value: string, message = "") {
   auth.hidden = Boolean(token);
   library.hidden = !token;
   signOut.hidden = !token;
+  linkRetry = undefined;
+  linkForm.reset();
+  chooseImport("file");
+  notice("link-import-message", "");
   element("workspace-nav").hidden = !token;
   notice("auth-message", message);
   collectionSelect.replaceChildren(new Option("选择已有合集", ""));
@@ -224,6 +229,8 @@ function navigate(id: string) {
   const url = workspaceLink(new URL(location.href), id);
   url.searchParams.delete("view");
   url.searchParams.delete("batch");
+  url.searchParams.delete("source");
+  url.hash = "";
   if (url.href !== location.href) history.pushState(null, "", url);
   readLocation();
 }
@@ -259,7 +266,14 @@ function readLocation() {
   openVideo(token && !evidence ? url.searchParams.get("video") ?? "" : "");
   void showEvidence(evidence);
   void loadOverview(token ? url.searchParams.get("collection") ?? "" : "");
-  if (url.hash === "#upload-panel") element<HTMLDetailsElement>("upload-panel").open = true;
+  if (url.hash === "#upload-panel") {
+    element<HTMLDetailsElement>("upload-panel").open = true;
+    const source = url.searchParams.get("source");
+    if (source) {
+      linkInput.value = source;
+      chooseImport("link");
+    }
+  }
 }
 
 function navigateTasks(batch = "") {
@@ -407,7 +421,7 @@ collectionForm.addEventListener("submit", async event => {
   event.preventDefault();
   const title = String(new FormData(collectionForm).get("title") ?? "").trim();
   if (!title) return;
-  if (collectionCreation?.title !== title) collectionCreation = {title, key: crypto.randomUUID()};
+  if (collectionCreation?.title !== title) collectionCreation = {title, key: requestKey()};
   const signal = session.signal;
   setFormBusy(collectionForm, true);
   notice("collection-create-message", "");
@@ -715,7 +729,7 @@ chatForm.addEventListener("submit", async event => {
   const content = chatQuestion.value.trim();
   if (!view || !chat || chat.active || chat.submitting || !content) return;
   const body = JSON.stringify({content, web_enabled: chatWeb.checked});
-  if (chat.retry?.body !== body) chat.retry = {body, key: crypto.randomUUID()};
+  if (chat.retry?.body !== body) chat.retry = {body, key: requestKey()};
   chat.submitting = true;
   updateChatControls(chat);
   const signal = view.controller.signal;
@@ -988,7 +1002,7 @@ async function loadFrames(view: View, capture?: CapturedFrame) {
           method: "POST", body: JSON.stringify({version_id: version, kind}), signal: view.controller.signal,
         }),
         retry: id => json("/tasks/" + id + "/retry", view.token, {
-          method: "POST", headers: {"Idempotency-Key": crypto.randomUUID()}, signal: view.controller.signal,
+          method: "POST", headers: {"Idempotency-Key": requestKey()}, signal: view.controller.signal,
         }),
         active, statusText: status => statuses[status] ?? status, errorText: errorMessage,
       }));
@@ -1151,6 +1165,7 @@ async function loadNote(view: View) {
       }
     }
     notice("note-message", "");
+    if (noteBaseline.hidden) noteBaseline.open = true;
     noteBaseline.hidden = false;
     try {
       const draft = await json<NoteDraft>("/notes/"+documentNote.id, view.token, {signal: view.controller.signal});
@@ -1170,6 +1185,8 @@ function resetDraft() {
   noteEditor.open = false;
   noteBaseline.hidden = true;
   noteBaseline.open = false;
+  element("note-reading").hidden = true;
+  element("note-reading").replaceChildren();
   noteAnswers.hidden = true;
   noteAnswers.replaceChildren();
   element("draft-proposal").hidden = true;
@@ -1183,8 +1200,22 @@ function resetDraft() {
 function setDraft(view: View, note: NoteDraft, chapterID?: string) {
   const chapter = note.chapters.find(item => item.id === chapterID) ?? note.chapters[0];
   if (!chapter) return;
-  if (!view.editor) noteEditor.open = true;
   view.editor = {note, chapter: chapter.id, changes: new Map(), busy: false};
+  const reading = element("note-reading");
+  reading.hidden = note.revision <= 1;
+  reading.replaceChildren();
+  if (note.revision > 1) {
+    noteBaseline.open = false;
+    for (const item of note.chapters) {
+      const section = document.createElement("section");
+      const title = document.createElement("h3");
+      const text = document.createElement("p");
+      title.textContent = item.title;
+      text.textContent = item.body_markdown;
+      section.append(title, text);
+      reading.append(section);
+    }
+  }
   draftTitle.value = note.title;
   draftChapter.replaceChildren(...note.chapters.map(item => new Option(item.title, item.id)));
   draftChapter.value = chapter.id;
@@ -1302,7 +1333,7 @@ function previewDraft(kind: "rewrite_selection" | "regenerate_chapter") {
   if (kind === "rewrite_selection" && !offsets) return;
   void changeDraft(async (view, editor, signal) => {
     const body = JSON.stringify({kind, chapter_id: editor.chapter, revision: editor.note.revision, instruction: draftInstruction.value, ...offsets});
-    if (editor.retry?.body !== body) editor.retry = {body, key: crypto.randomUUID()};
+    if (editor.retry?.body !== body) editor.retry = {body, key: requestKey()};
     const base = "/notes/"+editor.note.id+"/proposals";
     let proposal = await json<NoteProposal>(base, view.token, {
       method: "POST", signal, headers: {"Idempotency-Key": editor.retry.key}, body,
@@ -1380,7 +1411,13 @@ bindAuthForm({
 async function transferUpload(file: File, upload: UploadGrant, signal: AbortSignal) {
   const target = new URL(upload.upload_url, location.origin);
   if (target.pathname !== "/api/v1/upload-data/" + upload.id) throw new ApiError(400, "上传地址无效。");
-  const response = await fetch(target.pathname + target.search, {method: "PUT", headers: upload.headers, body: file, signal});
+  let response: Response;
+  try {
+    response = await fetch(target.pathname + target.search, {method: "PUT", headers: upload.headers, body: file, signal});
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw new ApiError(0, "传输中断。请确认原文件仍可读取，再重试上传。");
+  }
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     const code = data?.error?.code;
@@ -1389,6 +1426,86 @@ async function transferUpload(file: File, upload: UploadGrant, signal: AbortSign
     throw new ApiError(response.status, message);
   }
 }
+
+const linkForm = element<HTMLFormElement>("link-import-form");
+const linkInput = element<HTMLInputElement>("video-source-url");
+const linkSubmit = element<HTMLButtonElement>("import-link");
+const fileChoice = element<HTMLButtonElement>("choose-file");
+const linkChoice = element<HTMLButtonElement>("choose-link");
+const assetInput = element<HTMLInputElement>("asset-file");
+const uploadNote = element<HTMLInputElement>("upload-note");
+let linkBusy = false;
+let linkRetry: {body: string; key: string} | undefined;
+
+function chooseImport(source: "file" | "link") {
+  const viaLink = source === "link";
+  uploadForm.hidden = viaLink;
+  linkForm.hidden = !viaLink;
+  fileChoice.setAttribute("aria-pressed", String(!viaLink));
+  linkChoice.setAttribute("aria-pressed", String(viaLink));
+  if (viaLink) void checkLinkImport();
+}
+
+async function checkLinkImport() {
+  if (!token || linkBusy) return;
+  const signal = session.signal;
+  linkSubmit.disabled = true;
+  try {
+    const availability = await json<{enabled: boolean}>("/link-imports?limit=1", token, {signal});
+    if (signal.aborted || linkBusy) return;
+    linkSubmit.disabled = !availability.enabled;
+    notice("link-availability", availability.enabled ? "支持 B 站和 YouTube 公开单视频。" :
+      "当前部署未启用链接下载，可以上传本地文件。");
+  } catch (error) {
+    if (!signal.aborted) notice("link-availability", errorMessage(error), true);
+  }
+}
+
+fileChoice.addEventListener("click", () => chooseImport("file"));
+linkChoice.addEventListener("click", () => chooseImport("link"));
+assetInput.addEventListener("change", () => {
+  const files = Array.from(assetInput.files ?? []);
+  uploadNote.disabled = files.length > 0 && files.every(file => !file.name.toLowerCase().endsWith(".mp4"));
+});
+linkForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (linkBusy || !token || linkSubmit.disabled) return;
+  const form = new FormData(linkForm);
+  const options = form.getAll("option");
+  if (!options.length) {
+    notice("link-import-message", "请至少选择一种生成内容。", true);
+    return;
+  }
+  const body = JSON.stringify({url: linkInput.value.trim(), processing_options: options});
+  const signal = session.signal;
+  if (linkRetry?.body !== body) linkRetry = {body, key: requestKey()};
+  linkBusy = true;
+  linkSubmit.disabled = true;
+  notice("link-import-message", "正在获取并校验视频…");
+  try {
+    const entry = await json<LinkImport>("/link-imports", token, {
+      method: "POST", body, signal, headers: {"Idempotency-Key": linkRetry.key},
+    });
+    if (signal.aborted) return;
+    if (entry.status === "downloading") {
+      notice("link-import-message", "视频还在下载，可到「导入与处理」查看记录。");
+      return;
+    }
+    linkRetry = undefined;
+    if (entry.status === "succeeded" && entry.video_id) {
+      linkForm.reset();
+      notice("link-import-message", "");
+      navigate(entry.video_id);
+      return;
+    }
+    notice("link-import-message", entry.error_code ? linkErrorText(entry.error_code) : "视频暂未导入。", true);
+  } catch (error) {
+    if (!signal.aborted) notice("link-import-message", errorMessage(error), true);
+  } finally {
+    linkBusy = false;
+    if (!signal.aborted) linkSubmit.disabled = false;
+  }
+});
 
 const uploadTypes: Record<string, string> = {mp4: "video/mp4", srt: "application/x-subrip", vtt: "text/vtt"};
 
@@ -1427,7 +1544,7 @@ uploadForm.addEventListener("submit", async event => {
   }
   const post = (body: object): RequestInit => ({
     method: "POST", body: JSON.stringify(body), signal,
-    headers: {"Idempotency-Key": crypto.randomUUID()},
+    headers: {"Idempotency-Key": requestKey()},
   });
   setFormBusy(uploadForm, true);
   let batchID = "";
@@ -1436,13 +1553,23 @@ uploadForm.addEventListener("submit", async event => {
     for (const [index, file] of files.entries()) {
       uploadStep("正在准备文件 " + (index + 1) + " / " + files.length + "…", Math.round((index / files.length) * 30));
       const suffix = file.name.split(".").pop()!.toLowerCase();
-      const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-      const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      let sha256: string;
+      try {
+        sha256 = await fileSHA256(file, signal, bytes => {
+          uploadStep("正在读取文件 " + (index + 1) + " / " + files.length + "…",
+            Math.round((index + bytes / file.size) / files.length * 30));
+        });
+      } catch (error) {
+        if (signal.aborted) throw error;
+        throw new ApiError(0, "无法读取「" + file.name + "」。请将文件保存到本地后重新选择。");
+      }
       const upload = await json<UploadGrant>("/uploads", bearer,
         post({filename: file.name, content_type: uploadTypes[suffix], size_bytes: file.size, sha256}));
       const title = (files.length === 1 ? String(form.get("title") ?? "").trim() : "") || file.name;
+      const plainOptions = options.filter(option => option !== "illustrated_note");
       prepared.push({file, upload, selection: {
-        upload_id: upload.id, title, source_kind: suffix === "mp4" ? "video" : "subtitle", processing_options: options,
+        upload_id: upload.id, title, source_kind: suffix === "mp4" ? "video" : "subtitle",
+        processing_options: suffix === "mp4" ? options : plainOptions.length ? plainOptions : ["chapters"],
       }});
     }
     if (videoIDPattern.test(collection)) {
@@ -1464,6 +1591,7 @@ uploadForm.addEventListener("submit", async event => {
       navigate(video.id);
     }
     uploadForm.reset();
+    uploadNote.disabled = false;
     element<HTMLDetailsElement>("upload-panel").open = false;
     notice("upload-message", "");
   } catch (error) {

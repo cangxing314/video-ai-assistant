@@ -493,7 +493,7 @@ def main():
     for suffix, name, tag, schema, description in (
         ('/import-batches', 'listImportBatches', 'imports', 'ImportBatchSummaryPage', 'Read recent owned import batches.'),
         ('/tasks', 'listTaskHistory', 'tasks', 'HistoryTaskPage', 'Read owned processing stages, newest first.'),
-        ('/link-imports', 'listLinkImports', 'imports', 'LinkImportPage', 'Read persisted Bilibili import outcomes.'),
+        ('/link-imports', 'listLinkImports', 'imports', 'LinkImportPage', 'Read persisted video link import outcomes.'),
         ('/uploads/{upload_id}', 'resumeUpload', 'imports', 'Upload', 'Read the existing grant for an unexpired, unconfirmed upload.'),
         ('/tasks/{task_id}/attempts', 'getTaskAttemptHistory', 'tasks', 'TaskAttemptHistory', 'Read earlier attempts of an accessible stage, newest first.'),
     ):
@@ -508,7 +508,7 @@ def main():
         {'name': 'status', 'in': 'query', 'schema': schemas['Task']['properties']['status']},
     ])
     link = operation('/api/v1/link-imports', 'post', 'importBilibiliVideo', 'imports', 'LinkImport', 'LinkImportCreate',
-                     202, idempotent=True, description='Try one Bilibili video and persist the download or validation outcome.')
+                     202, idempotent=True, description='Import a public Bilibili or YouTube video and persist the outcome.')
     link['responses']['202']['headers'] = no_store
     note_path = '/api/v1/notes/{note_id}'
     for path, operations in paths.items():

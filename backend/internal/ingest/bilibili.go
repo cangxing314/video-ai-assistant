@@ -33,7 +33,7 @@ type ytDLP struct {
 	ffmpeg string
 }
 
-func NewBilibiliDownloader(binary, ffmpeg string) LinkDownloader {
+func NewVideoLinkDownloader(binary, ffmpeg string) LinkDownloader {
 	if strings.TrimSpace(binary) == "" {
 		return nil
 	}
@@ -41,6 +41,40 @@ func NewBilibiliDownloader(binary, ffmpeg string) LinkDownloader {
 }
 
 var bilibiliPath = regexp.MustCompile(`^/video/(BV[a-zA-Z0-9]{10}|av[1-9][0-9]{0,18})/?$`)
+var youtubeID = regexp.MustCompile(`^[a-zA-Z0-9_-]{11}$`)
+
+func videoLink(input string) (canonical, title, platform string, err error) {
+	input = strings.TrimSpace(input)
+	u, err := url.Parse(input)
+	if err != nil || len(input) > 2048 || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", "", "", InvalidInput("请输入 B 站或 YouTube 的公开单视频链接。")
+	}
+	switch strings.ToLower(u.Host) {
+	case "www.bilibili.com", "bilibili.com":
+		canonical, title, err = bilibiliURL(input)
+		return canonical, title, "bilibili", err
+	case "www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be":
+		query, queryErr := url.ParseQuery(u.RawQuery)
+		if queryErr != nil || len(query["v"]) > 1 {
+			return "", "", "", InvalidInput("YouTube 视频链接无效。")
+		}
+		var id string
+		switch {
+		case strings.EqualFold(u.Host, "youtu.be"):
+			id = strings.TrimPrefix(u.EscapedPath(), "/")
+		case u.Path == "/watch":
+			id = query.Get("v")
+		case strings.HasPrefix(u.EscapedPath(), "/shorts/"):
+			id = strings.TrimPrefix(u.EscapedPath(), "/shorts/")
+		}
+		if !youtubeID.MatchString(id) {
+			return "", "", "", InvalidInput("请输入 YouTube 的单个视频或 Shorts 链接。")
+		}
+		return "https://www.youtube.com/watch?v=" + id, id, "youtube", nil
+	default:
+		return "", "", "", InvalidInput("目前支持 B 站和 YouTube 的公开单视频链接。其他来源可上传本地文件。")
+	}
+}
 
 func bilibiliURL(input string) (string, string, error) {
 	input = strings.TrimSpace(input)
@@ -69,9 +103,13 @@ func bilibiliURL(input string) (string, string, error) {
 }
 
 func (d ytDLP) Download(ctx context.Context, source, target string, maxBytes, maxDurationMS int64) (string, error) {
+	source, _, platform, err := videoLink(source)
+	if err != nil {
+		return "", err
+	}
 	args := []string{
 		"--ignore-config", "--no-plugin-dirs", "--no-cache-dir", "--no-cookies", "--no-cookies-from-browser",
-		"--use-extractors", "^bilibili$", "--no-playlist", "--playlist-items", "1",
+		"--use-extractors", "^" + platform + "$", "--no-playlist", "--playlist-items", "1",
 		"--quiet", "--no-progress", "--socket-timeout", "10", "--retries", "0", "--fragment-retries", "0",
 		"--max-filesize", strconv.FormatInt(maxBytes, 10),
 		"--match-filters", fmt.Sprintf("duration <= %.3f", float64(maxDurationMS)/1000),
@@ -81,11 +119,16 @@ func (d ytDLP) Download(ctx context.Context, source, target string, maxBytes, ma
 	if location, err := exec.LookPath(d.ffmpeg); err == nil {
 		args = append(args, "--ffmpeg-location", location)
 	}
+	if platform == "youtube" {
+		if node, err := exec.LookPath("node"); err == nil {
+			args = append(args, "--js-runtimes", "node:"+node)
+		}
+	}
 	command := exec.CommandContext(ctx, d.binary, append(args, "--", source)...)
 	command.WaitDelay = 2 * time.Second
 	var stdout, stderr downloaderOutput
 	command.Stdout, command.Stderr = &stdout, &stderr
-	err := command.Run()
+	err = command.Run()
 	if err != nil {
 		return "", classifyDownload(ctx, err, stderr.buffer.String())
 	}

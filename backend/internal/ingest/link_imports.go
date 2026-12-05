@@ -52,8 +52,8 @@ func (r *Repository) linkImports(ctx context.Context, owner string) *gorm.DB {
 		Where("l.owner_id = ?", owner)
 }
 
-func (s *Service) ImportBilibili(ctx context.Context, owner, key string, input LinkImportInput) (LinkImport, error) {
-	source, fallback, err := bilibiliURL(input.URL)
+func (s *Service) ImportVideoLink(ctx context.Context, owner, key string, input LinkImportInput) (LinkImport, error) {
+	source, fallback, platform, err := videoLink(input.URL)
 	if err != nil {
 		return LinkImport{}, err
 	}
@@ -61,7 +61,7 @@ func (s *Service) ImportBilibili(ctx context.Context, owner, key string, input L
 	if err != nil {
 		return LinkImport{}, err
 	}
-	request, err := requestAction("imports.bilibili", key, LinkImportInput{URL: source, ProcessingOptions: options})
+	request, err := requestAction("imports."+platform, key, LinkImportInput{URL: source, ProcessingOptions: options})
 	if err != nil {
 		return LinkImport{}, err
 	}

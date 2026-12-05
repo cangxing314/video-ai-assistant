@@ -22,7 +22,7 @@ type Config struct {
 	StorageDir             string
 	ProbeBinary            string
 	FFmpegBinary           string
-	BilibiliDownloader     string
+	VideoLinkDownloader    string
 	MaxVideoBytes          int64
 	MaxVideoDurationMS     int64
 	RedisAddress           string
@@ -120,7 +120,7 @@ func loadConfig(get func(string) string, migrationOnly bool) (Config, error) {
 		StorageDir:             withDefault(get("ASSET_STORAGE_DIR"), "../.local/assets"),
 		ProbeBinary:            withDefault(get("FFPROBE_PATH"), "ffprobe"),
 		FFmpegBinary:           withDefault(get("FFMPEG_PATH"), "ffmpeg"),
-		BilibiliDownloader:     strings.TrimSpace(get("BILIBILI_YTDLP_PATH")),
+		VideoLinkDownloader:    withDefault(get("VIDEO_YTDLP_PATH"), get("BILIBILI_YTDLP_PATH")),
 		MaxVideoBytes:          maxBytes,
 		MaxVideoDurationMS:     maxDuration,
 		RedisAddress:           net.JoinHostPort(withDefault(get("REDIS_HOST"), "127.0.0.1"), redisPort),

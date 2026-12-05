@@ -34,6 +34,7 @@ func TestWorkspaceServesOnlyPublicAssets(t *testing.T) {
 		"coast.webp":                   {Data: []byte("RIFF\x04\x00\x00\x00WEBP")},
 		"dist/app.js":                  {Data: []byte("export {}")},
 		"dist/auth.js":                 {Data: []byte("export {}")},
+		"dist/upload.js":               {Data: []byte("export {}")},
 		"dist/transcript.js":           {Data: []byte("export {}")},
 		"dist/protocol.js":             {Data: []byte("export {}")},
 		"dist/collection-workspace.js": {Data: []byte("export {}")},
@@ -61,6 +62,7 @@ func TestWorkspaceServesOnlyPublicAssets(t *testing.T) {
 		t.Fatal("workspace cover must be served as a WebP image")
 	}
 	wantStatus(t, request(handler, "GET", "/workspace/auth.js", "", "", nil), 200)
+	wantStatus(t, request(handler, "GET", "/workspace/upload.js", "", "", nil), 200)
 	wantStatus(t, request(handler, "GET", "/workspace/transcript.js", "", "", nil), 200)
 	wantStatus(t, request(handler, "GET", "/workspace/protocol.js", "", "", nil), 200)
 	wantStatus(t, request(handler, "GET", "/workspace/collection-workspace.js", "", "", nil), 200)

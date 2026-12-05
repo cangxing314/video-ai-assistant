@@ -1,3 +1,5 @@
+import {requestKey} from "./protocol.js";
+
 import {workspaceLink} from "./collection-workspace.js";
 import {timeLabel} from "./protocol.js";
 
@@ -478,7 +480,7 @@ export function createEvaluationPage(deps: Dependencies) {
       try { input = parseEvaluationInput(await file.text(), String(form.get("materials") ?? "")); }
       catch (error) { say((error as Error).message, true); return; }
       const body = JSON.stringify({name: String(form.get("name") ?? "").trim(), ...input});
-      if (lastImport?.body !== body) lastImport = {body, key: crypto.randomUUID()};
+      if (lastImport?.body !== body) lastImport = {body, key: requestKey()};
       const dataset = await deps.json<Dataset>("/eval/datasets/import", state.token, {
         method: "POST", body, headers: {"Idempotency-Key": lastImport.key}, signal: state.controller.signal,
       });
@@ -500,7 +502,7 @@ export function createEvaluationPage(deps: Dependencies) {
       const ids: string[] = [];
       for (const route of selected === "all" ? Object.keys(modes) : [selected]) {
         const body = JSON.stringify({...options, agent_mode: route});
-        if (!creationKeys.has(body)) creationKeys.set(body, crypto.randomUUID());
+        if (!creationKeys.has(body)) creationKeys.set(body, requestKey());
         const experiment = await deps.json<Experiment>("/eval/experiments", state.token, {
           method: "POST", body, headers: {"Idempotency-Key": creationKeys.get(body)!}, signal: state.controller.signal,
         });

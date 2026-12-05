@@ -4,6 +4,11 @@ export interface EventFrame {
   data: string;
 }
 
+export function requestKey(): string {
+  const data = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(data, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<EventFrame> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
