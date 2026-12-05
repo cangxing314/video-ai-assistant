@@ -1,0 +1,17 @@
+**
+!backend/
+!backend/**
+!web/
+!web/package.json
+!web/package-lock.json
+!web/tsconfig.json
+!web/src/
+!web/src/**
+!web/index.html
+!web/styles.css
+!web/coast.webp
+!agent-service/
+!agent-service/app/
+!agent-service/app/**
+!requirements-dev.lock.txt
+**/__pycache__/
