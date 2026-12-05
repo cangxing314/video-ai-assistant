@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"videoassistant/backend/internal/observability"
 )
 
 const maxWAVBytes = 25_000_000
@@ -68,8 +70,9 @@ func NewClient(baseURL, apiKey, model string) (*Client, error) {
 	}, nil
 }
 
-func (client *Client) Transcribe(ctx context.Context, audio io.ReadSeeker) (Transcript, error) {
+func (client *Client) Transcribe(ctx context.Context, audio io.ReadSeeker) (_ Transcript, err error) {
 	if client.dashScope != nil {
+		defer func() { observability.ObserveModelCall(ctx, "asr", err) }()
 		return client.dashScope.Transcribe(ctx, audio)
 	}
 	if err := ctx.Err(); err != nil {
@@ -143,7 +146,7 @@ func (client *Client) emptyTranscript(pcmSize int64) Transcript {
 	return Transcript{Status: "no_speech", Model: client.model, DurationMS: duration, Segments: []Segment{}}
 }
 
-func (client *Client) transcribeWAV(ctx context.Context, wav, samples []byte) (Transcript, error) {
+func (client *Client) transcribeWAV(ctx context.Context, wav, samples []byte) (_ Transcript, err error) {
 	if err := ctx.Err(); err != nil {
 		return Transcript{}, err
 	}
@@ -164,6 +167,7 @@ func (client *Client) transcribeWAV(ctx context.Context, wav, samples []byte) (T
 	if client.apiKey != "" {
 		request.Header.Set("Authorization", "Bearer "+client.apiKey)
 	}
+	defer func() { observability.ObserveModelCall(ctx, "asr", err) }()
 	response, err := client.http.Do(request)
 	if err != nil {
 		return Transcript{}, fmt.Errorf("ASR request failed: %w", err)

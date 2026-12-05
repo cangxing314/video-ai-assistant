@@ -16,6 +16,7 @@ import (
 	"github.com/hibiken/asynq"
 
 	"videoassistant/backend/internal/frames"
+	"videoassistant/backend/internal/observability"
 	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/vision"
@@ -54,16 +55,31 @@ type Publisher interface {
 	Enqueue(context.Context, Delivery) error
 }
 
+type dispatchError struct {
+	Delivery
+	requestID *string
+	cause     error
+}
+
+func (e *dispatchError) Error() string { return e.cause.Error() }
+
+func (e *dispatchError) Unwrap() error { return e.cause }
+
 func DispatchOne(ctx context.Context, repo *Repository, publisher Publisher) (bool, error) {
 	event, err := repo.ClaimOutbox(ctx, 15*time.Second)
 	if err != nil || event == nil {
 		return false, err
 	}
-	allowed, err := repo.CurrentDelivery(ctx, event.Delivery)
+	started := time.Now()
+	defer func() { observability.ObserveAttempt("dispatch", time.Since(started), event.generation > 1) }()
+	allowed, requestID, err := repo.currentDelivery(ctx, event.Delivery)
 	if err == nil && allowed {
 		err = publisher.Enqueue(ctx, event.Delivery)
 	}
-	return true, errors.Join(err, repo.CompleteDispatch(ctx, *event, err == nil))
+	if err := errors.Join(err, repo.CompleteDispatch(ctx, *event, err == nil)); err != nil {
+		return true, &dispatchError{Delivery: event.Delivery, requestID: requestID, cause: err}
+	}
+	return true, nil
 }
 
 func RunMaintenance(ctx context.Context, repo *Repository, publisher Publisher, logger *slog.Logger) {
@@ -84,7 +100,12 @@ func RunMaintenance(ctx context.Context, repo *Repository, publisher Publisher, 
 			cancel()
 			if err != nil {
 				if ctx.Err() == nil {
-					logger.Warn("outbox dispatch deferred", "error", err.Error())
+					failed := logger
+					var dispatch *dispatchError
+					if errors.As(err, &dispatch) {
+						failed = failed.With("request_id", dispatch.requestID, "task_id", dispatch.TaskID, "event_id", dispatch.EventID)
+					}
+					failed.Warn("outbox dispatch deferred", "error", err.Error())
 				}
 				break
 			}
@@ -145,11 +166,16 @@ func (w *Worker) ProcessTask(ctx context.Context, message *asynq.Task) error {
 	if err != nil || attempt == nil {
 		return err
 	}
+	started := time.Now()
+	defer func() { observability.ObserveAttempt(attempt.Stage, time.Since(started), attempt.Number > 1) }()
 	logger := w.logger.With("request_id", attempt.RequestID, "task_id", attempt.TaskID, "event_id", attempt.EventID,
 		"stage", attempt.Stage, "attempt_id", attempt.ID, "epoch", attempt.Epoch)
 	logger.Info("processing attempt started")
 	work, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if attempt.RequestID != nil {
+		work = observability.WithRequestID(work, *attempt.RequestID)
+	}
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -182,7 +208,7 @@ func (w *Worker) ProcessTask(ctx context.Context, message *asynq.Task) error {
 		return err
 	}
 	logger.Info("attempt recorded",
-		"worker_error_code", outcome.ErrorCode, "subtitle_cue_count", len(outcome.SubtitleCues))
+		"worker_error_code", outcome.ErrorCode, "duration_ms", time.Since(started).Milliseconds(), "subtitle_cue_count", len(outcome.SubtitleCues))
 	return nil
 }
 

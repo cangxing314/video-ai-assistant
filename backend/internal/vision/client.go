@@ -19,6 +19,7 @@ import (
 	"videoassistant/backend/internal/frames"
 	"videoassistant/backend/internal/idempotency"
 	"videoassistant/backend/internal/modelquota"
+	"videoassistant/backend/internal/observability"
 )
 
 type Kind string
@@ -96,7 +97,7 @@ func (c *Client) Analyze(ctx context.Context, kind Kind, image []byte, meter *mo
 	return result, err
 }
 
-func (c *Client) request(ctx context.Context, kind Kind, image []byte, outputTokens int, callID string) (Result, modelquota.Usage, error) {
+func (c *Client) request(ctx context.Context, kind Kind, image []byte, outputTokens int, callID string) (_ Result, _ modelquota.Usage, err error) {
 	instruction := "Describe only visible details in this single frame in Chinese. Mark uncertain observations as uncertain. Do not infer events outside the frame."
 	if kind == OCR {
 		instruction = "Transcribe only visible text in its original language and reading order. Use [?] for illegible parts and mark uncertainty. Use an empty string if no text is visible. Do not guess missing text."
@@ -137,6 +138,7 @@ func (c *Client) request(ctx context.Context, kind Kind, image []byte, outputTok
 	if c.key != "" {
 		request.Header.Set("Authorization", "Bearer "+c.key)
 	}
+	defer func() { observability.ObserveModelCall(ctx, "vision", err) }()
 	response, err := c.http.Do(request)
 	if err != nil {
 		return Result{}, modelquota.Usage{}, fmt.Errorf("%w: %w", ErrResponseUnknown, err)

@@ -25,6 +25,7 @@ import (
 	"videoassistant/backend/internal/indexing"
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/modelquota"
+	"videoassistant/backend/internal/observability"
 	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/tasks"
@@ -37,6 +38,7 @@ func main() {
 	role := flag.String("role", "all", "all, ingest, or dispatch")
 	flag.Parse()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	slog.SetDefault(logger)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, *envFile, *role, logger); err != nil {
@@ -68,6 +70,11 @@ func run(ctx context.Context, envFile, role string, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("verify database schema: %w", err)
 	}
+	closeMetrics, err := observability.ServeMetrics(cfg.MetricsAddress, nil, logger)
+	if err != nil {
+		return err
+	}
+	defer closeMetrics()
 	db, err := gorm.Open(gormmysql.New(gormmysql.Config{Conn: sqlDB}), &gorm.Config{
 		Logger: gormlog.Default.LogMode(gormlog.Silent),
 	})

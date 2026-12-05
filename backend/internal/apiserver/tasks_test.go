@@ -19,6 +19,7 @@ import (
 
 	"videoassistant/backend/internal/collections"
 	"videoassistant/backend/internal/ingest"
+	"videoassistant/backend/internal/observability"
 	"videoassistant/backend/internal/tasks"
 )
 
@@ -54,6 +55,12 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 	_ = offline.Close()
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM outbox_events WHERE status = 'pending' AND attempt_count = 1")
 	wantTaskStatus(t, handler, taskURL, token, "queued")
+	metrics := observability.MetricsHandler(db, logger)
+	queued := request(metrics, "GET", "/metrics", "", "", nil)
+	wantStatus(t, queued, http.StatusOK)
+	if !strings.Contains(queued.Body.String(), "video_queue_waiting{queue=\"dispatch\"} 1\n") {
+		t.Fatalf("missing pending dispatch in metrics: %s", queued.Body)
+	}
 	trace.Info("redis connection refused", "outbox_status", "pending", "dispatch_attempt", 1)
 
 	options := redisOptions("127.0.0.1:" + port)
@@ -134,6 +141,12 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 		t.Fatalf("a redelivery must not start a completed task: %+v, %v", duplicate, err)
 	}
 	worker.Shutdown()
+	recovered := request(metrics, "GET", "/metrics", "", "", nil)
+	wantStatus(t, recovered, http.StatusOK)
+	if !strings.Contains(recovered.Body.String(), "video_queue_waiting{queue=\"dispatch\"} 0\n") ||
+		!strings.Contains(recovered.Body.String(), "video_stage_retries_total{stage=\"dispatch\"} ") {
+		t.Fatalf("missing recovered dispatch metrics: %s", recovered.Body)
+	}
 	trace.Info("finished task rejected a duplicate delivery", "attempt_count", 1, "artifact_count", 1, "segment_count", 1)
 	var events []json.RawMessage
 	for _, line := range bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n")) {

@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -168,11 +169,14 @@ func (r *Repository) recoverDeliveries(ctx context.Context) error {
 	return nil
 }
 
-func (r *Repository) CurrentDelivery(ctx context.Context, delivery Delivery) (bool, error) {
-	var total int64
-	err := r.db.WithContext(ctx).Table("processing_tasks").
-		Where("id = ? AND dispatch_id = ? AND status = 'queued'", delivery.TaskID, delivery.EventID).Count(&total).Error
-	return total == 1, err
+func (r *Repository) currentDelivery(ctx context.Context, delivery Delivery) (bool, *string, error) {
+	var task struct{ RequestID *string }
+	err := r.db.WithContext(ctx).Table("processing_tasks").Select("request_id").
+		Where("id = ? AND dispatch_id = ? AND status = 'queued'", delivery.TaskID, delivery.EventID).Take(&task).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil, nil
+	}
+	return err == nil, task.RequestID, err
 }
 
 type OutboxClaim struct {

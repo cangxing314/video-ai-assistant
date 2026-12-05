@@ -64,6 +64,7 @@ type Attempt struct {
 	ID           string
 	Stage        string
 	Epoch        uint64
+	Number       uint64
 	OwnerID      string
 	VersionID    string
 	InputKey     string
@@ -203,7 +204,7 @@ func (r *Repository) Claim(ctx context.Context, delivery Delivery, lease time.Du
 		if task.CancelRequested || source.DeletedAt != nil {
 			return changeStatus(tx, task, "cancelled", "", map[string]any{"cancel_requested": true})
 		}
-		attempt := Attempt{Delivery: delivery, ID: uuid.NewString(), Stage: task.Stage, Epoch: task.ExecutionEpoch + 1,
+		attempt := Attempt{Delivery: delivery, ID: uuid.NewString(), Stage: task.Stage, Epoch: task.ExecutionEpoch + 1, Number: task.AttemptCount + 1,
 			OwnerID: task.OwnerID, VersionID: task.VersionID, SourceKey: source.SourceKey, ContentType: source.ContentType, Digest: source.Digest, Size: source.Size,
 			DurationMS: source.DurationMS, RequestID: task.RequestID}
 		if task.Stage == StageSummary || task.Stage == StageFrameAnalysis || isIndexStage(task.Stage) {
@@ -217,13 +218,13 @@ func (r *Repository) Claim(ctx context.Context, delivery Delivery, lease time.Du
 			}
 		}
 		if err := changeStatus(tx, task, "running", "", map[string]any{
-			"attempt_count": task.AttemptCount + 1, "execution_epoch": attempt.Epoch,
+			"attempt_count": attempt.Number, "execution_epoch": attempt.Epoch,
 			"lease_expires_at": now.Add(lease), "next_retry_at": nil,
 		}); err != nil {
 			return err
 		}
 		if err := tx.Table("task_attempts").Create(map[string]any{
-			"id": attempt.ID, "task_id": task.ID, "attempt_no": task.AttemptCount + 1,
+			"id": attempt.ID, "task_id": task.ID, "attempt_no": attempt.Number,
 			"execution_epoch": attempt.Epoch, "status": "running", "heartbeat_at": now,
 		}).Error; err != nil {
 			return err

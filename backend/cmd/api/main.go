@@ -33,6 +33,7 @@ import (
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/modelquota"
 	"videoassistant/backend/internal/notes"
+	"videoassistant/backend/internal/observability"
 	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/tasks"
@@ -48,6 +49,7 @@ func main() {
 	checkSchema := flag.Bool("check-schema", false, "verify schema compatibility and exit")
 	flag.Parse()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	slog.SetDefault(logger)
 	if *migrationOnly && *checkSchema {
 		logger.Error("choose either -migrate-only or -check-schema")
 		os.Exit(2)
@@ -96,6 +98,11 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly, checkSchema
 		logger.Info("database schema verified")
 		return nil
 	}
+	closeMetrics, err := observability.ServeMetrics(cfg.MetricsAddress, sqlDB, logger)
+	if err != nil {
+		return err
+	}
+	defer closeMetrics()
 	db, err := gorm.Open(gormmysql.New(gormmysql.Config{Conn: sqlDB}), &gorm.Config{
 		Logger: gormlog.Default.LogMode(gormlog.Silent),
 	})

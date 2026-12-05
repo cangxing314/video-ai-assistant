@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"videoassistant/backend/internal/modelquota"
+	"videoassistant/backend/internal/observability"
 )
 
 const maxResponseBytes = 1 << 20
@@ -57,7 +58,7 @@ func (client *Client) Embed(ctx context.Context, text string) (Result, error) {
 	return client.EmbedWithRequestID(ctx, text, "")
 }
 
-func (client *Client) EmbedWithRequestID(ctx context.Context, text, callID string) (Result, error) {
+func (client *Client) EmbedWithRequestID(ctx context.Context, text, callID string) (_ Result, err error) {
 	if strings.TrimSpace(text) == "" || !utf8.ValidString(text) {
 		return Result{}, errors.New("embedding input must be nonempty UTF-8 text")
 	}
@@ -80,6 +81,7 @@ func (client *Client) EmbedWithRequestID(ctx context.Context, text, callID strin
 	if client.apiKey != "" {
 		request.Header.Set("Authorization", "Bearer "+client.apiKey)
 	}
+	defer func() { observability.ObserveModelCall(ctx, "embedding", err) }()
 	response, err := client.http.Do(request)
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: embedding request failed: %w", ErrResponseUnknown, err)
