@@ -138,7 +138,7 @@ func (s *Service) hashSlot(ctx context.Context) (func(), error) {
 func credentials(account, password string) (string, [sha256.Size]byte, error) {
 	account = strings.TrimSpace(account)
 	accountLength, passwordLength := utf8.RuneCountInString(account), utf8.RuneCountInString(password)
-	if accountLength < 3 || accountLength > 191 || passwordLength < 12 || passwordLength > 128 {
+	if accountLength < 3 || accountLength > 191 || passwordLength < 8 || passwordLength > 128 {
 		return "", [sha256.Size]byte{}, ErrInvalidCredentials
 	}
 	// The fixed-length input lets bcrypt cover all bytes of long UTF-8 passwords.

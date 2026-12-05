@@ -31,7 +31,7 @@ BATCH_LIMIT = 10
 
 schemas = {
     'Error': obj({'request_id': TEXT, 'error': obj({'code': TEXT, 'message': TEXT, 'details': {'type': 'object'}}, ['code', 'message'])}, ['request_id', 'error']),
-    'Credentials': obj({'account': {'type': 'string', 'minLength': 3, 'maxLength': 191}, 'password': {'type': 'string', 'minLength': 12, 'maxLength': 128}}, ['account', 'password']),
+    'Credentials': obj({'account': {'type': 'string', 'minLength': 3, 'maxLength': 191}, 'password': {'type': 'string', 'minLength': 8, 'maxLength': 128}}, ['account', 'password']),
     'Token': obj({'access_token': TEXT, 'token_type': {'const': 'Bearer'}, 'expires_in': {'type': 'integer', 'minimum': 1}}, ['access_token', 'token_type', 'expires_in']),
     'User': obj({'id': ID, 'account': TEXT}, ['id', 'account']),
     'UploadRequest': obj({'filename': TITLE, 'content_type': {'enum': ['video/mp4', 'application/x-subrip', 'text/vtt']}, 'size_bytes': {'type': 'integer', 'minimum': 1, 'maximum': 524288000}, 'sha256': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}}, ['filename', 'content_type', 'size_bytes', 'sha256']),
@@ -203,7 +203,7 @@ schemas = {
     'ProductState': obj({
         'status': {'enum': ['available', 'pending', 'waiting', 'queued', 'running', 'retry_wait',
                             'cancel_requested', 'failed', 'cancelled', 'unavailable', 'not_selected', 'planned', 'stale']},
-        'reason': TEXT, 'task_id': ID,
+        'reason': TEXT, 'dependency_reason': TEXT, 'task_id': ID,
     }, ['status']),
     'PlannedStage': obj({
         'stage': TEXT,

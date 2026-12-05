@@ -9,43 +9,62 @@
   <script type="module" src="/workspace/app.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
   <header class="topbar">
     <div class="shell topbar-inner">
       <a class="brand" href="/"><span class="brand-icon" aria-hidden="true"></span> 视频助手</a>
       <nav id="workspace-nav" class="actions" aria-label="工作区导航" hidden>
-        <a id="media-nav" href="/">素材</a>
-        <a id="tasks-nav" href="/?view=tasks">任务管理</a>
-        <a id="evaluation-nav" href="/?view=evaluation">评测</a>
+        <a id="media-nav" href="/">素材工作区</a>
+        <a id="tasks-nav" href="/?view=tasks">导入与处理</a>
+        <a id="evaluation-nav" href="/?view=evaluation">问答评测</a>
       </nav>
       <button id="sign-out" class="secondary" type="button" hidden>退出登录</button>
     </div>
   </header>
-  <main class="shell">
-    <section id="auth" class="card auth-card">
-      <h1>素材工作区</h1>
-      <form id="auth-form">
-        <label for="account">账号</label>
-        <input id="account" name="account" maxlength="80" autocomplete="username" required>
-        <label for="password">密码</label>
-        <input id="password" name="password" type="password" minlength="8" autocomplete="current-password" required>
-        <div class="actions">
-          <button type="submit" value="login">登录</button>
-          <button class="secondary" type="submit" value="register">注册并登录</button>
+  <main id="main" class="shell" tabindex="-1">
+    <section id="auth" class="auth-card" aria-labelledby="auth-heading">
+      <div class="auth-cover">
+        <img class="cover-image" src="/workspace/coast.webp" alt="" fetchpriority="high">
+        <div class="viewfinder" aria-hidden="true"></div>
+        <div class="cover-caption">
+          <p class="cover-title">素材工作区</p>
+          <p class="cover-description">回看视频，检索字幕，整理图文笔记。</p>
+          <div class="film-ruler" aria-hidden="true"></div>
         </div>
-      </form>
-      <p id="auth-message" class="notice" role="status"></p>
+      </div>
+      <div class="auth-content">
+        <h1 id="auth-heading">登录工作区</h1>
+        <p id="auth-intro" class="auth-intro">使用你的账号访问素材与笔记。</p>
+        <form id="auth-form" method="post" novalidate>
+          <div class="auth-field">
+            <label for="account">账号</label>
+            <input id="account" name="account" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="auth-message" placeholder="输入账号" required>
+          </div>
+          <div class="auth-field">
+            <label for="password">密码</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" aria-describedby="auth-message" placeholder="输入密码" required>
+          </div>
+          <button id="auth-submit" type="submit" disabled>登录</button>
+        </form>
+        <p id="auth-message" class="notice" role="status">正在加载登录表单…</p>
+        <div class="auth-switch"><span id="auth-switch-prompt">首次使用？</span><button id="auth-mode" type="button" disabled>创建账号</button></div>
+      </div>
     </section>
 
     <section id="library" hidden>
-      <section id="evaluation-page" hidden>
-        <div class="workspace-heading">
-          <h1>评测</h1>
+      <section id="evaluation-page" aria-labelledby="evaluation-heading" aria-describedby="evaluation-purpose" hidden>
+        <div class="workspace-heading page-heading">
+          <div>
+            <h1 id="evaluation-heading">问答评测</h1>
+            <p id="evaluation-purpose">开发和测试人员可以用同一组视频问题，对比不同问答方式的回答质量、耗时和模型用量。</p>
+          </div>
           <button id="evaluation-refresh" class="secondary" type="button">刷新结果</button>
         </div>
         <p id="evaluation-message" class="notice" role="status"></p>
         <div class="task-grid">
           <section class="card panel" aria-labelledby="dataset-heading">
             <h2 id="dataset-heading">导入用例集</h2>
+            <p class="panel-help">上传测试问题，将用例中的素材别名关联到工作区视频。</p>
             <form id="evaluation-import">
               <label for="evaluation-dataset-name">名称</label>
               <input id="evaluation-dataset-name" name="name" maxlength="191" required>
@@ -58,6 +77,7 @@
           </section>
           <section class="card panel" aria-labelledby="experiment-heading">
             <h2 id="experiment-heading">创建实验</h2>
+            <p class="panel-help">选择已导入的用例和执行路线，运行后在实验记录中查看回答和评分。</p>
             <form id="evaluation-create">
               <label for="evaluation-dataset">用例集版本</label>
               <select id="evaluation-dataset" name="dataset" required></select>
@@ -93,15 +113,20 @@
         </section>
         <section id="evaluation-report" class="card panel task-links" aria-label="逐例报告" hidden></section>
       </section>
-      <section id="task-center" hidden>
-        <div class="workspace-heading">
-          <h1>任务管理</h1>
+      <section id="task-center" aria-labelledby="task-heading" aria-describedby="task-purpose" hidden>
+        <div class="workspace-heading page-heading">
+          <div>
+            <h1 id="task-heading">导入与处理</h1>
+            <p id="task-purpose">查看素材上传和后台处理进度，找到失败的步骤并重试。</p>
+          </div>
           <button id="history-refresh" class="secondary" type="button">刷新</button>
         </div>
         <p id="history-message" class="notice" role="status"></p>
         <div class="task-grid">
           <section class="card panel" aria-labelledby="batches-heading">
             <h2 id="batches-heading">导入批次</h2>
+            <p class="panel-help">查看每批文件的上传结果。上传中断时，可在批次详情里补传原文件。</p>
+            <a class="task-import-link" href="/#upload-panel">导入本地文件</a>
             <ul id="batch-history" class="task-list"></ul>
             <button id="batch-history-more" class="secondary" type="button" hidden>更早的批次</button>
             <div id="batch-details" hidden></div>
@@ -118,6 +143,7 @@
                 <option value="cancelled">已取消</option>
               </select>
             </div>
+            <p class="panel-help">按状态筛选章节、笔记等生成任务，展开「尝试记录」可查看每次处理的结果。</p>
             <ul id="processing-history" class="task-list"></ul>
             <button id="processing-history-more" class="secondary" type="button" hidden>更早的阶段</button>
           </section>
@@ -143,16 +169,20 @@
         </section>
       </section>
       <div id="media-workspace">
-      <div class="card access">
-        <form id="open-form">
+      <header class="library-cover">
+        <h1>素材工作区</h1>
+        <p>导入视频和字幕，按合集整理素材。</p>
+      </header>
+      <div class="access">
+        <form id="open-form" class="card access-card">
           <label for="video-id">打开已有素材</label>
           <div class="field-row">
             <input id="video-id" name="video" placeholder="素材 ID" required>
             <button class="secondary" type="submit">打开</button>
           </div>
         </form>
-        <details id="upload-panel">
-          <summary>导入素材</summary>
+        <details id="upload-panel" class="card access-card">
+          <summary><span class="upload-mark" aria-hidden="true">↑</span><span>导入素材<small>视频文件或独立字幕</small></span></summary>
           <form id="upload-form">
             <label for="asset-file">MP4、SRT 或 WebVTT（可多选）</label>
             <input id="asset-file" name="file" type="file" accept=".mp4,.srt,.vtt" multiple required>
@@ -320,6 +350,14 @@
                 <button class="secondary" type="submit">搜索</button>
               </form>
               <p id="transcript-message" class="notice" role="status"></p>
+              <div id="transcript-recovery" hidden>
+                <p>已有 SRT 或 VTT 字幕？可将它导入为独立素材，用时间戳搜索文字。若要在同一素材中回看画面，请导入带内嵌文字字幕的 MP4。</p>
+                <details id="transcript-asr-setup" hidden>
+                  <summary>如何启用语音转写</summary>
+                  <p>在项目的 .env 中设置 <code>ASR_MODEL_BASE_URL</code> 和 <code>ASR_MODEL_NAME</code>，按服务要求填写 <code>ASR_MODEL_API_KEY</code>。重启后台 Worker 后重新导入视频。</p>
+                </details>
+                <a href="/#upload-panel">导入字幕或带字幕的视频</a>
+              </div>
               <ol id="transcript" class="timeline transcript"></ol>
               <button id="next-page" class="secondary" type="button" hidden>加载更多</button>
             </section>

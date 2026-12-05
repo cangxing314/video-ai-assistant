@@ -1,4 +1,6 @@
 import {readEvents, seekTime, timeLabel} from "./protocol.js";
+import {canImportTranscript, transcriptReason, type TranscriptState} from "./transcript.js";
+import {authResponseMessage, bindAuthForm, type AuthInput} from "./auth.js";
 import {frameAnalysisControls, type FrameAnalysis} from "./frame-analysis.js";
 import {canRequestQAIndex, chatActive, chatSections, type ChatRun} from "./chat.js";
 import {noteSelection, replaceDraftChapters, type NoteDraft, type NoteProposal} from "./note-editor.js";
@@ -6,7 +8,7 @@ import {evidenceLocation, renderCollection, workspaceLink, type Collection, type
 import {createTaskCenter, type Batch, type UploadGrant} from "./task-center.js";
 import {createEvaluationPage} from "./evaluation.js";
 
-type Product = {status: string; reason?: string};
+type Product = TranscriptState;
 type Video = {
   id: string; title: string; duration_ms?: number;
   transcript?: {version_id: string; segment_count: number; source?: string};
@@ -136,12 +138,10 @@ const reasons: Record<string, string> = {
   video_required: "需要关联视频", transcript_pending: "等待文字稿", transcript_required: "需要可用文字稿",
   chapters_pending: "等待章节", chapters_required: "需要可用章节",
   visual_evidence_pending: "等待章节选图", visual_evidence_required: "需要可用的章节画面",
-  summary_model_not_configured: "未配置摘要模型", no_speech: "未检测到有效语音",
+  summary_model_not_configured: "未配置摘要模型",
   index_provider_not_configured: "未配置问答索引模型",
   INDEX_CONFIGURATION_CHANGED: "索引配置已变更，可重新生成",
   INDEX_BUILD_FAILED: "索引构建失败", INDEX_VERIFICATION_FAILED: "索引核验失败",
-  no_audio_track: "原视频没有音轨", asr_not_configured: "未配置语音转写",
-  no_subtitle: "原素材没有可用字幕",
 };
 const omittedImages: Record<string, string> = {
   no_frame: "本章没有可用画面",
@@ -166,6 +166,7 @@ async function apiResponse(path: string, bearer: string, init: RequestInit): Pro
   if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   const response = await fetch("/api/v1" + path, {...init, headers, cache: "no-store"});
   if (response.ok) return response;
+  if (path === "/auth/login" || path === "/auth/register") throw new ApiError(response.status, authResponseMessage(response.status));
   if (response.status === 401 && bearer && bearer === token) showSession("", "登录已失效，请重新登录。");
   const body = await response.json().catch(() => null);
   const explanation = ({
@@ -588,7 +589,13 @@ function product(view: View, name: string): Product {
 
 function describe(state: Product): string {
   const status = statuses[state.status] ?? state.status;
-  return state.reason ? status + " · " + (reasons[state.reason] ?? state.reason) : status;
+  return state.reason ? status + " · " + productReason(state) : status;
+}
+
+function productReason(state: Product): string {
+  const label = (code: string) => transcriptReason(code) ?? reasons[code] ?? code;
+  const reason = state.reason ? label(state.reason) : "";
+  return state.dependency_reason ? reason + "（" + label(state.dependency_reason) + "）" : reason;
 }
 
 function renderVideo(view: View, video: Video) {
@@ -651,6 +658,8 @@ function renderVideo(view: View, video: Video) {
   if (playable && !view.framesRequested) void loadFrames(view);
   const transcript = product(view, "transcript");
   const canSearch = transcript.status === "available";
+  element("transcript-recovery").hidden = !canImportTranscript(transcript);
+  element("transcript-asr-setup").hidden = transcript.reason !== "asr_not_configured";
   keyword.disabled = !canSearch;
   searchForm.querySelector("button")!.disabled = !canSearch;
   if (!canSearch) {
@@ -852,7 +861,7 @@ function renderProducts(view: View) {
     if (state.reason) {
       const reason = document.createElement("small");
       reason.className = "product-reason";
-      reason.textContent = reasons[state.reason] ?? state.reason;
+      reason.textContent = productReason(state);
       name.append(reason);
     }
     const badge = document.createElement("span");
@@ -1341,23 +1350,16 @@ function setFormBusy(form: HTMLFormElement, busy: boolean) {
   for (const button of form.querySelectorAll("button")) button.disabled = busy;
 }
 
-authForm.addEventListener("submit", async event => {
-  event.preventDefault();
-  const form = new FormData(authForm);
-  const body = JSON.stringify({account: form.get("account"), password: form.get("password")});
-  const init = {method: "POST", body, signal: session.signal};
-  setFormBusy(authForm, true);
-  notice("auth-message", "");
-  try {
-    if ((event.submitter as HTMLButtonElement | null)?.value === "register") await json("/auth/register", "", init);
-    const result = await json<{access_token: string}>("/auth/login", "", init);
-    authForm.reset();
-    showSession(result.access_token);
-  } catch (error) {
-    notice("auth-message", errorMessage(error), true);
-  } finally {
-    setFormBusy(authForm, false);
-  }
+function authRequest(input: AuthInput): RequestInit {
+  return {method: "POST", body: JSON.stringify(input), signal: session.signal};
+}
+bindAuthForm({
+  form: authForm, account: element("account"), password: element("password"), submit: element("auth-submit"),
+  switchMode: element("auth-mode"), heading: element("auth-heading"), intro: element("auth-intro"), prompt: element("auth-switch-prompt"),
+}, {
+  register: input => json("/auth/register", "", authRequest(input)),
+  login: async input => (await json<{access_token: string}>("/auth/login", "", authRequest(input))).access_token,
+  signedIn: showSession, notice: (message, error) => notice("auth-message", message, error), errorMessage,
 });
 
 async function transferUpload(file: File, upload: UploadGrant, signal: AbortSignal) {

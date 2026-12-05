@@ -74,9 +74,10 @@ type Video struct {
 }
 
 type ProductState struct {
-	Status string `json:"status"`
-	Reason string `json:"reason,omitempty"`
-	TaskID string `json:"task_id,omitempty"`
+	Status           string `json:"status"`
+	Reason           string `json:"reason,omitempty"`
+	DependencyReason string `json:"dependency_reason,omitempty"`
+	TaskID           string `json:"task_id,omitempty"`
 }
 
 type TranscriptSummary struct {

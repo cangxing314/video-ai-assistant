@@ -170,7 +170,7 @@ func (view videoView) productStates(video Video, byStage map[string]stageTask, s
 			if video.Transcript.Status == "pending" {
 				return ProductState{Status: "waiting", Reason: "transcript_pending"}
 			}
-			return ProductState{Status: "unavailable", Reason: "transcript_required"}
+			return ProductState{Status: "unavailable", Reason: "transcript_required", DependencyReason: video.Transcript.Reason}
 		}
 		return ProductState{Status: "planned"}
 	}

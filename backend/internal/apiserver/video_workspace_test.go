@@ -31,7 +31,10 @@ func TestWorkspaceServesOnlyPublicAssets(t *testing.T) {
 	fs := fstest.MapFS{
 		"index.html":                   {Data: []byte("<h1>Video workspace</h1>")},
 		"styles.css":                   {Data: []byte("body {}")},
+		"coast.webp":                   {Data: []byte("RIFF\x04\x00\x00\x00WEBP")},
 		"dist/app.js":                  {Data: []byte("export {}")},
+		"dist/auth.js":                 {Data: []byte("export {}")},
+		"dist/transcript.js":           {Data: []byte("export {}")},
 		"dist/protocol.js":             {Data: []byte("export {}")},
 		"dist/collection-workspace.js": {Data: []byte("export {}")},
 		"dist/task-center.js":          {Data: []byte("export {}")},
@@ -52,6 +55,13 @@ func TestWorkspaceServesOnlyPublicAssets(t *testing.T) {
 		t.Fatal("workspace content or its security policy is missing")
 	}
 	wantStatus(t, request(handler, "GET", "/workspace/app.js", "", "", nil), 200)
+	cover := request(handler, "GET", "/workspace/coast.webp", "", "", nil)
+	wantStatus(t, cover, 200)
+	if !strings.HasPrefix(cover.Header().Get("Content-Type"), "image/webp") {
+		t.Fatal("workspace cover must be served as a WebP image")
+	}
+	wantStatus(t, request(handler, "GET", "/workspace/auth.js", "", "", nil), 200)
+	wantStatus(t, request(handler, "GET", "/workspace/transcript.js", "", "", nil), 200)
 	wantStatus(t, request(handler, "GET", "/workspace/protocol.js", "", "", nil), 200)
 	wantStatus(t, request(handler, "GET", "/workspace/collection-workspace.js", "", "", nil), 200)
 	wantStatus(t, request(handler, "GET", "/workspace/task-center.js", "", "", nil), 200)

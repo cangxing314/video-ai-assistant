@@ -2,12 +2,26 @@ package auth
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
+
+func TestCredentialPasswordLength(t *testing.T) {
+	for _, length := range []int{7, 8, 12, 128, 129} {
+		_, _, err := credentials("account", strings.Repeat("🐱", length))
+		if length < 8 || length > 128 {
+			if !errors.Is(err, ErrInvalidCredentials) {
+				t.Errorf("%d characters: expected invalid credentials, got %v", length, err)
+			}
+		} else if err != nil {
+			t.Errorf("%d characters: %v", length, err)
+		}
+	}
+}
 
 func TestAuthenticateRejectsExpiredAndUnexpectedSigningAlgorithm(t *testing.T) {
 	key := []byte("test-signing-key-32-bytes-or-longer")
