@@ -8,9 +8,10 @@ export type ChatRun = {
     collaboration?: {frames: {text: string; timestamp_us: number; video_id: string}[]};
     additions?: {
       web_status: string;
-      web_grounded?: {title: string; excerpt: string; url: string}[];
+      web_grounded?: {source_id?: string; title: string; excerpt: string; url: string}[];
       supplement_status: string;
       supplementary_explanation?: string;
+      answer_sources?: {kind: "transcript" | "web"; id: string}[];
     };
   } | null;
   evidence: {evidence_id?: string; start_ms?: number; video_id?: string}[];
@@ -23,6 +24,20 @@ export function chatSections(run: ChatRun, video: string): ChatSection[] {
   const result = run.result;
   if (!result) return [];
   const sections: ChatSection[] = [];
+  const extra = result.additions;
+  if (extra?.supplementary_explanation && extra.supplement_status === "completed" && extra.answer_sources?.length) {
+    const quotes: ChatQuote[] = [{text: extra.supplementary_explanation}];
+    for (const ref of extra.answer_sources) {
+      if (ref.kind === "transcript") {
+        const source = run.evidence.find(item => item.evidence_id === ref.id && item.video_id === video);
+        if (source?.start_ms !== undefined) quotes.push({text: "引用字幕", time: source.start_ms});
+      } else {
+        const page = extra.web_grounded?.find(item => item.source_id === ref.id);
+        if (page) quotes.push({text: "引用网页", title: page.title, url: safeLink(page.url)});
+      }
+    }
+    sections.push({label: "基于资料的回答", kind: "model", quotes});
+  }
   const originals: ChatQuote[] = [];
   for (const cite of result.answer?.excerpts ?? []) {
     if (cite.source_type !== "source_grounded") continue;
@@ -33,8 +48,7 @@ export function chatSections(run: ChatRun, video: string): ChatSection[] {
     originals.push({text: frame.text, time: frame.video_id === video ? Math.floor(frame.timestamp_us / 1000) : undefined});
   }
   if (originals.length) sections.push({label: "原视频依据", kind: "evidence", quotes: originals});
-  const extra = result.additions;
-  if (extra?.supplementary_explanation && extra.supplement_status === "completed") {
+  if (extra?.supplementary_explanation && extra.supplement_status === "completed" && !extra.answer_sources?.length) {
     sections.push({label: "模型补充", kind: "model", quotes: [{text: extra.supplementary_explanation}]});
   }
   if (extra?.web_grounded?.length) {

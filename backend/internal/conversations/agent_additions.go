@@ -11,6 +11,7 @@ import (
 
 	"videoassistant/backend/internal/agentservice"
 	"videoassistant/backend/internal/modelquota"
+	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/weblookup"
 )
 
@@ -26,10 +27,7 @@ func (r *Repository) enrichAgentResult(ctx context.Context, claim agentClaim, re
 	}
 	extra := &agentservice.AnswerAdditions{WebStatus: "disabled", SupplementStatus: "unavailable"}
 	if snapshot.WebEnabled {
-		query := ""
-		if result.WebLookup != nil && *result.WebLookup {
-			query = weblookup.Query(snapshot.Question)
-		}
+		query := weblookup.Query(snapshot.Question)
 		if err := r.lookupAgentWeb(ctx, claim, query, extra); err != nil {
 			return err
 		}
@@ -40,7 +38,7 @@ func (r *Repository) enrichAgentResult(ctx context.Context, claim agentClaim, re
 			return err
 		}
 		meter := r.execution.Quota.ForRun(claim.OwnerID, claim.ID, "organizer:supplement", claim.ExecutionEpoch)
-		explanation, err := r.execution.Model.Explain(ctx, snapshot.Question, meter)
+		explanation, err := enrichWithEvidence(ctx, r.execution.Model, snapshot.Question, result.Evidence, extra, meter)
 		switch {
 		case errors.Is(err, modelquota.ErrAttemptLost):
 			return ErrRunExecutionChanged
@@ -56,6 +54,44 @@ func (r *Repository) enrichAgentResult(ctx context.Context, claim agentClaim, re
 	}
 	result.Additions = extra
 	return ctx.Err()
+}
+
+func enrichWithEvidence(ctx context.Context, model *summary.Client, question string, transcript []agentservice.TranscriptCitation,
+	extra *agentservice.AnswerAdditions, meter *modelquota.Meter) (string, error) {
+	var inputs []summary.AnswerExcerpt
+	var sources []agentservice.AnswerSource
+	add := func(kind, id, text string, limit int) {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			return
+		}
+		ref := agentservice.AnswerSource{Kind: kind, ID: id}
+		for _, existing := range sources {
+			if existing == ref {
+				return
+			}
+		}
+		characters := []rune(text)
+		inputs = append(inputs, summary.AnswerExcerpt{ID: len(inputs) + 1, Kind: kind, Text: string(characters[:min(len(characters), limit)])})
+		sources = append(sources, ref)
+	}
+	for _, item := range transcript[:min(len(transcript), 6)] {
+		add("transcript", item.EvidenceID, item.Text, 600)
+	}
+	for _, page := range extra.WebSources {
+		add("web", page.SourceID, page.Excerpt, 1000)
+	}
+	if len(inputs) == 0 {
+		return model.Explain(ctx, question, meter)
+	}
+	answer, used, err := model.AnswerFromEvidence(ctx, question, inputs, meter)
+	if err != nil {
+		return "", err
+	}
+	for _, id := range used {
+		extra.AnswerSources = append(extra.AnswerSources, sources[id-1])
+	}
+	return answer, nil
 }
 
 func (r *Repository) authorizeAgentWeb(db *gorm.DB, claim agentClaim) error {
@@ -209,6 +245,22 @@ func verifyAgentAdditions(tx *gorm.DB, snapshot runSnapshot, result agentservice
 	}
 	if (extra.SupplementStatus == "completed") != (strings.TrimSpace(extra.Supplement) != "") {
 		return agentservice.ErrInvalidRunResult
+	}
+	allowed := make(map[agentservice.AnswerSource]bool)
+	for _, item := range result.Evidence {
+		allowed[agentservice.AnswerSource{Kind: "transcript", ID: item.EvidenceID}] = true
+	}
+	for _, page := range extra.WebSources {
+		allowed[agentservice.AnswerSource{Kind: "web", ID: page.SourceID}] = true
+	}
+	if len(extra.AnswerSources) > 9 || (len(extra.AnswerSources) > 0 && extra.SupplementStatus != "completed") {
+		return agentservice.ErrInvalidRunResult
+	}
+	for _, source := range extra.AnswerSources {
+		if !allowed[source] {
+			return agentservice.ErrInvalidRunResult
+		}
+		delete(allowed, source)
 	}
 	return nil
 }

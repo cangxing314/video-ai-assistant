@@ -3,10 +3,16 @@ package agentservice
 import "time"
 
 type AnswerAdditions struct {
-	WebStatus        string      `json:"web_status"`
-	WebSources       []WebSource `json:"web_grounded,omitempty"`
-	SupplementStatus string      `json:"supplement_status"`
-	Supplement       string      `json:"supplementary_explanation,omitempty"`
+	WebStatus        string         `json:"web_status"`
+	WebSources       []WebSource    `json:"web_grounded,omitempty"`
+	SupplementStatus string         `json:"supplement_status"`
+	Supplement       string         `json:"supplementary_explanation,omitempty"`
+	AnswerSources    []AnswerSource `json:"answer_sources,omitempty"`
+}
+
+type AnswerSource struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
 }
 
 type WebSource struct {

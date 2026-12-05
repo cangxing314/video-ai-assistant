@@ -6352,6 +6352,7 @@
             "enum": [
               "subtitle_file",
               "embedded_subtitle",
+              "platform_subtitle",
               "asr"
             ]
           },
@@ -7857,6 +7858,31 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
+          },
+          "answer_sources": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 9,
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "transcript",
+                    "web"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [

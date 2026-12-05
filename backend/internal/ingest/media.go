@@ -101,7 +101,7 @@ func probeVideo(ctx context.Context, executable, path string) (videoMetadata, er
 	defer cancel()
 	result, err := exec.CommandContext(ctx, executable, "-v", "error", "-protocol_whitelist", "file",
 		"-f", "mov", "-enable_drefs", "0", "-show_entries",
-		"format=duration:stream=index,codec_name,codec_type:stream_tags=language:stream_disposition=attached_pic,default",
+		"format=duration:stream=index,codec_name,codec_type:stream_tags=language,handler_name:stream_disposition=attached_pic,default",
 		"-of", "json", "-i", path).Output()
 	if ctx.Err() != nil {
 		return videoMetadata{}, ctx.Err()
@@ -120,10 +120,13 @@ func decodeVideoMetadata(result []byte) (videoMetadata, error) {
 	var metadata struct {
 		Format  struct{ Duration string }
 		Streams []struct {
-			Index       int
-			Codec       string `json:"codec_name"`
-			CodecType   string `json:"codec_type"`
-			Tags        struct{ Language string }
+			Index     int
+			Codec     string `json:"codec_name"`
+			CodecType string `json:"codec_type"`
+			Tags      struct {
+				Language string
+				Handler  string `json:"handler_name"`
+			}
 			Disposition struct {
 				AttachedPic int `json:"attached_pic"`
 				Default     int
@@ -152,6 +155,7 @@ func decodeVideoMetadata(result []byte) (videoMetadata, error) {
 		case "audio":
 			video.AudioTracks = append(video.AudioTracks, track)
 		case "subtitle":
+			track.PlatformSubtitle = stream.Tags.Handler == platformSubtitleHandler
 			video.SubtitleTracks = append(video.SubtitleTracks, track)
 		}
 	}

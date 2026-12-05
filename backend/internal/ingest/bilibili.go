@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io/fs"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -116,14 +118,36 @@ func (d ytDLP) Download(ctx context.Context, source, target string, maxBytes, ma
 		"--format", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]", "--merge-output-format", "mp4",
 		"--print", "after_move:%(title)j", "--output", target,
 	}
-	if location, err := exec.LookPath(d.ffmpeg); err == nil {
-		args = append(args, "--ffmpeg-location", location)
+	ffmpeg, ffmpegErr := exec.LookPath(d.ffmpeg)
+	if ffmpegErr == nil {
+		args = append(args, "--ffmpeg-location", ffmpeg)
 	}
+	var runtimes []string
 	if platform == "youtube" {
 		if node, err := exec.LookPath("node"); err == nil {
-			args = append(args, "--js-runtimes", "node:"+node)
+			runtimes = []string{"--js-runtimes", "node:" + node}
 		}
 	}
+	args = append(args, runtimes...)
+	closed, stop := context.WithCancel(ctx)
+	captions := make(chan string, 1)
+	dir, dirErr := os.MkdirTemp(filepath.Dir(target), "captions-")
+	if dirErr == nil {
+		defer os.RemoveAll(dir)
+	}
+	if ffmpegErr == nil && dirErr == nil {
+		go func() {
+			defer close(captions)
+			captions <- d.downloadCaptions(closed, source, platform, dir, runtimes)
+		}()
+	} else {
+		close(captions)
+	}
+	defer func() {
+		stop()
+		for range captions {
+		}
+	}()
 	command := exec.CommandContext(ctx, d.binary, append(args, "--", source)...)
 	command.WaitDelay = 2 * time.Second
 	var stdout, stderr downloaderOutput
@@ -135,6 +159,9 @@ func (d ytDLP) Download(ctx context.Context, source, target string, maxBytes, ma
 	var title string
 	if json.Unmarshal(bytes.TrimSpace(stdout.buffer.Bytes()), &title) != nil {
 		return "", classifyDownload(ctx, nil, stderr.buffer.String())
+	}
+	if caption := <-captions; caption != "" {
+		attachPlatformSubtitle(ctx, ffmpeg, target, caption, maxBytes)
 	}
 	return title, nil
 }

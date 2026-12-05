@@ -15,11 +15,13 @@ go run ./cmd/api
 
 配置 `VIDEO_YTDLP_PATH` 并重启 API 后，素材工作区可以导入 B 站和 YouTube 的公开单视频。已有部署也可继续使用 `BILIBILI_YTDLP_PATH`。链接处理最长 90 秒，遵循素材大小和时长上限。格式合并使用 FFmpeg。YouTube 下载需要可执行的 Node.js 和包含 EJS 脚本的 yt-dlp 发行包。 [yt-dlp 安装说明](https://github.com/yt-dlp/yt-dlp#installation) · [YouTube 运行时说明](https://github.com/yt-dlp/yt-dlp/wiki/EJS)
 
+导入时并行尝试获取公开的中文或英文字幕轨，优先使用中文。可用的 SRT 或 WebVTT 字幕会封装进 MP4，文字稿显示为「平台字幕」。字幕缺失、获取失败或来不及封装时，素材沿用原有的内嵌字幕和语音转写流程。
+
 Go API 使用独立的评测执行池处理 Python Agent 实验，`EVAL_CONCURRENCY` 默认为 1。交互问答与评测分开领取 MySQL 队列。配置 Agent 服务后可创建实验。 [用例与运行说明](../evaluation/README.md)
 
 配置 `INTERNAL_SERVICE_TOKEN` 后，Go API 会处理持久化的问答轮次。Agent 地址默认根据 `AGENT_PORT` 指向本机，也可通过 `AGENT_BASE_URL` 指定。Python 侧使用同一凭证并通过 `GO_TOOLS_BASE_URL` 指回 Go。启动方式见 [Agent 服务](../agent-service/README.md)。
 
-问答默认关闭联网。配置 `BRAVE_SEARCH_API_KEY` 后，逐轮开启且 Agent 决定补查时，Go 会把有界的提问文本发给搜索服务，并直接读取最多三个公开结果页。配置现有 `TEXT_MODEL_*` 后，模型可以基于提问提供独立的通用解释。问答的查询向量和模型补充共用现有模型用量账本，每轮最多 `MAX_MODEL_CALLS` 次。Go 将核验后的取证结果保存在配置的 Redis，过期接管时复查并恢复该阶段。供应商接口参见 [Brave Web Search](https://api-dashboard.search.brave.com/documentation/services/web-search)。
+问答默认关闭联网。配置 `BRAVE_SEARCH_API_KEY` 后，逐轮开启时，Go 会把有界的提问文本发给搜索服务，并直接读取最多三个公开结果页。配置 `TEXT_MODEL_*` 后，模型使用检索到的字幕及可用的网页摘录组织回答。服务端核对模型引用的编号，界面展示原字幕时间戳及网页链接。问答的查询向量和文本模型共用现有模型用量账本，每轮最多 `MAX_MODEL_CALLS` 次。Go 将核验后的取证结果保存在配置的 Redis，过期接管时复查并恢复该阶段。供应商接口参见 [Brave Web Search](https://api-dashboard.search.brave.com/documentation/services/web-search)。
 
 笔记选段改写和带要求的按章重生成使用现有 `TEXT_MODEL_*`，调用计入统一模型用量账本。文本模型留空时仍可编辑、保存、加入问答，以及按原始证据重新生成章节提案。
 

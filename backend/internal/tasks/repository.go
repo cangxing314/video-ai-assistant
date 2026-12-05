@@ -101,10 +101,11 @@ type ASRSource struct {
 }
 
 type MediaTrack struct {
-	Index    int    `json:"index"`
-	Codec    string `json:"codec,omitempty"`
-	Language string `json:"language,omitempty"`
-	Default  bool   `json:"default"`
+	Index            int    `json:"index"`
+	Codec            string `json:"codec,omitempty"`
+	Language         string `json:"language,omitempty"`
+	Default          bool   `json:"default"`
+	PlatformSubtitle bool   `json:"platform_subtitle,omitempty"`
 }
 
 type SubtitleCue struct {

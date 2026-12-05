@@ -142,8 +142,15 @@ func TestChatWebOptInPreservesSourceLabelsAndDegrades(t *testing.T) {
 			_, _ = io.WriteString(w, `{"model":"fixture","usage":{"total_tokens":19},
 				"choices":[{"finish_reason":"stop","message":{"content":"模型的独立解释。"}}]}`)
 		case 2:
+			var request struct {
+				Messages []struct{ Content string }
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) != 2 ||
+				!strings.Contains(request.Messages[1].Content, chatPageFixture()[0].Excerpt) {
+				t.Error("grounded answer model did not receive the saved webpage excerpt")
+			}
 			_, _ = io.WriteString(w, `{"model":"fixture",
-				"choices":[{"finish_reason":"stop","message":{"content":"另一条解释。"}}]}`)
+				"choices":[{"finish_reason":"stop","message":{"content":"{\"answer\":\"根据页面说明，光伏发电依靠光能。\",\"sources\":[1]}"}}]}`)
 		default:
 			http.Error(w, "fixture upstream unavailable", http.StatusServiceUnavailable)
 		}
@@ -190,6 +197,10 @@ func TestChatWebOptInPreservesSourceLabelsAndDegrades(t *testing.T) {
 		t.Fatalf("web result mixed its evidence types: %+v", view)
 	}
 	source := view.Result.Additions.WebSources[0]
+	refs := view.Result.Additions.AnswerSources
+	if len(refs) != 1 || refs[0] != (agentservice.AnswerSource{Kind: "web", ID: source.SourceID}) {
+		t.Fatalf("model answer did not retain the verified source: %+v", refs)
+	}
 	web := request(f.handler, "GET", "/api/v1/runs/"+run+"/web-sources/"+source.SourceID, f.token, "", nil)
 	wantStatus(t, web, http.StatusOK)
 	if saved := readResponse[conversations.WebSource](t, web); saved.Excerpt != chatPageFixture()[0].Excerpt || saved.FetchedAt.IsZero() {

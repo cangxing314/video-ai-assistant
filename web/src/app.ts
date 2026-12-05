@@ -158,7 +158,7 @@ const omittedImages: Record<string, string> = {
   sampling_limit: "本章超出选图采样预算",
 };
 const sources: Record<string, string> = {
-  subtitle_file: "独立字幕", embedded_subtitle: "内嵌字幕", asr: "语音转写",
+  subtitle_file: "独立字幕", embedded_subtitle: "内嵌字幕", platform_subtitle: "平台字幕", asr: "语音转写",
 };
 const products = [
   ["playback", "原视频"], ["transcript", "文字稿"], ["chapters", "章节"], ["summary", "摘要"],
@@ -836,7 +836,7 @@ function renderChatRun(view: View, chat: ChatState, run: ChatRun) {
   notice("chat-message", status[run.status] ?? (statuses[run.status] ?? run.status), run.status === "failed");
   if (!chat.active && run.result === null && Object.keys(run.usage).length === 0) return;
   const fragment = document.createDocumentFragment();
-  if (run.result?.answer) {
+  if (run.result?.answer && !run.result.additions?.answer_sources?.length) {
     const intro = document.createElement("p");
     intro.textContent = run.result.answer.message;
     fragment.append(intro);

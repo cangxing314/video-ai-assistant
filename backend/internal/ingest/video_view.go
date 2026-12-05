@@ -250,6 +250,9 @@ func (view videoView) transcriptSummary() (*TranscriptSummary, error) {
 			summary.Source = "subtitle_file"
 		case metadata.EmbeddedSubtitle != nil:
 			summary.Source = "embedded_subtitle"
+			if metadata.EmbeddedSubtitle.PlatformSubtitle {
+				summary.Source = "platform_subtitle"
+			}
 			if metadata.EmbeddedSubtitle.Language != "und" {
 				summary.Language = metadata.EmbeddedSubtitle.Language
 			}

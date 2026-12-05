@@ -38,7 +38,7 @@ schemas = {
     'Upload': obj({'id': ID, 'upload_url': {'type': 'string', 'format': 'uri'}, 'headers': {'type': 'object', 'additionalProperties': {'type': 'string'}}, 'expires_at': {'type': 'string', 'format': 'date-time'}}, ['id', 'upload_url', 'expires_at']),
     'ProcessingOptions': {
         'type': 'array', 'minItems': 1, 'uniqueItems': True,
-        'items': {'enum': ['summary', 'key_points', 'chapters', 'illustrated_note', 'qa_index']},
+        'items': {'enum': ['summary', 'key_points', 'chapters', 'illustrated_note', 'text_note', 'qa_index']},
     },
     'VideoCreate': obj({
         'upload_id': ID, 'title': TITLE, 'source_kind': SOURCE_KIND,
@@ -101,7 +101,7 @@ schemas = {
         'version_id': ID,
         'status': {'enum': ['pending', 'available', 'unavailable', 'failed', 'cancelled']},
         'segment_count': {'type': 'integer', 'minimum': 0},
-        'source': {'enum': ['subtitle_file', 'embedded_subtitle', 'asr']},
+        'source': {'enum': ['subtitle_file', 'embedded_subtitle', 'platform_subtitle', 'asr']},
         'language': TEXT,
         'languages': {'type': 'array', 'minItems': 2, 'uniqueItems': True, 'items': TEXT},
         'model': TEXT,
@@ -278,6 +278,10 @@ schemas = {
         'web_grounded': {'type': 'array', 'items': ref('WebSource'), 'minItems': 1, 'maxItems': 3},
         'supplement_status': {'enum': ['unavailable', 'skipped', 'quota_limited', 'failed', 'completed']},
         'supplementary_explanation': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
+        'answer_sources': {
+            'type': 'array', 'minItems': 1, 'maxItems': 9,
+            'items': obj({'kind': {'enum': ['transcript', 'web']}, 'id': ID}, ['kind', 'id']),
+        },
     }, ['web_status', 'supplement_status']),
     'UsageTotals': obj({
         'calls': {'type': 'integer', 'minimum': 1}, 'tokens': {'type': 'integer', 'minimum': 0},

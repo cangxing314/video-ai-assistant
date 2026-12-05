@@ -34,6 +34,22 @@ test("polling stops at terminal statuses", () => {
   assert.equal(chatActive("partially_succeeded"), false);
 });
 
+test("grounded answer appears first with timestamp and web references", () => {
+  const run = {
+    evidence: [{evidence_id: "cue", video_id: "video", start_ms: 1220}],
+    result: {additions: {
+      supplement_status: "completed", supplementary_explanation: "有依据的回答",
+      answer_sources: [{kind: "transcript", id: "cue"}, {kind: "web", id: "page"}],
+      web_grounded: [{source_id: "page", title: "参考资料", url: "https://example.org/page", excerpt: "网页片段"}],
+    }},
+  };
+  const sections = chatSections(run, "video");
+  assert.equal(sections[0].label, "基于资料的回答");
+  assert.equal(sections[0].quotes[0].text, "有依据的回答");
+  assert.equal(sections[0].quotes[1].time, 1220);
+  assert.equal(sections[0].quotes[2].url, "https://example.org/page");
+});
+
 test("existing planned index can be started from the workspace", () => {
   assert.equal(canRequestQAIndex("available", {status: "planned"}), true);
   assert.equal(canRequestQAIndex("available", {status: "not_selected"}), true);
