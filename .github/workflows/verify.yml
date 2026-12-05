@@ -40,6 +40,10 @@ jobs:
       - run: python -m unittest discover -s tests
         working-directory: agent-service
       - run: python -m unittest discover -s scripts -p 'test_*.py'
+        env:
+          IMPORT_TEST_MYSQL_PORT: "3306"
+          IMPORT_TEST_MYSQL_USER: root
+          IMPORT_TEST_MYSQL_PASSWORD: ci-only-password
       - run: npm ci && npm test
         working-directory: web
       - run: |
@@ -81,6 +85,7 @@ jobs:
           python scripts/release.py build "$RELEASE_REVISION"
           python scripts/release.py deploy "$RELEASE_REVISION" --env-file "$RUNNER_TEMP/release.env" --project video-ci --migrate
           python scripts/release_smoke.py http://127.0.0.1:8080 --state "$RUNNER_TEMP/video-smoke.json"
+          python scripts/worker_rehearsal.py http://127.0.0.1:8080 --env-file "$RUNNER_TEMP/release.env" --project video-ci --state "$RUNNER_TEMP/video-smoke.json"
       - if: failure()
         run: docker compose --env-file "$RUNNER_TEMP/release.env" -p video-ci -f deploy/compose.yaml -f deploy/compose.release.yaml logs --tail=100
       - if: always()

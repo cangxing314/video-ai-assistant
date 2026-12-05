@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -55,11 +56,17 @@ func TestOutboxRecoversRedisFailureAndLostAcknowledgement(t *testing.T) {
 	_ = offline.Close()
 	assertSQLCount(t, db, 1, "SELECT COUNT(*) FROM outbox_events WHERE status = 'pending' AND attempt_count = 1")
 	wantTaskStatus(t, handler, taskURL, token, "queued")
+	dbExec(t, db, "UPDATE outbox_events SET created_at = TIMESTAMPADD(SECOND, -30, UTC_TIMESTAMP(6)) WHERE id = ?", delivery.EventID)
 	metrics := observability.MetricsHandler(db, logger)
 	queued := request(metrics, "GET", "/metrics", "", "", nil)
 	wantStatus(t, queued, http.StatusOK)
 	if !strings.Contains(queued.Body.String(), "video_queue_waiting{queue=\"dispatch\"} 1\n") {
 		t.Fatalf("missing pending dispatch in metrics: %s", queued.Body)
+	}
+	_, age, _ := strings.Cut(queued.Body.String(), "video_queue_oldest_seconds{queue=\"dispatch\"} ")
+	age, _, _ = strings.Cut(age, "\n")
+	if seconds, err := strconv.ParseFloat(age, 64); err != nil || seconds < 29 {
+		t.Fatalf("invalid oldest dispatch age %q", age)
 	}
 	trace.Info("redis connection refused", "outbox_status", "pending", "dispatch_attempt", 1)
 

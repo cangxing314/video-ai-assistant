@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -12,6 +13,10 @@ import (
 )
 
 func TestMetricsDistinguishRetryTimeoutAndCancellation(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	ObserveAttempt("summary", 750*time.Millisecond, false)
 	ObserveAttempt("summary", 2*time.Second, true)
 	ctx := WithRequestID(t.Context(), "private-request-id")
@@ -33,5 +38,8 @@ func TestMetricsDistinguishRetryTimeoutAndCancellation(t *testing.T) {
 	}
 	if strings.Contains(recorder.Body.String(), "private-request-id") {
 		t.Fatal("request ID must stay out of metrics")
+	}
+	if !strings.Contains(logs.String(), "request_id=private-request-id") {
+		t.Fatalf("request ID missing from timeout log: %s", &logs)
 	}
 }

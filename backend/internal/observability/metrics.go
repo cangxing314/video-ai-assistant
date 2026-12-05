@@ -65,7 +65,11 @@ func ObserveModelCall(ctx context.Context, operation string, err error) {
 	process.models[operation] = item
 	process.mu.Unlock()
 	if timeout {
-		slog.WarnContext(ctx, "model operation timed out", "operation", operation, "request_id", RequestID(ctx))
+		attrs := []slog.Attr{slog.String("operation", operation)}
+		if requestID := RequestID(ctx); requestID != nil {
+			attrs = append(attrs, slog.String("request_id", *requestID))
+		}
+		slog.LogAttrs(ctx, slog.LevelWarn, "model operation timed out", attrs...)
 	}
 }
 

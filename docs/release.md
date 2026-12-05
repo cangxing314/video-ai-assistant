@@ -35,3 +35,14 @@ python scripts/release_smoke.py $origin --state $state --verify-saved
 ```
 
 如果故障版本已经执行了旧镜像无法识别的迁移，可发布兼容当前数据库的修复版本。需要还原数据库时，按备份恢复流程处理数据库和对应素材状态。镜像切换不会反向执行迁移。
+
+## 双 Worker 故障演练
+
+在独立预发布中先部署一个常规入库 Worker，并完成上面的烟测。演练将额外启动一个可控的入库 Worker，让它领取 MP4 后停在 FFmpeg，再恢复常规 Worker，提交一批字幕和一次在线问答，最后强制终止测试 Worker。检查租约到期后另一个 Worker 接管、源文件校验产物只写入一份，并记录问答排队时间。脚本会移除临时 Worker 并恢复常规 Worker。
+
+```powershell
+$env:RELEASE_REVISION = $revision
+python scripts/worker_rehearsal.py $origin --env-file $releaseEnv --project video-rehearsal --state $state
+```
+
+脚本使用预发布 Compose 默认的 9092 指标端口。实际扩容时用 `deploy --workers 2` 启动两个常规入库 Worker。 [运行观测](operations.md)
