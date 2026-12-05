@@ -20,14 +20,17 @@ func LoadTextModel(envFile string) (TextModelConfig, error) {
 	}
 	cfg := TextModelConfig{
 		BaseURL: strings.TrimSpace(get("TEXT_MODEL_BASE_URL")),
-		APIKey:  strings.TrimSpace(get("TEXT_MODEL_API_KEY")),
 		Model:   strings.TrimSpace(get("TEXT_MODEL_NAME")),
 	}
-	if cfg == (TextModelConfig{}) {
+	if cfg == (TextModelConfig{}) && strings.TrimSpace(get("TEXT_MODEL_API_KEY")) == "" && strings.TrimSpace(get("TEXT_MODEL_KEY_FILE")) == "" {
 		return TextModelConfig{}, ErrTextModelNotConfigured
 	}
 	if cfg.BaseURL == "" || cfg.Model == "" {
 		return TextModelConfig{}, errors.New("set TEXT_MODEL_BASE_URL and TEXT_MODEL_NAME")
+	}
+	cfg.APIKey, err = loadModelKey(envFile, get, "TEXT_MODEL_API_KEY", "TEXT_MODEL_KEY_FILE")
+	if err != nil {
+		return TextModelConfig{}, err
 	}
 	return cfg, nil
 }

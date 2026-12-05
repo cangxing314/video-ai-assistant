@@ -2,7 +2,6 @@ package config
 
 import (
 	"errors"
-	"path/filepath"
 	"strings"
 )
 
@@ -21,27 +20,17 @@ func LoadASR(envFile string) (ASRConfig, error) {
 	}
 	cfg := ASRConfig{
 		BaseURL: strings.TrimSpace(get("ASR_MODEL_BASE_URL")),
-		APIKey:  strings.TrimSpace(get("ASR_MODEL_API_KEY")),
 		Model:   strings.TrimSpace(get("ASR_MODEL_NAME")),
 	}
-	keyFile := strings.TrimSpace(get("ASR_MODEL_KEY_FILE"))
-	if cfg == (ASRConfig{}) && keyFile == "" {
+	if cfg == (ASRConfig{}) && strings.TrimSpace(get("ASR_MODEL_API_KEY")) == "" && strings.TrimSpace(get("ASR_MODEL_KEY_FILE")) == "" {
 		return ASRConfig{}, ErrASRNotConfigured
 	}
 	if cfg.BaseURL == "" || cfg.Model == "" {
 		return ASRConfig{}, errors.New("set ASR_MODEL_BASE_URL and ASR_MODEL_NAME")
 	}
-	if keyFile != "" {
-		if cfg.APIKey != "" {
-			return ASRConfig{}, errors.New("configure only one ASR key source")
-		}
-		if !filepath.IsAbs(keyFile) {
-			keyFile = filepath.Join(filepath.Dir(envFile), keyFile)
-		}
-		cfg.APIKey, err = readProtectedASRKey(keyFile)
-		if err != nil {
-			return ASRConfig{}, err
-		}
+	cfg.APIKey, err = loadModelKey(envFile, get, "ASR_MODEL_API_KEY", "ASR_MODEL_KEY_FILE")
+	if err != nil {
+		return ASRConfig{}, err
 	}
 	return cfg, nil
 }

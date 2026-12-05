@@ -129,6 +129,8 @@ go run ./cmd/summary-preview -owner $ownerId -version $versionId -expect-input-k
 
 API 和 Worker 使用同一组 `TEXT_MODEL_BASE_URL`、`TEXT_MODEL_NAME` 和可选密钥。导入时勾选摘要后，符合单次输入上限的文字稿入库时会自动派发摘要，结果可从摘要接口读取。已入库的素材可用补选接口复用当前版本的文字稿。更多字段见 [处理计划](../docs/api-contract.md#处理计划)。
 
+使用阿里云百炼时，兼容接口的 Base URL 填到 `/compatible-mode/v1`，摘要模型可用 `qwen-flash`。Windows 可通过 `TEXT_MODEL_KEY_FILE` 指向使用 DPAPI `CurrentUser` 加密的文件。相对路径从环境配置文件所在目录解析。其他部署可通过服务进程的 `TEXT_MODEL_API_KEY` 环境变量提供密钥。两种方式选其一。
+
 入库、在线问答和评测由 `INGEST_CONCURRENCY`、`INTERACTIVE_CONCURRENCY` 和 `EVAL_CONCURRENCY` 分别控制。模型调用通过 MySQL 预占额度。`MODEL_INTERACTIVE_RESERVE` 从全局 `MODEL_MAX_INFLIGHT` 中为在线问答和笔记预留并发槽，默认预留一个。全局只有一个槽时默认预留零个，显式填 `0` 也可关闭预留。`MODEL_DAILY_TOKENS` 和 `MODEL_USER_DAILY_TOKENS` 设置 UTC 每日 token 额度。
 
 响应中断的预占保留供应商请求 ID（如有）和本地调用 ID，按估算量计入预算。在 `backend` 运行以下命令列出待对账用量，并按供应商记录补录实际 token 数。
@@ -142,7 +144,7 @@ API 的 `X-Request-ID` 随新建的处理任务、问答和评测轮次保存，
 
 ## 自动发布问答索引
 
-在 API 和 Worker 使用相同的 `EMBEDDING_BASE_URL`、`EMBEDDING_MODEL_NAME`、`EMBEDDING_DIMENSION`、`MILVUS_HOST` 和 `MILVUS_PORT`。需要鉴权时配置 `EMBEDDING_API_KEY`。构建阶段逐条向量化已保存字幕并通过后台模型额度结算。发布阶段复核同一构建，在持有执行权的事务中更新首次发布指针。已有索引继续按现有发布修订提供检索。
+在 API 和 Worker 使用相同的 `EMBEDDING_BASE_URL`、`EMBEDDING_MODEL_NAME`、`EMBEDDING_DIMENSION`、`MILVUS_HOST` 和 `MILVUS_PORT`。百炼的 `text-embedding-v4` 默认输出 1024 维向量。鉴权可通过 `EMBEDDING_API_KEY` 或 Windows 的 `EMBEDDING_KEY_FILE` 提供，配置方式同摘要。构建阶段逐条向量化已保存字幕并通过后台模型额度结算。发布阶段复核同一构建，在持有执行权的事务中更新首次发布指针。已有索引继续按现有发布修订提供检索。
 
 本地复试可将 `QA_INDEX_SYNTHETIC=true`，并留空 Embedding 配置。此模式使用确定性测试向量，适合验证构建、发布和证据回查。工作区显示构建和发布状态。暂时性故障由任务队列重试，失败后还可从任务管理单独重试对应阶段。
 

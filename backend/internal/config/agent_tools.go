@@ -23,10 +23,10 @@ func LoadAgentTools(envFile string) (AgentToolsConfig, error) {
 	if err != nil {
 		return AgentToolsConfig{}, err
 	}
-	return loadAgentTools(get)
+	return loadAgentTools(envFile, get)
 }
 
-func loadAgentTools(get func(string) string) (AgentToolsConfig, error) {
+func loadAgentTools(envFile string, get func(string) string) (AgentToolsConfig, error) {
 	token := get("INTERNAL_SERVICE_TOKEN")
 	if token == "" || token == "CHANGE_ME" {
 		return AgentToolsConfig{}, nil
@@ -46,7 +46,7 @@ func loadAgentTools(get func(string) string) (AgentToolsConfig, error) {
 		AgentBaseURL: withDefault(get("AGENT_BASE_URL"), "http://127.0.0.1:"+agentPort),
 		WebSearchKey: strings.TrimSpace(get("BRAVE_SEARCH_API_KEY"))}
 	if strings.TrimSpace(get("EMBEDDING_BASE_URL")) != "" && strings.TrimSpace(get("EMBEDDING_MODEL_NAME")) != "" {
-		settings, err := loadEmbedding(get)
+		settings, err := loadEmbedding(envFile, get)
 		if err != nil {
 			return AgentToolsConfig{}, err
 		}
