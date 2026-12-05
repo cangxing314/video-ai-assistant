@@ -13,7 +13,7 @@ python scripts/release.py build $revision
 python scripts/release.py deploy $revision --env-file $releaseEnv --project video-rehearsal --migrate
 ```
 
-镜像使用提交快照，工作区里的未提交文件不会进入镜像。两个应用镜像包含相同的提交标签，Go 镜像提供 API、投递和入库进程。API 与 Worker 在同一主机使用同一个 Compose 素材卷。通过 `--workers 2` 启动两个入库 Worker。
+镜像使用提交快照，工作区里的未提交文件不会进入镜像。两个应用镜像包含相同的提交标签，Go 镜像提供 API、投递和入库进程。Agent 与 API 共享网络命名空间，通过回环地址通信。API 与 Worker 在同一主机使用同一个 Compose 素材卷。通过 `--workers 2` 启动两个入库 Worker。
 
 首次部署或升级数据库时使用 `--migrate`。应用切换前会用目标镜像检查迁移记录。数据库迁移应先在预发布验证。已有环境涉及迁移时应另行安排备份、兼容性验证和停机窗口。
 

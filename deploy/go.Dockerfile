@@ -13,7 +13,7 @@ COPY backend/ ./
 RUN CGO_ENABLED=0 go build -trimpath -o /out/api ./cmd/api && \
     CGO_ENABLED=0 go build -trimpath -o /out/worker ./cmd/worker
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 ARG REVISION
 LABEL org.opencontainers.image.revision=${REVISION}
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg && \

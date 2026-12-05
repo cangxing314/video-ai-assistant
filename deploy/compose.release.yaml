@@ -20,7 +20,7 @@ x-go: &go
     ASSET_STORAGE_DIR: /var/lib/video/assets
     JWT_SECRET: ${JWT_SECRET:?required}
     INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?required}
-    AGENT_BASE_URL: http://agent:8000
+    AGENT_BASE_URL: http://127.0.0.1:8000
     QA_INDEX_SYNTHETIC: ${QA_INDEX_SYNTHETIC:-false}
     INGEST_CONCURRENCY: ${INGEST_CONCURRENCY:-2}
     INTERACTIVE_CONCURRENCY: ${INTERACTIVE_CONCURRENCY:-2}
@@ -71,9 +71,11 @@ services:
     image: video-assistant-agent:${RELEASE_REVISION:?need a release revision}
     pull_policy: never
     init: true
+    network_mode: service:api
+    command: [python, -m, uvicorn, "app.main:create_app", --factory, --host, "127.0.0.1", --port, "8000"]
     environment:
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?required}
-      GO_TOOLS_BASE_URL: http://api:8080
+      GO_TOOLS_BASE_URL: http://127.0.0.1:8080
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2).close()"]
       interval: 2s

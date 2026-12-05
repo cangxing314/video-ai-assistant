@@ -69,6 +69,9 @@ def fixture():
 def verify_saved_media(api, state):
     video = api.call("GET", state["video_path"])
     assert video["transcript"]["version_id"] == state["version"]
+    playback = api.call("GET", state["video_path"] + "/playback")
+    assert playback["version_id"] == state["version"]
+    assert b"ftyp" in api.call("GET", playback["url"])[:32]
     evidence = api.call("GET", state["evidence_url"])
     assert evidence["start_ms"] == state["start_ms"]
     with ZipFile(BytesIO(api.call("GET", state["note_path"] + "/export"))) as archive:
@@ -76,18 +79,36 @@ def verify_saved_media(api, state):
         assert any(name.endswith(".jpg") for name in archive.namelist())
 
 
+def upload_file(api, filename, mime, payload):
+    upload = api.call("POST", "/api/v1/uploads", {
+        "filename": filename, "content_type": mime,
+        "size_bytes": len(payload), "sha256": sha256(payload).hexdigest(),
+    }, 201)
+    api.call("PUT", upload["upload_url"], payload, 204, upload["headers"])
+    return upload["id"]
+
+
+def ask(api, video_path, version):
+    conversation = api.call("POST", video_path + "/conversations", {"version_id": version}, 201)
+    messages = f"/api/v1/conversations/{conversation['id']}/messages"
+    return api.call("POST", messages, {"content": "Opening"}, 202)["run_id"]
+
+
+def wait_for_answer(api, run):
+    return wait_for(
+        lambda: api.call("GET", f"/api/v1/runs/{run}"),
+        lambda result: result["status"] == "succeeded",
+        lambda result: result["status"] in ("failed", "partially_succeeded", "cancelled"),
+    )
+
+
 def smoke(api, credentials):
     assert api.call("GET", "/workspace/app.js")
     api.call("POST", "/api/v1/auth/register", credentials, 201)
     api.token = api.call("POST", "/api/v1/auth/login", credentials)["access_token"]
-    payload = fixture()
-    upload = api.call("POST", "/api/v1/uploads", {
-        "filename": "two-chapters.mp4", "content_type": "video/mp4",
-        "size_bytes": len(payload), "sha256": sha256(payload).hexdigest(),
-    }, 201)
-    api.call("PUT", upload["upload_url"], payload, 204, upload["headers"])
+    upload = upload_file(api, "two-chapters.mp4", "video/mp4", fixture())
     video = api.call("POST", "/api/v1/videos", {
-        "upload_id": upload["id"], "title": "Release smoke fixture", "source_kind": "video",
+        "upload_id": upload, "title": "Release smoke fixture", "source_kind": "video",
         "processing_options": ["illustrated_note", "qa_index"],
     }, 202)
     video_path = "/api/v1/videos/" + video["id"]
@@ -95,18 +116,11 @@ def smoke(api, credentials):
     wait_for(
         lambda: api.call("GET", video_path)["products"],
         lambda result: all(result[item]["status"] == "available" for item in products),
-        lambda result: any(result[item]["status"] == "failed" for item in products),
+        lambda result: any(result[item]["status"] == "failed" for item in (*products, "visual_evidence")),
     )
     version = video["transcript"]["version_id"]
     note = api.call("GET", video_path + "/illustrated-note")
-    conversation = api.call("POST", video_path + "/conversations", {"version_id": version}, 201)
-    messages = f"/api/v1/conversations/{conversation['id']}/messages"
-    run = api.call("POST", messages, {"content": "Opening"}, 202)["run_id"]
-    answer = wait_for(
-        lambda: api.call("GET", f"/api/v1/runs/{run}"),
-        lambda result: result["status"] == "succeeded",
-        lambda result: result["status"] in ("failed", "partially_succeeded", "canceled"),
-    )
+    answer = wait_for_answer(api, ask(api, video_path, version))
     evidence = answer["result"]["evidence"][0]
     assert evidence["version_id"] == version
     state = dict(
@@ -131,9 +145,12 @@ def main():
         api.token = api.call("POST", "/api/v1/auth/login", state["credentials"])["access_token"]
         verify_saved_media(api, state)
     else:
+        if args.state.exists():
+            parser.error("use a new state file or pass --verify-saved")
+        credentials = {"account": "release-" + uuid4().hex[:20], "password": uuid4().hex}
+        state = smoke(api, credentials)
         with args.state.open("x", encoding="utf-8") as output:
-            credentials = {"account": "release-" + uuid4().hex[:20], "password": uuid4().hex}
-            json.dump(smoke(api, credentials), output)
+            json.dump(state, output)
     print("Release smoke passed", flush=True)
 
 
