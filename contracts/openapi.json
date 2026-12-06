@@ -8795,7 +8795,8 @@
           "provenance": {
             "enum": [
               "synthetic_fixture",
-              "human_verified"
+              "human_verified",
+              "transcript_derived"
             ]
           }
         }

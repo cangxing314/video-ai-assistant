@@ -119,8 +119,10 @@ func checkCase(c Case) error {
 	if c.Split != "development" && c.Split != "holdout" {
 		return InvalidInput("case split must be development or holdout")
 	}
-	if c.Provenance != "synthetic_fixture" && c.Provenance != "human_verified" {
-		return InvalidInput("case provenance must be synthetic_fixture or human_verified")
+	switch c.Provenance {
+	case "synthetic_fixture", "human_verified", "transcript_derived":
+	default:
+		return InvalidInput("case provenance must be synthetic_fixture, human_verified or transcript_derived")
 	}
 	for _, turn := range c.Input.Conversation {
 		if (turn.Role != "user" && turn.Role != "assistant") || !validText(turn.Content, 4000) {

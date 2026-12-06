@@ -48,6 +48,9 @@ type Dependencies = {
 
 const modes: Record<string, string> = {single: "单 Agent", fixed: "固定流程", multi: "动态协作"};
 const splits: Record<string, string> = {development: "开发集", holdout: "留出集", all: "全部用例"};
+const provenanceLabels: Record<string, string> = {
+  synthetic_fixture: "合成用例", human_verified: "人工核验素材", transcript_derived: "转写派生用例",
+};
 const usageLabels: Record<string, string> = {actual: "实测", estimated: "估算", reserved: "预占", unknown: "待核对"};
 const statuses: Record<string, string> = {
   queued: "排队", running: "运行中", succeeded: "成功", partially_succeeded: "部分成功",
@@ -227,7 +230,7 @@ export function createEvaluationPage(deps: Dependencies) {
     const facts = node("dl");
     facts.className = "metrics";
     const fact = (term: string, value: string) => { facts.append(node("dt", term), node("dd", value)); };
-    fact("用例", splits[result.case.split] + " · " + (result.case.provenance === "human_verified" ? "人工核验素材" : "合成用例"));
+    fact("用例", splits[result.case.split] + " · " + (provenanceLabels[result.case.provenance] ?? result.case.provenance));
     fact("问题", result.case.input.instruction);
     fact("评分标准", result.case.expected.rubric);
     fact("素材", "版本 " + result.material.version_id + " · 索引 " + (result.material.transcript_index?.build_id ?? "无已发布索引"));

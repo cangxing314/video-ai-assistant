@@ -68,6 +68,13 @@ class EvaluationContractTests(unittest.TestCase):
                         self.assertTrue(expected['must_explain_missing_video'])
         self.assertEqual(set(groups.values()), {'development', 'holdout'})
 
+    def test_exported_contract_accepts_transcript_derived_cases(self):
+        source = ROOT / 'evaluation/datasets/route-regression.jsonl'
+        example = json.loads(source.read_text('utf-8').splitlines()[0])
+        check_case = validator(SPEC['components']['schemas']['EvaluationCase'])
+        check_case.validate({**example, 'provenance': 'transcript_derived'})
+        with self.assertRaises(ValidationError):
+            check_case.validate({**example, 'provenance': 'unknown'})
 
 if __name__ == '__main__':
     unittest.main()

@@ -40,12 +40,12 @@ class CourseEvaluationTest(unittest.TestCase):
             path.write_text("\n".join(map(json.dumps, (first, second))), encoding="utf-8")
             assets = {alias: {"sha256": "same", "duration_ms": 500} for alias in ("one", "two")}
             with self.assertRaisesRegex(BaselineError, "other split"):
-                load_cases(path, assets, synthetic=False)
+                load_cases(path, assets, "human_verified")
             assets["two"]["sha256"] = "another"
-            self.assertEqual(len(load_cases(path, assets, synthetic=False)), 2)
+            self.assertEqual(len(load_cases(path, assets, "human_verified")), 2)
             assets["one"]["duration_ms"] = 250
             with self.assertRaisesRegex(BaselineError, "invalid time range"):
-                load_cases(path, assets, synthetic=False)
+                load_cases(path, assets, "human_verified")
 
     def test_manifest_requires_a_local_file_and_permission(self):
         with TemporaryDirectory() as folder:
@@ -65,14 +65,21 @@ class CourseEvaluationTest(unittest.TestCase):
             with self.assertRaisesRegex(BaselineError, "authorization"):
                 read()
             row["permission"]["local_evaluation"] = True
-            self.assertFalse(read()[2])
+            self.assertEqual(read()[2], "human_verified")
+            data["provenance"] = "transcript_derived"
+            with self.assertRaisesRegex(BaselineError, "Invalid provenance"):
+                read()
+            item = example_case("a", "one", "development")
+            item["provenance"] = "transcript_derived"
+            (root / "cases.jsonl").write_text(json.dumps(item), encoding="utf-8")
+            self.assertEqual(read()[2], "transcript_derived")
             row["path"] = "https://example.org/a.srt"
             with self.assertRaisesRegex(BaselineError, "local file"):
                 read()
 
     def test_synthetic_pilot_never_reports_human_verified_provenance(self):
-        assets, cases, synthetic = load_dataset(None)
-        self.assertTrue(synthetic)
+        assets, cases, provenance = load_dataset(None)
+        self.assertEqual(provenance, "synthetic_fixture")
         self.assertEqual({case["provenance"] for case in cases}, {"synthetic_fixture"})
         self.assertEqual(len(assets), 3)
         self.assertEqual(len(cases), 9)

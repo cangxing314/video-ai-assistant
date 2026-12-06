@@ -59,6 +59,8 @@ python scripts/local_course_evaluation.py --regression --split holdout
 
 用例的 `input.asset_ref` 填清单中的别名。人工校对完成后标记 `human_verified`。评测接受有内嵌字幕的本地 MP4 或已校对的 SRT。仅提供 SRT 时可测字幕检索与问答。画面题使用 MP4，并在 `frame_times_ms` 标出对应原帧，运行器会用本机模型对这些原帧做 OCR。问题中写明要看原画面，标注时间区间应覆盖所需证据。报告衡量给定候选帧后的证据使用，自动找帧能力需要独立评测。无字幕视频可先用本地工具转写，评分时保留未校对的转写文本和人工参考。
 
+直接根据本地 ASR 转写编题时，在素材清单和每条用例中写 `"provenance": "transcript_derived"`。这类报告衡量系统能否检索和使用当前转写证据。逐段对照原音完成校对后，可将确认过的用例另存为 `human_verified`。中文字符错误率需要独立的人工参考文本。
+
 ```powershell
 python scripts/local_course_evaluation.py --manifest evaluation/local/courses.json --split development
 python scripts/local_course_evaluation.py --manifest evaluation/local/courses.json --split holdout

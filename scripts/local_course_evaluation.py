@@ -25,13 +25,12 @@ FINISHED = {"succeeded", "cancelled", "completed_with_failures"}
 SUFFIXES = {".mp4": ("video", "video/mp4"), ".srt": ("subtitle", "application/x-subrip")}
 
 
-def load_cases(path, assets, synthetic, regression=False):
+def load_cases(path, assets, provenance, regression=False):
     validator = Draft202012Validator(json.loads((ROOT / "contracts/eval-case.schema.json").read_text(encoding="utf-8")))
     cases = []
     seen = set()
     splits = {}
     source_splits = {}
-    provenance = "synthetic_fixture" if synthetic else "human_verified"
     for line_number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
         if not line.strip():
             continue
@@ -74,7 +73,7 @@ def hit_in(point, ranges):
 def load_dataset(manifest_path):
     regression = manifest_path is None
     if regression:
-        synthetic = True
+        provenance = "synthetic_fixture"
         base = ROOT
         raw_assets = json.loads((EVAL / "fixtures/assets.json").read_text(encoding="utf-8"))
         raw_assets.pop("cache-basics")
@@ -84,8 +83,8 @@ def load_dataset(manifest_path):
         manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
         require(manifest["version"] == 1, "Unsupported course manifest version")
         provenance = manifest.get("provenance", "human_verified")
-        require(provenance in {"synthetic_fixture", "human_verified"}, "Unknown manifest provenance")
-        synthetic = provenance == "synthetic_fixture"
+        require(provenance in {"synthetic_fixture", "human_verified", "transcript_derived"},
+                "Unknown manifest provenance")
         raw_assets = manifest["assets"]
         cases_path = local_file(base, manifest["cases"], {".jsonl"})
     assets = {}
@@ -104,9 +103,9 @@ def load_dataset(manifest_path):
         with path.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         assets[alias] = dict(row, path=path, sha256=digest, frame_times_ms=sorted(set(frames)))
-    cases = load_cases(cases_path, assets, synthetic, regression)
+    cases = load_cases(cases_path, assets, provenance, regression)
     assets = {alias: assets[alias] for alias in sorted({item["input"]["asset_ref"] for item in cases})}
-    return assets, cases, synthetic
+    return assets, cases, provenance
 
 
 def search_scores(hits, ranges):
@@ -227,10 +226,10 @@ def retrieval_summary(searches):
     return {"eligible": len(searches), "measured": len(successful), **metrics}
 
 
-def evaluate(api, env, env_file, binary, report, assets, cases, synthetic, split):
+def evaluate(api, env, env_file, binary, report, assets, cases, provenance, split):
     cases = [item for item in cases if item["split"] == split]
     relevant_assets = {item["input"]["asset_ref"] for item in cases}
-    report.update(provenance="synthetic_fixture" if synthetic else "human_verified", split=split,
+    report.update(provenance=provenance, split=split,
                   agent_mode="multi", human_review={"reviewed": 0, "correctness": None, "support": None})
     report["host"] = {"system": platform.system(), "machine": platform.machine(), "processor": platform.processor()}
     owner = register(api)
@@ -280,7 +279,7 @@ def main():
     parser.add_argument("--split", choices=("development", "holdout"), default="development")
     args = parser.parse_args()
     try:
-        assets, cases, synthetic = load_dataset(args.manifest)
+        assets, cases, provenance = load_dataset(args.manifest)
         require(any(item["split"] == args.split for item in cases), "The selected split has no cases")
     except (BaselineError, OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
@@ -288,7 +287,7 @@ def main():
                  for item in cases if item["split"] == args.split)
 
     def checks(api, _compose, env, env_file, binaries, work, report):
-        evaluate(api, env, env_file, binaries["index-preview"], report, assets, cases, synthetic, args.split)
+        evaluate(api, env, env_file, binaries["index-preview"], report, assets, cases, provenance, args.split)
         review_path = EVAL / "reports" / f"course-evaluation-{work.name}.review.json"
         review_path.write_text(json.dumps(review_template(report["experiment"]), ensure_ascii=False, indent=2) + "\n",
                                encoding="utf-8")
