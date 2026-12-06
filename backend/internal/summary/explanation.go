@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -49,12 +50,16 @@ func (client *Client) AnswerFromEvidence(ctx context.Context, question string, e
 	if err != nil || raw == "SKIP" {
 		return "", nil, err
 	}
+	return parseEvidenceAnswer(raw, excerpts)
+}
+
+func parseEvidenceAnswer(raw string, excerpts []AnswerExcerpt) (string, []int, error) {
 	if body, ok := strings.CutPrefix(raw, "```json\n"); ok {
 		raw = strings.TrimSuffix(body, "\n```")
 	}
 	var output struct {
-		Answer  string `json:"answer"`
-		Sources []int  `json:"sources"`
+		Answer  string        `json:"answer"`
+		Sources []json.Number `json:"sources"`
 	}
 	if err := json.Unmarshal([]byte(raw), &output); err != nil ||
 		strings.TrimSpace(output.Answer) == "" || utf8.RuneCountInString(output.Answer) > 2000 ||
@@ -65,13 +70,16 @@ func (client *Client) AnswerFromEvidence(ctx context.Context, question string, e
 	for _, excerpt := range excerpts {
 		allowed[excerpt.ID] = true
 	}
-	for _, id := range output.Sources {
-		if !allowed[id] {
+	sources := make([]int, 0, len(output.Sources))
+	for _, value := range output.Sources {
+		id, err := strconv.Atoi(value.String())
+		if err != nil || !allowed[id] {
 			return "", nil, errors.New("answer cited an unavailable excerpt")
 		}
 		delete(allowed, id)
+		sources = append(sources, id)
 	}
-	return strings.TrimSpace(output.Answer), output.Sources, nil
+	return strings.TrimSpace(output.Answer), sources, nil
 }
 
 // Explain keeps the model call separate from video and web evidence.
