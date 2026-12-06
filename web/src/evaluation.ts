@@ -17,7 +17,8 @@ type Frame = {video_id: string; version_id: string; text: string; timestamp_us: 
 type RunOutput = {
   status: string; answer: {message: string; excerpts: {text: string}[]};
   evidence: Cite[]; collaboration?: {frames: Frame[]; conflicts: unknown[]};
-  additions?: {supplement_status?: string; supplementary_explanation?: string; web_grounded?: {title: string; url: string; excerpt: string}[]};
+  additions?: {supplement_status?: string; supplementary_explanation?: string;
+    transcript_context?: Cite[]; web_grounded?: {title: string; url: string; excerpt: string}[]};
 };
 type CaseResult = {
   id: string; status: string; error_code: string | null;
@@ -264,9 +265,10 @@ export function createEvaluationPage(deps: Dependencies) {
       answer.append(node("p", answerText));
       view.append(answer);
       const frames = output.collaboration?.frames ?? [];
-      if (output.evidence.length || frames.length) {
+      const transcripts = [...output.evidence, ...(output.additions?.transcript_context ?? [])];
+      if (transcripts.length || frames.length) {
         const evidence = sourceBlock("evidence", "原视频依据");
-        for (const quote of output.evidence) {
+        for (const quote of transcripts) {
           const p = node("p");
           p.append(timeReference(quote.video_id, quote.version_id, quote.start_ms, timeLabel(quote.start_ms)), " · ", quote.text);
           evidence.append(p);

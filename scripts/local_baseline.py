@@ -355,7 +355,7 @@ def exercise(api, compose, env, fixture, report):
 
 
 def run_local(label, run_checks, *, extra_commands=(), visual=False, hybrid=False, grounded_schema=False,
-              grounded_no_think=False, text_model=TEXT_MODEL):
+              grounded_no_think=False, transcript_context=False, text_model=TEXT_MODEL):
     run_id = uuid4().hex[:12]
     project = f"video-{label}-{run_id}"
     work = ROOT / ".local" / label / run_id
@@ -371,6 +371,7 @@ def run_local(label, run_checks, *, extra_commands=(), visual=False, hybrid=Fals
         with step(report, current) as result:
             env = baseline_env(os.environ, local_ports(), work / "assets", text_model=text_model)
             env["TRANSCRIPT_HYBRID_SEARCH"] = "true" if hybrid else "false"
+            env["TRANSCRIPT_CONTEXT_EXPANSION"] = "true" if transcript_context else "false"
             env["TEXT_MODEL_GROUNDED_JSON_SCHEMA"] = "true" if grounded_schema else "false"
             env["TEXT_MODEL_GROUNDED_NO_THINK"] = "true" if grounded_no_think else "false"
             result["grounded_answer_format"] = "json_schema" if grounded_schema else "prompt"

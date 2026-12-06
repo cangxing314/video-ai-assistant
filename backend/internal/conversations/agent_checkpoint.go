@@ -28,6 +28,7 @@ type AgentExecution struct {
 	Quota             *modelquota.Ledger
 	RunModelCalls     int64
 	EvaluationProfile string
+	TranscriptContext bool
 	Logger            *slog.Logger
 }
 

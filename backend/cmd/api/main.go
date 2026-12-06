@@ -151,7 +151,8 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 		})
 		defer checkpoints.Close()
 		execution := conversations.AgentExecution{Checkpoints: checkpoints, Model: planner,
-			Quota: quota, RunModelCalls: limits.RunCalls, EvaluationProfile: evalProfile.ID, Logger: logger}
+			Quota: quota, RunModelCalls: limits.RunCalls, EvaluationProfile: evalProfile.ID, Logger: logger,
+			TranscriptContext: agentTools.TranscriptContext}
 		if search := weblookup.NewClient(agentTools.WebSearchKey); search != nil {
 			execution.Web = search
 		}

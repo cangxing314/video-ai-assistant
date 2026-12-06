@@ -39,8 +39,15 @@ func (r *Repository) enrichAgentResult(ctx context.Context, claim agentClaim, re
 		if err := requireAgentExecution(r.db.WithContext(ctx), claim.OwnerID, claim.ID, claim.ExecutionEpoch); err != nil {
 			return err
 		}
+		transcript := result.Evidence[:min(len(result.Evidence), maxAnswerHits)]
+		if r.execution.TranscriptContext {
+			transcript, extra.TranscriptContext, err = r.expandAnswerTranscript(ctx, claim, snapshot.Manifest, transcript)
+			if err != nil {
+				return err
+			}
+		}
 		meter := r.execution.Quota.ForRun(claim.OwnerID, claim.ID, "organizer:supplement", claim.ExecutionEpoch)
-		explanation, err := enrichWithEvidence(ctx, r.execution.Model, snapshot.Question, result.Evidence, extra, meter)
+		explanation, err := enrichWithEvidence(ctx, r.execution.Model, snapshot.Question, transcript, extra, meter)
 		switch {
 		case errors.Is(err, modelquota.ErrAttemptLost):
 			return ErrRunExecutionChanged
@@ -79,8 +86,8 @@ func enrichWithEvidence(ctx context.Context, model *summary.Client, question str
 		inputs = append(inputs, summary.AnswerExcerpt{ID: len(inputs) + 1, Kind: kind, Text: string(characters[:min(len(characters), limit)])})
 		sources = append(sources, ref)
 	}
-	for _, item := range transcript[:min(len(transcript), 6)] {
-		add("transcript", item.EvidenceID, item.Text, 600)
+	for _, item := range transcript {
+		add("transcript", item.EvidenceID, item.Text, maxAnswerCueCharacters)
 	}
 	for _, page := range extra.WebSources {
 		add("web", page.SourceID, page.Excerpt, 1000)
@@ -215,7 +222,7 @@ func (r *Repository) lookupAgentWeb(ctx context.Context, claim agentClaim, query
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 }
 
-func verifyAgentAdditions(tx *gorm.DB, snapshot runSnapshot, result agentservice.TextFactResult) error {
+func verifyAgentAdditions(tx *gorm.DB, owner string, snapshot runSnapshot, result agentservice.TextFactResult) error {
 	extra := result.Additions
 	if extra == nil {
 		if snapshot.WebEnabled {
@@ -266,13 +273,16 @@ func verifyAgentAdditions(tx *gorm.DB, snapshot runSnapshot, result agentservice
 		return agentservice.ErrInvalidRunResult
 	}
 	allowed := make(map[agentservice.AnswerSource]bool)
-	for _, item := range result.Evidence {
+	if err := verifyAnswerContext(tx, owner, snapshot.Manifest, result); err != nil {
+		return err
+	}
+	for _, item := range result.AllTranscriptEvidence() {
 		allowed[agentservice.AnswerSource{Kind: "transcript", ID: item.EvidenceID}] = true
 	}
 	for _, page := range extra.WebSources {
 		allowed[agentservice.AnswerSource{Kind: "web", ID: page.SourceID}] = true
 	}
-	if len(extra.AnswerSources) > 9 || (len(extra.AnswerSources) > 0 && extra.SupplementStatus != "completed") {
+	if len(extra.AnswerSources) > maxAnswerSources || (len(extra.AnswerSources) > 0 && extra.SupplementStatus != "completed") {
 		return agentservice.ErrInvalidRunResult
 	}
 	for _, source := range extra.AnswerSources {

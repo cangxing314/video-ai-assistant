@@ -103,6 +103,16 @@ python scripts/local_course_evaluation.py --manifest evaluation/local/courses.js
 
 服务环境可以按模型兼容性设置 `TEXT_MODEL_GROUNDED_JSON_SCHEMA=true` 或 `TEXT_MODEL_GROUNDED_NO_THINK=true`。这些设置只用于基于证据的问答。评测保留模型权重摘要和回答配置。
 
+### 对照相邻字幕上下文
+
+```powershell
+python scripts/local_course_evaluation.py --manifest evaluation/local/courses.json --hybrid-search --grounded-json-schema --text-model qwen3.5:4b --grounded-no-think --transcript-context
+```
+
+在已有排序命中的前两条附近，最多往前、往后各补三条连续字幕。单段空白超过一秒或超出命中区间前后十秒时停止。对于两个窗口的重复字幕去重，新增上下文最多 12 条及 1800 字。补入的字幕沿用原证据编号和时间戳，引用可以回到原视频。系统从当前轮次固定的已发布构建中取出字幕，并复查素材权限。
+
+报告保留 Top K 的原始排名和模型实际收到的字幕区间覆盖。两项分数分别比较。用相同命令去掉 `--transcript-context` 可作对照。在服务配置中可设置 `TRANSCRIPT_CONTEXT_EXPANSION=true` 启用。
+
 ## 运行路线回归
 
 1. 导入 [素材清单](fixtures/assets.json) 中的三个路线回归字幕，构建并发布各自的字幕索引。 [索引命令](../backend/README.md#构建发布和查询模型索引)

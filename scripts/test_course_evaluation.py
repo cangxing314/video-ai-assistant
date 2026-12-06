@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from course_metrics import review_metrics, review_template, transcription_metrics
 from local_baseline import BaselineError
-from local_course_evaluation import load_cases, load_dataset, retrieval_summary, search_case, search_scores
+from local_course_evaluation import load_cases, load_dataset, measure_answer_context, retrieval_summary, search_case, search_scores
 
 
 def interval(start, end):
@@ -84,6 +84,16 @@ class CourseEvaluationTest(unittest.TestCase):
         self.assertEqual({case["provenance"] for case in cases}, {"synthetic_fixture"})
         self.assertEqual(len(assets), 3)
         self.assertEqual(len(cases), 9)
+
+    def test_answer_context_coverage_does_not_rewrite_ranked_results(self):
+        case = example_case("a", "one", "development")
+        hits = [interval(100, 200)]
+        original = search_scores(hits, case["expected"]["reference_ranges"])
+        row = {"case": case, "ranked_retrieval": {"scores": original},
+               "output": {"evidence": hits, "additions": {"transcript_context": [interval(200, 249)]}}}
+        measured = measure_answer_context(row)
+        self.assertEqual(measured, {"cue_count": 2, "adjacent_cue_count": 1, "reference_coverage": 1})
+        self.assertEqual(original["recall_at_5"], 0)
 
     def test_ranked_evaluation_uses_the_same_search_mode_as_the_agent(self):
         case = example_case("a", "one", "development")

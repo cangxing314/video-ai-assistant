@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"videoassistant/backend/internal/indexing"
 )
@@ -121,6 +122,20 @@ func TestSearchPublishedTranscriptRechecksEvidence(t *testing.T) {
 	if err != nil || len(result.Hits) != 2 || result.Hits[0].SegmentID != first || result.Hits[1].SegmentID != second {
 		t.Fatalf("hybrid result included a foreign or unindexed segment, or ranked the direct match incorrectly: %+v, %v", result, err)
 	}
+	windowScope := func(actor string) *gorm.DB {
+		return testGORM(t, db).Table("video_versions AS vv").
+			Joins("JOIN videos AS v ON v.id = vv.video_id").
+			Where("v.owner_id = ? AND v.deleted_at IS NULL", actor)
+	}
+	pub := result.TranscriptPublication
+	window, err := indexing.ReadFrozenTranscriptWindow(t.Context(), windowScope(owner.ID), pub, first)
+	if err != nil || len(window) != 2 || window[0].SegmentID != first || window[1].SegmentID != second {
+		t.Fatalf("unexpected window or leaked unpublished cue: %+v, %v", window, err)
+	}
+	if window, err := indexing.ReadFrozenTranscriptWindow(t.Context(), windowScope(other.ID), pub, first); len(window) != 0 ||
+		!errors.Is(err, indexing.ErrNoPublishedTranscript) {
+		t.Fatalf("window crossed ownership: %+v, %v", window, err)
+	}
 	changeDuringSearch.Store(1)
 	if result, err := search(owner.ID); !errors.Is(err, indexing.ErrPublicationRevision) || len(result.Hits) != 0 {
 		t.Fatalf("search leaked hits after revision changed: %+v, %v", result, err)
@@ -128,5 +143,9 @@ func TestSearchPublishedTranscriptRechecksEvidence(t *testing.T) {
 	changeDuringSearch.Store(2)
 	if result, err := search(owner.ID); !errors.Is(err, indexing.ErrNoPublishedTranscript) || len(result.Hits) != 0 {
 		t.Fatalf("search leaked hits after deletion: %+v, %v", result, err)
+	}
+	if window, err := indexing.ReadFrozenTranscriptWindow(t.Context(), windowScope(owner.ID), pub, first); len(window) != 0 ||
+		!errors.Is(err, indexing.ErrNoPublishedTranscript) {
+		t.Fatalf("window leaked following deletion: %+v, %v", window, err)
 	}
 }

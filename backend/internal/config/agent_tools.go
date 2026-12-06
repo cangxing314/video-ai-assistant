@@ -11,12 +11,13 @@ import (
 )
 
 type AgentToolsConfig struct {
-	Token            string
-	MilvusEndpoint   string
-	Embedding        *EmbeddingConfig
-	AgentBaseURL     string
-	WebSearchKey     string
-	TranscriptHybrid bool
+	Token             string
+	MilvusEndpoint    string
+	Embedding         *EmbeddingConfig
+	AgentBaseURL      string
+	WebSearchKey      string
+	TranscriptHybrid  bool
+	TranscriptContext bool
 }
 
 func LoadAgentTools(envFile string) (AgentToolsConfig, error) {
@@ -49,6 +50,10 @@ func loadAgentTools(envFile string, get func(string) string) (AgentToolsConfig, 
 	cfg.TranscriptHybrid, err = strconv.ParseBool(withDefault(get("TRANSCRIPT_HYBRID_SEARCH"), "false"))
 	if err != nil {
 		return AgentToolsConfig{}, errors.New("TRANSCRIPT_HYBRID_SEARCH must be a boolean")
+	}
+	cfg.TranscriptContext, err = strconv.ParseBool(withDefault(get("TRANSCRIPT_CONTEXT_EXPANSION"), "false"))
+	if err != nil {
+		return AgentToolsConfig{}, errors.New("TRANSCRIPT_CONTEXT_EXPANSION must be a boolean")
 	}
 	if strings.TrimSpace(get("EMBEDDING_BASE_URL")) != "" && strings.TrimSpace(get("EMBEDDING_MODEL_NAME")) != "" {
 		settings, err := loadEmbedding(envFile, get)

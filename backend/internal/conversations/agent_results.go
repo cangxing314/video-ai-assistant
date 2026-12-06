@@ -93,7 +93,7 @@ func (r *Repository) GetAgentRun(ctx context.Context, owner, id string) (AgentRu
 		if err != nil || view.Result == nil {
 			return err
 		}
-		for _, cite := range view.Result.Evidence {
+		for _, cite := range view.Result.AllTranscriptEvidence() {
 			view.Evidence = append(view.Evidence, map[string]any{
 				"kind": cite.Kind, "video_id": cite.VideoID, "video_title": cite.VideoTitle, "version_id": cite.VersionID,
 				"evidence_id": cite.EvidenceID, "start_ms": cite.StartMS, "end_ms": cite.EndMS, "text": cite.Text,
@@ -166,7 +166,7 @@ func readAgentAnswer(ctx context.Context, tx *gorm.DB, owner string, run Prepare
 			return nil, ErrNotFound
 		}
 	}
-	if err := verifyAgentAdditions(tx, snapshot, result); err != nil {
+	if err := verifyAgentAdditions(tx, owner, snapshot, result); err != nil {
 		if errors.Is(err, agentservice.ErrInvalidRunResult) {
 			return nil, ErrNotFound
 		}

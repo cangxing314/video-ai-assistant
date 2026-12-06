@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"time"
 )
@@ -58,6 +59,13 @@ type TranscriptCitation struct {
 	EndMS       *int64 `json:"end_ms"`
 	Text        string `json:"text"`
 	EvidenceURL string `json:"evidence_url"`
+}
+
+func (result TextFactResult) AllTranscriptEvidence() []TranscriptCitation {
+	if result.Additions == nil || len(result.Additions.TranscriptContext) == 0 {
+		return result.Evidence
+	}
+	return slices.Concat(result.Evidence, result.Additions.TranscriptContext)
 }
 
 type TextFactAnswer struct {

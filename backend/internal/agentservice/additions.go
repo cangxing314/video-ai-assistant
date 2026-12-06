@@ -5,12 +5,13 @@ import "time"
 const SupplementInsufficientEvidence = "insufficient_evidence"
 
 type AnswerAdditions struct {
-	WebStatus        string         `json:"web_status"`
-	WebSources       []WebSource    `json:"web_grounded,omitempty"`
-	SupplementStatus string         `json:"supplement_status"`
-	Supplement       string         `json:"supplementary_explanation,omitempty"`
-	AnswerSources    []AnswerSource `json:"answer_sources,omitempty"`
-	Claims           []AnswerClaim  `json:"claims,omitempty"`
+	WebStatus         string               `json:"web_status"`
+	WebSources        []WebSource          `json:"web_grounded,omitempty"`
+	SupplementStatus  string               `json:"supplement_status"`
+	Supplement        string               `json:"supplementary_explanation,omitempty"`
+	AnswerSources     []AnswerSource       `json:"answer_sources,omitempty"`
+	Claims            []AnswerClaim        `json:"claims,omitempty"`
+	TranscriptContext []TranscriptCitation `json:"transcript_context,omitempty"`
 }
 
 type AnswerClaim struct {

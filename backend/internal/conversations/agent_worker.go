@@ -152,7 +152,7 @@ func (r *Repository) finishAgentRun(ctx context.Context, claim agentClaim, resul
 			if err := verifyTextFactResult(ctx, tx, claim.OwnerID, snapshot.Manifest, limits, *result); err != nil {
 				return err
 			}
-			if err := verifyAgentAdditions(tx, snapshot, *result); err != nil {
+			if err := verifyAgentAdditions(tx, claim.OwnerID, snapshot, *result); err != nil {
 				return err
 			}
 			body, err := json.Marshal(result)

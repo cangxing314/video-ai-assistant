@@ -108,10 +108,11 @@ def load_dataset(manifest_path):
     return assets, cases, provenance
 
 
-def search_scores(hits, ranges):
-    def overlaps(hit, target):
-        return hit["start_ms"] < target["end_ms"] and target["start_ms"] < hit["end_ms"]
+def overlaps(hit, target):
+    return hit["start_ms"] < target["end_ms"] and target["start_ms"] < hit["end_ms"]
 
+
+def search_scores(hits, ranges):
     result = {}
     for k in KS:
         matched = [any(overlaps(hit, target) for hit in hits[:k]) for target in ranges]
@@ -201,7 +202,7 @@ def search_case(item, material, owner, env, env_file, binary):
 def check_citations(api, row):
     output = row.get("output") or {}
     material = row["material"]
-    for cite in output.get("evidence") or []:
+    for cite in (output.get("evidence") or []) + transcript_context_cues(output):
         source = api.call("GET", cite["evidence_url"])
         require(cite["video_id"] == source["video_id"] == material["video_id"]
                 and cite["version_id"] == source["version_id"] == material["version_id"]
@@ -219,6 +220,25 @@ def check_citations(api, row):
                 "The measured search did not use the same publication as the experiment")
 
 
+def transcript_context_cues(output):
+    additions = output.get("additions") or {}
+    return additions.get("transcript_context") or []
+
+
+def measure_answer_context(row):
+    raw = row["ranked_retrieval"]
+    if raw is None:
+        return None
+    output = row.get("output")
+    if output is None:
+        return None
+    ranges = row["case"]["expected"]["reference_ranges"]
+    context = transcript_context_cues(output)
+    cues = (output.get("evidence") or [])[:6] + context
+    matches = sum(any(overlaps(cue, target) for cue in cues) for target in ranges)
+    return {"cue_count": len(cues), "adjacent_cue_count": len(context), "reference_coverage": matches / len(ranges)}
+
+
 def retrieval_summary(searches):
     successful = [item["scores"] for item in searches if item["status"] == "succeeded"]
     metrics = {key: mean(scores[key] for scores in successful) if successful else None
@@ -232,6 +252,7 @@ def evaluate(api, env, env_file, binary, report, assets, cases, provenance, spli
     relevant_assets = {item["input"]["asset_ref"] for item in cases}
     report.update(provenance=provenance, split=split,
                   retrieval_mode="hybrid" if env["TRANSCRIPT_HYBRID_SEARCH"] == "true" else "dense",
+                  transcript_context_expansion=env["TRANSCRIPT_CONTEXT_EXPANSION"] == "true",
                   agent_mode="multi", human_review={"reviewed": 0, "correctness": None, "support": None})
     report["host"] = {"system": platform.system(), "machine": platform.machine(), "processor": platform.processor()}
     owner = register(api)
@@ -266,7 +287,12 @@ def evaluate(api, env, env_file, binary, report, assets, cases, provenance, spli
         for row in result["results"]:
             row["ranked_retrieval"] = retrieval[row["case"]["case_id"]]
             check_citations(api, row)
+            row["answer_context"] = measure_answer_context(row)
         stage["citations_verified"] = True
+        measured = [row["answer_context"] for row in result["results"] if row["answer_context"] is not None]
+        if measured:
+            stage["answer_context_reference_coverage"] = mean(item["reference_coverage"] for item in measured)
+            stage["mean_answer_context_cues"] = mean(item["cue_count"] for item in measured)
         stage["model_status_counts"] = dict(Counter(
             ((row.get("output") or {}).get("additions") or {}).get("supplement_status", "missing")
             for row in result["results"]
@@ -282,6 +308,7 @@ def main():
     parser.add_argument("--hybrid-search", action="store_true", help="compare BM25 and vector rank fusion against dense retrieval")
     parser.add_argument("--grounded-json-schema", action="store_true", help="constrain grounded answers with the local model's JSON Schema mode")
     parser.add_argument("--grounded-no-think", action="store_true", help="disable thinking for supported local reasoning models")
+    parser.add_argument("--transcript-context", action="store_true", help="add bounded neighboring cues around the top transcript hits")
     parser.add_argument("--text-model", default=TEXT_MODEL, help="installed local Ollama model for text generation")
     args = parser.parse_args()
     try:
@@ -301,7 +328,8 @@ def main():
 
     return run_local("course-evaluation", checks, extra_commands=("index-preview",), visual=visual,
                      hybrid=args.hybrid_search, grounded_schema=args.grounded_json_schema,
-                     grounded_no_think=args.grounded_no_think, text_model=args.text_model)
+                     grounded_no_think=args.grounded_no_think, text_model=args.text_model,
+                     transcript_context=args.transcript_context)
 
 
 if __name__ == "__main__":

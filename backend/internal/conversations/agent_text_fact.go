@@ -145,7 +145,7 @@ func verifyFactCitations(ctx context.Context, tx *gorm.DB, owner string, manifes
 	}
 	ids := make([]string, 0, len(citations))
 	for _, cite := range citations {
-		path := "/api/v1/runs/" + run + "/videos/" + member.VideoID + "/evidence/transcript/" + cite.EvidenceID
+		path := transcriptRunEvidenceURL(run, member.VideoID, cite.EvidenceID)
 		if cite.Kind != "transcript" || cite.VersionID != *member.VersionID || cite.VideoTitle != title ||
 			cite.StartMS == nil || cite.EndMS == nil || cite.EvidenceURL != path {
 			return agentservice.ErrInvalidRunResult

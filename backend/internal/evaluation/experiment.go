@@ -36,6 +36,9 @@ func NewProfile(tools config.AgentToolsConfig, model *summary.Client, limits con
 	if tools.TranscriptHybrid {
 		profile.ToolRevision = indexing.TranscriptHybridRevision
 	}
+	if tools.TranscriptContext {
+		profile.ToolRevision += "+" + indexing.TranscriptContextRevision
+	}
 	embeddingBase := ""
 	if tools.Embedding != nil {
 		profile.Embedding = tools.Embedding.Model

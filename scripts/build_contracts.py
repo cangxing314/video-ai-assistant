@@ -278,16 +278,22 @@ schemas = {
         'text': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
         'sources': {'type': 'array', 'items': ref('ChatAnswerSource'), 'minItems': 1, 'maxItems': 9},
     }, ['text', 'sources']),
+    'ChatTranscriptContext': obj({
+        'kind': {'const': 'transcript'}, 'video_id': ID, 'video_title': TEXT, 'version_id': ID,
+        'evidence_id': ID, 'start_ms': {'type': 'integer', 'minimum': 0},
+        'end_ms': {'type': 'integer', 'minimum': 1}, 'text': TEXT, 'evidence_url': TEXT,
+    }, ['kind', 'video_id', 'video_title', 'version_id', 'evidence_id', 'start_ms', 'end_ms', 'text', 'evidence_url']),
     'ChatRunAdditions': obj({
         'web_status': {'enum': ['disabled', 'skipped', 'unavailable', 'no_results', 'failed', 'partial', 'completed']},
         'web_grounded': {'type': 'array', 'items': ref('WebSource'), 'minItems': 1, 'maxItems': 3},
         'supplement_status': {'enum': ['unavailable', 'skipped', 'quota_limited', 'failed', 'completed', 'insufficient_evidence']},
         'supplementary_explanation': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
         'answer_sources': {
-            'type': 'array', 'minItems': 1, 'maxItems': 9,
+            'type': 'array', 'minItems': 1, 'maxItems': 12,
             'items': ref('ChatAnswerSource'),
         },
         'claims': {'type': 'array', 'items': ref('ChatAnswerClaim'), 'minItems': 1, 'maxItems': 3},
+        'transcript_context': {'type': 'array', 'items': ref('ChatTranscriptContext'), 'minItems': 1, 'maxItems': 12},
     }, ['web_status', 'supplement_status']),
     'UsageTotals': obj({
         'calls': {'type': 'integer', 'minimum': 1}, 'tokens': {'type': 'integer', 'minimum': 0},

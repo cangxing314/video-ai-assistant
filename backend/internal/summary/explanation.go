@@ -120,7 +120,7 @@ func parseEvidenceClaims(raw, question string, excerpts []AnswerExcerpt) ([]Evid
 	if output.Claims == nil && output.Answer != "" {
 		// Compatible gateways may still use the older single-answer object.
 		output.Claims = []draft{{Text: output.Answer, Sources: output.Sources}}
-		charLimit, sourceLimit = 2000, len(excerpts)
+		charLimit, sourceLimit = 2000, min(len(excerpts), 9)
 	} else if output.Claims == nil || output.Answer != "" || len(output.Sources) > 0 {
 		return nil, errors.New("invalid evidence answer")
 	}
