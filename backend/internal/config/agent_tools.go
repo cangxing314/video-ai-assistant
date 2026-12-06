@@ -11,11 +11,12 @@ import (
 )
 
 type AgentToolsConfig struct {
-	Token          string
-	MilvusEndpoint string
-	Embedding      *EmbeddingConfig
-	AgentBaseURL   string
-	WebSearchKey   string
+	Token            string
+	MilvusEndpoint   string
+	Embedding        *EmbeddingConfig
+	AgentBaseURL     string
+	WebSearchKey     string
+	TranscriptHybrid bool
 }
 
 func LoadAgentTools(envFile string) (AgentToolsConfig, error) {
@@ -45,6 +46,10 @@ func loadAgentTools(envFile string, get func(string) string) (AgentToolsConfig, 
 	cfg := AgentToolsConfig{Token: token, MilvusEndpoint: endpoint,
 		AgentBaseURL: withDefault(get("AGENT_BASE_URL"), "http://127.0.0.1:"+agentPort),
 		WebSearchKey: strings.TrimSpace(get("BRAVE_SEARCH_API_KEY"))}
+	cfg.TranscriptHybrid, err = strconv.ParseBool(withDefault(get("TRANSCRIPT_HYBRID_SEARCH"), "false"))
+	if err != nil {
+		return AgentToolsConfig{}, errors.New("TRANSCRIPT_HYBRID_SEARCH must be a boolean")
+	}
 	if strings.TrimSpace(get("EMBEDDING_BASE_URL")) != "" && strings.TrimSpace(get("EMBEDDING_MODEL_NAME")) != "" {
 		settings, err := loadEmbedding(envFile, get)
 		if err != nil {

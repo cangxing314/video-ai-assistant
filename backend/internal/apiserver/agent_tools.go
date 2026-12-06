@@ -109,8 +109,7 @@ func (s *server) searchAgentTranscript(c *gin.Context) {
 		s.serviceError(c, err)
 		return
 	}
-	result, err := s.conversations.SearchAgentTranscript(c.Request.Context(), run, input.ExecutionEpoch, input.Query,
-		s.agentTools.MilvusEndpoint, s.agentTools.Embedding)
+	result, err := s.conversations.SearchAgentTranscript(c.Request.Context(), run, input.ExecutionEpoch, input.Query, s.agentTools)
 	done(err)
 	if err != nil {
 		s.serviceError(c, err)

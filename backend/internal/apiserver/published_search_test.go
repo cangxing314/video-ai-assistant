@@ -114,6 +114,13 @@ func TestSearchPublishedTranscriptRechecksEvidence(t *testing.T) {
 	if err != nil || result.BuildID != buildID || result.VersionID != versionID || result.Revision != 1 || !slices.Equal(result.Hits, want) {
 		t.Fatalf("search result = %+v, %v; want hits %+v", result, err, want)
 	}
+	// The same-version segment omitted from the manifest must stay unavailable to keyword search.
+	dbExec(t, db, "UPDATE segments SET content = 'ARM64 APK' WHERE id IN (?, ?, ?)", first, outside, foreign)
+	hybrid := indexing.TranscriptSearchOptions{MilvusEndpoint: milvus.URL, Query: "ARM64 APK", Limit: 6, Hybrid: true}
+	result, err = indexing.SearchPublishedTranscriptWithOptions(t.Context(), db, owner.ID, versionID, hybrid)
+	if err != nil || len(result.Hits) != 2 || result.Hits[0].SegmentID != first || result.Hits[1].SegmentID != second {
+		t.Fatalf("hybrid result included a foreign or unindexed segment, or ranked the direct match incorrectly: %+v, %v", result, err)
+	}
 	changeDuringSearch.Store(1)
 	if result, err := search(owner.ID); !errors.Is(err, indexing.ErrPublicationRevision) || len(result.Hits) != 0 {
 		t.Fatalf("search leaked hits after revision changed: %+v, %v", result, err)

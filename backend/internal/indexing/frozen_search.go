@@ -16,6 +16,7 @@ type TranscriptSearchOptions struct {
 	Query          string
 	Limit          int
 	Embedding      *config.EmbeddingConfig
+	Hybrid         bool
 	EmbedQuery     func(context.Context, *embedding.Client, string) (embedding.Result, error)
 }
 

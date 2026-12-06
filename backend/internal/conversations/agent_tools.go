@@ -19,8 +19,8 @@ var ErrRunExecutionChanged = errors.New("the run does not have an active executi
 
 // SearchAgentTranscript resolves the owner, scope and limits from the run and rechecks
 // the active execution before vector searches and in the final evidence read snapshot.
-func (r *Repository) SearchAgentTranscript(ctx context.Context, runID string, epoch uint64, query, milvus string,
-	embedding *config.EmbeddingConfig,
+func (r *Repository) SearchAgentTranscript(ctx context.Context, runID string, epoch uint64, query string,
+	tools config.AgentToolsConfig,
 ) (ManifestTranscriptScopeResult, error) {
 	db := r.db.WithContext(ctx)
 	owner, err := activeRunOwner(db, runID, epoch)
@@ -42,10 +42,11 @@ func (r *Repository) SearchAgentTranscript(ctx context.Context, runID string, ep
 		return nil
 	}
 	options := indexing.TranscriptSearchOptions{
-		MilvusEndpoint: milvus, Query: query, Limit: limits.HitsPerMember, Embedding: embedding,
+		MilvusEndpoint: tools.MilvusEndpoint, Query: query, Limit: limits.HitsPerMember,
+		Embedding: tools.Embedding, Hybrid: tools.TranscriptHybrid,
 	}
-	if embedding != nil {
-		options.EmbedQuery = r.meteredQueryEmbedding(owner, runID, epoch, embedding.Model)
+	if tools.Embedding != nil {
+		options.EmbedQuery = r.meteredQueryEmbedding(owner, runID, epoch, tools.Embedding.Model)
 	}
 	return r.searchManifestScopeTranscript(ctx, owner, snapshot.Manifest, limits.MemberLimit, options, check)
 }

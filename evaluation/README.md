@@ -79,6 +79,17 @@ python scripts/course_metrics.py --asr evaluation/local/asr-samples.json
 
 这些结果含题目、模型输出和字幕证据，只在本地保留。真实课程质量需要真实素材与人工评分。
 
+### 对照字幕检索策略
+
+在同一份清单和同一个集合上运行两轮。第一轮使用稠密向量搜索，第二轮增加关键词排名融合。报告的 `retrieval_mode` 和实验配置中的工具版本记录了这项差异。用逐题时间区间命中和答复核对衡量收益。
+
+```powershell
+python scripts/local_course_evaluation.py --manifest evaluation/local/courses.json --split development
+python scripts/local_course_evaluation.py --manifest evaluation/local/courses.json --split development --hybrid-search
+```
+
+混合检索为已有发布字幕计算 BM25，与同版本的向量结果做倒数排名融合。中文按相邻汉字、英文和数字按词元匹配。当前实现对最多 4000 个已发布字幕片段进行查询时扫描，更长的素材沿用向量检索。它使用现有索引的构建清单和授权快照。部署版实验可在 API 的环境配置中设置 `TRANSCRIPT_HYBRID_SEARCH=true`。
+
 ## 运行路线回归
 
 1. 导入 [素材清单](fixtures/assets.json) 中的三个路线回归字幕，构建并发布各自的字幕索引。 [索引命令](../backend/README.md#构建发布和查询模型索引)

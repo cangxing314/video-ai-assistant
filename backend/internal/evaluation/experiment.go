@@ -12,6 +12,7 @@ import (
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/conversations"
 	"videoassistant/backend/internal/idempotency"
+	"videoassistant/backend/internal/indexing"
 	"videoassistant/backend/internal/paging"
 	"videoassistant/backend/internal/summary"
 )
@@ -32,6 +33,9 @@ type Profile struct {
 func NewProfile(tools config.AgentToolsConfig, model *summary.Client, limits config.ModelQuotaConfig) Profile {
 	profile := Profile{TextModel: model.ExplanationProfile(), Embedding: "disabled",
 		ToolRevision: toolRevision, ModelCalls: limits.RunCalls, WebConfigured: tools.WebSearchKey != ""}
+	if tools.TranscriptHybrid {
+		profile.ToolRevision = indexing.TranscriptHybridRevision
+	}
 	embeddingBase := ""
 	if tools.Embedding != nil {
 		profile.Embedding = tools.Embedding.Model

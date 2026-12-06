@@ -2,10 +2,11 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from course_metrics import review_metrics, review_template, transcription_metrics
 from local_baseline import BaselineError
-from local_course_evaluation import load_cases, load_dataset, retrieval_summary, search_scores
+from local_course_evaluation import load_cases, load_dataset, retrieval_summary, search_case, search_scores
 
 
 def interval(start, end):
@@ -83,6 +84,16 @@ class CourseEvaluationTest(unittest.TestCase):
         self.assertEqual({case["provenance"] for case in cases}, {"synthetic_fixture"})
         self.assertEqual(len(assets), 3)
         self.assertEqual(len(cases), 9)
+
+    def test_ranked_evaluation_uses_the_same_search_mode_as_the_agent(self):
+        case = example_case("a", "one", "development")
+        result = {"version_id": "v1", "build_id": "b1", "revision": 1, "hits": []}
+        with patch("local_course_evaluation.run_command", return_value=json.dumps(result)) as run:
+            for enabled in (False, True):
+                env = {"TRANSCRIPT_HYBRID_SEARCH": str(enabled).lower(), "MILVUS_PORT": "19530"}
+                report = search_case(case, {"version_id": "v1"}, "owner", env, "dev.env", "index-preview")
+                self.assertEqual(report["publication"]["build_id"], "b1")
+                self.assertEqual("-hybrid" in run.call_args.args[0], enabled)
 
 
 class CourseMetricsTest(unittest.TestCase):

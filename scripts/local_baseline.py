@@ -354,7 +354,7 @@ def exercise(api, compose, env, fixture, report):
         result.update(model=summary["model"], prompt_revision=summary["prompt_revision"])
 
 
-def run_local(label, run_checks, *, extra_commands=(), visual=False):
+def run_local(label, run_checks, *, extra_commands=(), visual=False, hybrid=False):
     run_id = uuid4().hex[:12]
     project = f"video-{label}-{run_id}"
     work = ROOT / ".local" / label / run_id
@@ -369,6 +369,7 @@ def run_local(label, run_checks, *, extra_commands=(), visual=False):
     try:
         with step(report, current) as result:
             env = baseline_env(os.environ, local_ports(), work / "assets")
+            env["TRANSCRIPT_HYBRID_SEARCH"] = "true" if hybrid else "false"
             if visual:
                 env.update(VISION_MODEL_BASE_URL=OLLAMA + "/v1", VISION_MODEL_NAME=TEXT_MODEL)
             env_file = work / "baseline.env"

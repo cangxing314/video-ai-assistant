@@ -183,11 +183,12 @@ def search_case(item, material, owner, env, env_file, binary):
     if turns:
         query = "".join(f"{turn['role']}: {turn['content']}\n" for turn in turns) + "user: " + query
     started = time.monotonic()
+    command = [str(binary), "-env-file", env_file, "-embedding", "-owner", owner, "-version", material["version_id"],
+               "-milvus-url", f"http://127.0.0.1:{env['MILVUS_PORT']}", "-query=" + query, "-limit", str(LIMIT)]
+    if env["TRANSCRIPT_HYBRID_SEARCH"] == "true":
+        command.append("-hybrid")
     try:
-        result = json.loads(run_command([
-            str(binary), "-env-file", env_file, "-embedding", "-owner", owner, "-version", material["version_id"],
-            "-milvus-url", f"http://127.0.0.1:{env['MILVUS_PORT']}", "-query=" + query, "-limit", str(LIMIT),
-        ], env, cwd=ROOT / "backend", timeout=45))
+        result = json.loads(run_command(command, env, cwd=ROOT / "backend", timeout=45))
     except (subprocess.SubprocessError, ValueError) as error:
         return {"status": "error", "error": type(error).__name__}
     require(result["version_id"] == material["version_id"], "The search used the wrong version")
@@ -230,6 +231,7 @@ def evaluate(api, env, env_file, binary, report, assets, cases, provenance, spli
     cases = [item for item in cases if item["split"] == split]
     relevant_assets = {item["input"]["asset_ref"] for item in cases}
     report.update(provenance=provenance, split=split,
+                  retrieval_mode="hybrid" if env["TRANSCRIPT_HYBRID_SEARCH"] == "true" else "dense",
                   agent_mode="multi", human_review={"reviewed": 0, "correctness": None, "support": None})
     report["host"] = {"system": platform.system(), "machine": platform.machine(), "processor": platform.processor()}
     owner = register(api)
@@ -277,6 +279,7 @@ def main():
     source.add_argument("--manifest", type=Path, help="local annotated course manifest")
     source.add_argument("--regression", action="store_true", help="run the tracked synthetic regression subset")
     parser.add_argument("--split", choices=("development", "holdout"), default="development")
+    parser.add_argument("--hybrid-search", action="store_true", help="compare BM25 and vector rank fusion against dense retrieval")
     args = parser.parse_args()
     try:
         assets, cases, provenance = load_dataset(args.manifest)
@@ -293,7 +296,7 @@ def main():
                                encoding="utf-8")
         report["review_template"] = review_path.name
 
-    return run_local("course-evaluation", checks, extra_commands=("index-preview",), visual=visual)
+    return run_local("course-evaluation", checks, extra_commands=("index-preview",), visual=visual, hybrid=args.hybrid_search)
 
 
 if __name__ == "__main__":

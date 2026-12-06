@@ -43,24 +43,26 @@ type publishedTranscriptBuild struct {
 }
 
 func SearchPublishedTranscript(ctx context.Context, db *sql.DB, endpoint, ownerID, versionID, query string, limit int) (TranscriptSearchResult, error) {
-	return searchPublishedTranscript(ctx, db, endpoint, ownerID, versionID, query, limit, nil)
+	return SearchPublishedTranscriptWithOptions(ctx, db, ownerID, versionID, TranscriptSearchOptions{
+		MilvusEndpoint: endpoint, Query: query, Limit: limit,
+	})
 }
 
 func SearchPublishedEmbeddingTranscript(ctx context.Context, db *sql.DB, endpoint, ownerID, versionID, query string, limit int, cfg config.EmbeddingConfig) (TranscriptSearchResult, error) {
-	return searchPublishedTranscript(ctx, db, endpoint, ownerID, versionID, query, limit, &cfg)
+	return SearchPublishedTranscriptWithOptions(ctx, db, ownerID, versionID, TranscriptSearchOptions{
+		MilvusEndpoint: endpoint, Query: query, Limit: limit, Embedding: &cfg,
+	})
 }
 
-func searchPublishedTranscript(ctx context.Context, db *sql.DB, endpoint, ownerID, versionID, query string, limit int, cfg *config.EmbeddingConfig) (TranscriptSearchResult, error) {
-	if err := validateTranscriptSearch(query, limit); err != nil {
+func SearchPublishedTranscriptWithOptions(ctx context.Context, db *sql.DB, ownerID, versionID string, options TranscriptSearchOptions) (TranscriptSearchResult, error) {
+	if err := options.Validate(); err != nil {
 		return TranscriptSearchResult{}, err
 	}
 	build, err := readPublishedBuild(ctx, db, ownerID, versionID)
 	if err != nil {
 		return TranscriptSearchResult{}, err
 	}
-	candidates, err := searchTranscriptCandidates(ctx, ownerID, TranscriptSearchOptions{
-		MilvusEndpoint: endpoint, Query: query, Limit: limit, Embedding: cfg,
-	}, build)
+	candidates, err := searchTranscriptCandidates(ctx, ownerID, options, build)
 	if err != nil {
 		return TranscriptSearchResult{}, err
 	}
@@ -106,8 +108,10 @@ func ValidateTranscriptQuery(query string) error {
 }
 
 type transcriptCandidates struct {
-	ids    []string
-	scores map[string]float64
+	ids         []string
+	scores      map[string]float64
+	hybridQuery string
+	limit       int
 }
 
 func searchTranscriptCandidates(ctx context.Context, ownerID string, options TranscriptSearchOptions, build publishedTranscriptBuild) (transcriptCandidates, error) {
@@ -143,7 +147,11 @@ func searchTranscriptCandidates(ctx context.Context, ownerID string, options Tra
 			break
 		}
 	}
-	return transcriptCandidates{ids: ids, scores: scores}, nil
+	result := transcriptCandidates{ids: ids, scores: scores, limit: options.Limit}
+	if options.Hybrid {
+		result.hybridQuery = options.Query
+	}
+	return result, nil
 }
 
 func (c transcriptCandidates) resolve(ctx context.Context, db transcript.Reader, publication TranscriptPublication) (TranscriptSearchResult, error) {
@@ -157,6 +165,13 @@ func (c transcriptCandidates) resolve(ctx context.Context, db transcript.Reader,
 			row.Score = c.scores[id]
 			result.Hits = append(result.Hits, row)
 		}
+	}
+	if c.hybridQuery != "" {
+		hits, err := hybridTranscriptHits(ctx, db, publication, result.Hits, c.hybridQuery, c.limit)
+		if err != nil {
+			return TranscriptSearchResult{}, err
+		}
+		result.Hits = hits
 	}
 	return result, nil
 }

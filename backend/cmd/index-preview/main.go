@@ -20,7 +20,7 @@ import (
 type previewOptions struct {
 	envFile, owner, version, milvusURL, buildID string
 	record, publish                             bool
-	embedding                                   bool
+	embedding, hybrid                           bool
 	revision                                    uint64
 	query                                       *string
 	limit                                       int
@@ -36,6 +36,7 @@ func main() {
 	flag.BoolVar(&options.record, "record", false, "record the build in MySQL after verification")
 	flag.BoolVar(&options.publish, "publish", false, "switch the publication to a verified build")
 	flag.BoolVar(&options.embedding, "embedding", false, "build, publish or search model-backed transcript vectors")
+	flag.BoolVar(&options.hybrid, "hybrid", false, "fuse transcript keyword and vector rankings when searching")
 	flag.Uint64Var(&options.revision, "revision", 0, "current publication revision (0 for first publication)")
 	flag.Func("query", "search text for the published index", func(query string) error {
 		options.query = &query
@@ -60,6 +61,8 @@ func main() {
 
 func run(ctx context.Context, options previewOptions) error {
 	switch {
+	case options.hybrid && options.query == nil:
+		return errors.New("-hybrid requires -query")
 	case options.embedding && options.milvusURL == "":
 		return errors.New("-embedding requires -milvus-url")
 	case options.embedding && (options.record || (options.buildID != "" && !options.publish)):
@@ -94,6 +97,22 @@ func run(ctx context.Context, options previewOptions) error {
 	defer db.Close()
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
+	if options.query != nil {
+		search := indexing.TranscriptSearchOptions{MilvusEndpoint: options.milvusURL, Query: *options.query,
+			Limit: options.limit, Hybrid: options.hybrid}
+		if options.embedding {
+			settings, err := config.LoadEmbedding(options.envFile)
+			if err != nil {
+				return err
+			}
+			search.Embedding = &settings
+		}
+		result, err := indexing.SearchPublishedTranscriptWithOptions(ctx, db, ownerID.String(), versionID.String(), search)
+		if err != nil {
+			return err
+		}
+		return encoder.Encode(result)
+	}
 	if options.embedding {
 		if options.publish {
 			buildID, err := uuid.Parse(options.buildID)
@@ -110,25 +129,11 @@ func run(ctx context.Context, options previewOptions) error {
 		if err != nil {
 			return err
 		}
-		if options.query != nil {
-			result, err := indexing.SearchPublishedEmbeddingTranscript(ctx, db, options.milvusURL, ownerID.String(), versionID.String(), *options.query, options.limit, settings)
-			if err != nil {
-				return err
-			}
-			return encoder.Encode(result)
-		}
 		build, err := indexing.BuildTranscriptEmbeddingIndex(ctx, db, options.milvusURL, ownerID.String(), versionID.String(), settings)
 		if err != nil {
 			return err
 		}
 		return encoder.Encode(build)
-	}
-	if options.query != nil {
-		result, err := indexing.SearchPublishedTranscript(ctx, db, options.milvusURL, ownerID.String(), versionID.String(), *options.query, options.limit)
-		if err != nil {
-			return err
-		}
-		return encoder.Encode(result)
 	}
 	input, err := indexing.PrepareTranscript(ctx, db, ownerID.String(), versionID.String())
 	if err != nil {
