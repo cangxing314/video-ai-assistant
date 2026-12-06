@@ -145,6 +145,24 @@ class CourseMetricsTest(unittest.TestCase):
         result = review_metrics(experiment, review)
         self.assertEqual((result["false_answer"], result["no_answer"]), (0, 1))
 
+    def test_review_accepts_adjacent_transcript_cues_as_sources(self):
+        answerable = example_case("answerable", "one", "development")
+        experiment = {"id": "test", "results": [
+            {"case": answerable, "output": {
+                "evidence": [{"evidence_id": "a"}],
+                "additions": {"transcript_context": [{"evidence_id": "adjacent"}]},
+            }},
+        ]}
+        review = review_template(experiment)
+        review["cases"][0].update(correct=True, answer_state="answered", claims=[
+            {"text": "Cobalt", "supported": True, "evidence_ids": ["adjacent"]},
+        ])
+        result = review_metrics(experiment, review)
+        self.assertEqual((result["reviewed"], result["accuracy"], result["claim_support"]), (1, 1, 1))
+        review["cases"][0]["claims"][0]["evidence_ids"] = ["missing"]
+        with self.assertRaisesRegex(BaselineError, "invalid claim"):
+            review_metrics(experiment, review)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -78,6 +78,8 @@ def review_metrics(experiment, reviews):
         # Resolve the review's source IDs within this question only.
         sources = {cite["evidence_id"] for cite in output.get("evidence") or []}
         sources.update(frame["frame_id"] for frame in (output.get("collaboration") or {}).get("frames") or [])
+        # Adjacent transcript cues are cited by their original evidence IDs, so they are valid sources too.
+        sources.update(cue["evidence_id"] for cue in (output.get("additions") or {}).get("transcript_context") or [])
         for claim in claims:
             referenced = claim["evidence_ids"]
             require(bool(claim["text"].strip()) and type(claim["supported"]) is bool
