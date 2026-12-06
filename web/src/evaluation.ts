@@ -17,7 +17,7 @@ type Frame = {video_id: string; version_id: string; text: string; timestamp_us: 
 type RunOutput = {
   status: string; answer: {message: string; excerpts: {text: string}[]};
   evidence: Cite[]; collaboration?: {frames: Frame[]; conflicts: unknown[]};
-  additions?: {supplementary_explanation?: string; web_grounded?: {title: string; url: string; excerpt: string}[]};
+  additions?: {supplement_status?: string; supplementary_explanation?: string; web_grounded?: {title: string; url: string; excerpt: string}[]};
 };
 type CaseResult = {
   id: string; status: string; error_code: string | null;
@@ -258,7 +258,10 @@ export function createEvaluationPage(deps: Dependencies) {
     if (result.output) {
       const output = result.output;
       const answer = sourceBlock("answer", "回答");
-      answer.append(node("p", [output.answer.message, ...output.answer.excerpts.map(item => item.text)].join("\n")));
+      const answerText = output.additions?.supplement_status === "insufficient_evidence"
+        ? "当前资料没有提供回答这个问题所需的信息。"
+        : [output.answer.message, ...output.answer.excerpts.map(item => item.text)].join("\n");
+      answer.append(node("p", answerText));
       view.append(answer);
       const frames = output.collaboration?.frames ?? [];
       if (output.evidence.length || frames.length) {

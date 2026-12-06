@@ -150,7 +150,9 @@ func TestChatWebOptInPreservesSourceLabelsAndDegrades(t *testing.T) {
 				t.Error("grounded answer model did not receive the saved webpage excerpt")
 			}
 			_, _ = io.WriteString(w, `{"model":"fixture",
-				"choices":[{"finish_reason":"stop","message":{"content":"{\"answer\":\"根据页面说明，光伏发电依靠光能。\",\"sources\":[1]}"}}]}`)
+				"choices":[{"finish_reason":"stop","message":{"content":"{\"claims\":[{\"text\":\"根据页面说明，光伏发电依靠光能。\",\"sources\":[1]}]}"}}]}`)
+		case 4:
+			_, _ = io.WriteString(w, `{"model":"fixture","choices":[{"finish_reason":"stop","message":{"content":"{\"claims\":[]}"}}]}`)
 		default:
 			http.Error(w, "fixture upstream unavailable", http.StatusServiceUnavailable)
 		}
@@ -166,7 +168,7 @@ func TestChatWebOptInPreservesSourceLabelsAndDegrades(t *testing.T) {
 			if query != "查找光伏原理的网页" {
 				t.Errorf("unexpected provider query %q", query)
 			}
-			if webCalls.Add(1) == 1 {
+			if webCalls.Add(1) != 2 {
 				return chatPageFixture(), "completed", nil
 			}
 			return nil, "failed", nil
@@ -201,6 +203,9 @@ func TestChatWebOptInPreservesSourceLabelsAndDegrades(t *testing.T) {
 	if len(refs) != 1 || refs[0] != (agentservice.AnswerSource{Kind: "web", ID: source.SourceID}) {
 		t.Fatalf("model answer did not retain the verified source: %+v", refs)
 	}
+	if claims := view.Result.Additions.Claims; len(claims) != 1 || len(claims[0].Sources) != 1 || claims[0].Sources[0] != refs[0] {
+		t.Fatalf("published claim lost its source: %+v", claims)
+	}
 	web := request(f.handler, "GET", "/api/v1/runs/"+run+"/web-sources/"+source.SourceID, f.token, "", nil)
 	wantStatus(t, web, http.StatusOK)
 	if saved := readResponse[conversations.WebSource](t, web); saved.Excerpt != chatPageFixture()[0].Excerpt || saved.FetchedAt.IsZero() {
@@ -216,6 +221,14 @@ func TestChatWebOptInPreservesSourceLabelsAndDegrades(t *testing.T) {
 		view.Result.Additions.WebStatus != "failed" || view.Result.Answer.Message == "" || len(view.Evidence) != 0 ||
 		view.Result.Additions.SupplementStatus != "failed" || view.Usage["unknown"].Calls != 1 {
 		t.Fatalf("web failure discarded the base answer: %+v", view)
+	}
+	run = f.ask(t, "insufficient-evidence", &enabled)
+	runOneChat(t, repo, client)
+	view = f.view(t, run)
+	if view.Status != "succeeded" || view.Result == nil || view.Result.Additions == nil ||
+		view.Result.Additions.SupplementStatus != agentservice.SupplementInsufficientEvidence ||
+		len(view.Result.Additions.AnswerSources) != 0 || len(view.Evidence) != 1 {
+		t.Fatalf("explicit refusal was not published alongside the source material: %+v", view)
 	}
 }
 

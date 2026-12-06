@@ -1,3 +1,5 @@
+type ChatReference = {kind: "transcript" | "web"; id: string};
+
 export type ChatRun = {
   id: string;
   status: string;
@@ -11,7 +13,8 @@ export type ChatRun = {
       web_grounded?: {source_id?: string; title: string; excerpt: string; url: string}[];
       supplement_status: string;
       supplementary_explanation?: string;
-      answer_sources?: {kind: "transcript" | "web"; id: string}[];
+      answer_sources?: ChatReference[];
+      claims?: {text: string; sources: ChatReference[]}[];
     };
   } | null;
   evidence: {evidence_id?: string; start_ms?: number; video_id?: string}[];
@@ -25,15 +28,22 @@ export function chatSections(run: ChatRun, video: string): ChatSection[] {
   if (!result) return [];
   const sections: ChatSection[] = [];
   const extra = result.additions;
+  if (extra?.supplement_status === "insufficient_evidence") {
+    sections.push({label: "证据不足", kind: "model", quotes: [{text: "当前资料没有提供回答这个问题所需的信息。"}]});
+  }
   if (extra?.supplementary_explanation && extra.supplement_status === "completed" && extra.answer_sources?.length) {
-    const quotes: ChatQuote[] = [{text: extra.supplementary_explanation}];
-    for (const ref of extra.answer_sources) {
-      if (ref.kind === "transcript") {
-        const source = run.evidence.find(item => item.evidence_id === ref.id && item.video_id === video);
-        if (source?.start_ms !== undefined) quotes.push({text: "引用字幕", time: source.start_ms});
-      } else {
-        const page = extra.web_grounded?.find(item => item.source_id === ref.id);
-        if (page) quotes.push({text: "引用网页", title: page.title, url: safeLink(page.url)});
+    const claims = extra.claims ?? [{text: extra.supplementary_explanation, sources: extra.answer_sources}];
+    const quotes: ChatQuote[] = [];
+    for (const claim of claims) {
+      quotes.push({text: claim.text});
+      for (const ref of claim.sources) {
+        if (ref.kind === "transcript") {
+          const source = run.evidence.find(item => item.evidence_id === ref.id && item.video_id === video);
+          if (source?.start_ms !== undefined) quotes.push({text: "引用字幕", time: source.start_ms});
+        } else {
+          const page = extra.web_grounded?.find(item => item.source_id === ref.id);
+          if (page) quotes.push({text: "引用网页", title: page.title, url: safeLink(page.url)});
+        }
       }
     }
     sections.push({label: "基于资料的回答", kind: "model", quotes});

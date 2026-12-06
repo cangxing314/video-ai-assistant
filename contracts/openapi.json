@@ -7823,6 +7823,49 @@
           }
         ]
       },
+      "ChatAnswerSource": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "transcript",
+              "web"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "ChatAnswerClaim": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatAnswerSource"
+            },
+            "minItems": 1,
+            "maxItems": 9
+          }
+        },
+        "required": [
+          "text",
+          "sources"
+        ],
+        "additionalProperties": false
+      },
       "ChatRunAdditions": {
         "type": "object",
         "properties": {
@@ -7851,7 +7894,8 @@
               "skipped",
               "quota_limited",
               "failed",
-              "completed"
+              "completed",
+              "insufficient_evidence"
             ]
           },
           "supplementary_explanation": {
@@ -7864,25 +7908,16 @@
             "minItems": 1,
             "maxItems": 9,
             "items": {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "enum": [
-                    "transcript",
-                    "web"
-                  ]
-                },
-                "id": {
-                  "type": "string",
-                  "format": "uuid"
-                }
-              },
-              "required": [
-                "kind",
-                "id"
-              ],
-              "additionalProperties": false
+              "$ref": "#/components/schemas/ChatAnswerSource"
             }
+          },
+          "claims": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatAnswerClaim"
+            },
+            "minItems": 1,
+            "maxItems": 3
           }
         },
         "required": [

@@ -15,7 +15,7 @@ from uuid import uuid4
 from jsonschema import Draft202012Validator
 
 from course_metrics import review_template
-from local_baseline import ROOT, BaselineError, local_file, require, run_command, run_local, step, wait_for
+from local_baseline import ROOT, TEXT_MODEL, BaselineError, local_file, require, run_command, run_local, step, wait_for
 
 
 EVAL = ROOT / "evaluation"
@@ -280,6 +280,9 @@ def main():
     source.add_argument("--regression", action="store_true", help="run the tracked synthetic regression subset")
     parser.add_argument("--split", choices=("development", "holdout"), default="development")
     parser.add_argument("--hybrid-search", action="store_true", help="compare BM25 and vector rank fusion against dense retrieval")
+    parser.add_argument("--grounded-json-schema", action="store_true", help="constrain grounded answers with the local model's JSON Schema mode")
+    parser.add_argument("--grounded-no-think", action="store_true", help="disable thinking for supported local reasoning models")
+    parser.add_argument("--text-model", default=TEXT_MODEL, help="installed local Ollama model for text generation")
     args = parser.parse_args()
     try:
         assets, cases, provenance = load_dataset(args.manifest)
@@ -296,7 +299,9 @@ def main():
                                encoding="utf-8")
         report["review_template"] = review_path.name
 
-    return run_local("course-evaluation", checks, extra_commands=("index-preview",), visual=visual, hybrid=args.hybrid_search)
+    return run_local("course-evaluation", checks, extra_commands=("index-preview",), visual=visual,
+                     hybrid=args.hybrid_search, grounded_schema=args.grounded_json_schema,
+                     grounded_no_think=args.grounded_no_think, text_model=args.text_model)
 
 
 if __name__ == "__main__":

@@ -836,7 +836,8 @@ function renderChatRun(view: View, chat: ChatState, run: ChatRun) {
   notice("chat-message", status[run.status] ?? (statuses[run.status] ?? run.status), run.status === "failed");
   if (!chat.active && run.result === null && Object.keys(run.usage).length === 0) return;
   const fragment = document.createDocumentFragment();
-  if (run.result?.answer && !run.result.additions?.answer_sources?.length) {
+  if (run.result?.answer && !run.result.additions?.answer_sources?.length &&
+      run.result.additions?.supplement_status !== "insufficient_evidence") {
     const intro = document.createElement("p");
     intro.textContent = run.result.answer.message;
     fragment.append(intro);

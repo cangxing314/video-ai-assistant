@@ -112,7 +112,7 @@ def local_ports():
         return listeners
 
 
-def baseline_env(parent, ports, assets):
+def baseline_env(parent, ports, assets, *, text_model=TEXT_MODEL):
     # Keep only runtime and toolchain settings. Repo, model and proxy settings come from below.
     runtime_vars = {
         "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
@@ -134,7 +134,7 @@ def baseline_env(parent, ports, assets):
         "AGENT_BASE_URL": f"http://{LOOPBACK}:{ports['AGENT_PORT']}",
         "ASSET_STORAGE_DIR": str(assets), "GIN_MODE": "release",
         "QA_INDEX_SYNTHETIC": "false", "EMBEDDING_DIMENSION": str(DIMENSION),
-        "TEXT_MODEL_BASE_URL": OLLAMA + "/v1", "TEXT_MODEL_NAME": TEXT_MODEL,
+        "TEXT_MODEL_BASE_URL": OLLAMA + "/v1", "TEXT_MODEL_NAME": text_model,
         "EMBEDDING_BASE_URL": OLLAMA + "/v1", "EMBEDDING_MODEL_NAME": EMBEDDING_MODEL,
     })
     for name in ("ASR_MODEL", "VISION_MODEL", "TEXT_MODEL", "EMBEDDING"):
@@ -354,7 +354,8 @@ def exercise(api, compose, env, fixture, report):
         result.update(model=summary["model"], prompt_revision=summary["prompt_revision"])
 
 
-def run_local(label, run_checks, *, extra_commands=(), visual=False, hybrid=False):
+def run_local(label, run_checks, *, extra_commands=(), visual=False, hybrid=False, grounded_schema=False,
+              grounded_no_think=False, text_model=TEXT_MODEL):
     run_id = uuid4().hex[:12]
     project = f"video-{label}-{run_id}"
     work = ROOT / ".local" / label / run_id
@@ -368,8 +369,12 @@ def run_local(label, run_checks, *, extra_commands=(), visual=False, hybrid=Fals
     print(f"Logs: {work}", flush=True)
     try:
         with step(report, current) as result:
-            env = baseline_env(os.environ, local_ports(), work / "assets")
+            env = baseline_env(os.environ, local_ports(), work / "assets", text_model=text_model)
             env["TRANSCRIPT_HYBRID_SEARCH"] = "true" if hybrid else "false"
+            env["TEXT_MODEL_GROUNDED_JSON_SCHEMA"] = "true" if grounded_schema else "false"
+            env["TEXT_MODEL_GROUNDED_NO_THINK"] = "true" if grounded_no_think else "false"
+            result["grounded_answer_format"] = "json_schema" if grounded_schema else "prompt"
+            result["grounded_no_think"] = grounded_no_think
             if visual:
                 env.update(VISION_MODEL_BASE_URL=OLLAMA + "/v1", VISION_MODEL_NAME=TEXT_MODEL)
             env_file = work / "baseline.env"
@@ -384,7 +389,9 @@ def run_local(label, run_checks, *, extra_commands=(), visual=False, hybrid=Fals
             ollama = LocalHTTP(OLLAMA)
             tags = ollama.call("GET", "/api/tags")["models"]
             result["ollama_version"] = ollama.call("GET", "/api/version")["version"]
-            result["text"] = local_model(ollama, tags, TEXT_MODEL)
+            result["text"] = local_model(ollama, tags, text_model)
+            if visual and text_model != TEXT_MODEL:
+                result["vision"] = local_model(ollama, tags, TEXT_MODEL)
             result["embedding"] = local_model(ollama, tags, EMBEDDING_MODEL)
             vector = ollama.call("POST", "/v1/embeddings", {
                 "model": EMBEDDING_MODEL, "input": FACT, "encoding_format": "float",
@@ -427,10 +434,13 @@ def run_local(label, run_checks, *, extra_commands=(), visual=False, hybrid=Fals
                     wait_for(lambda: ready(local_agent), bool, 40, "Python Agent")
                     api.call("GET", "/health/ready")
                 with step(report, "warm_local_text_model"):
-                    ollama.call("POST", "/v1/chat/completions", {
-                        "model": TEXT_MODEL, "messages": [{"role": "user", "content": "Reply with OK."}],
+                    request = {
+                        "model": text_model, "messages": [{"role": "user", "content": "Reply with OK."}],
                         "max_tokens": 8,
-                    }, timeout=90)
+                    }
+                    if grounded_no_think:
+                        request["reasoning_effort"] = "none"
+                    ollama.call("POST", "/v1/chat/completions", request, timeout=90)
                 run_checks(api, compose, env, env_file, binaries, work, report)
         finally:
             with step(report, "remove_isolated_services_and_volumes"):
@@ -463,4 +473,4 @@ def baseline_checks(api, compose, env, env_file, binaries, work, report):
 
 
 if __name__ == "__main__":
-    sys.exit(run_local("local-baseline", baseline_checks))
+    sys.exit(run_local("local-baseline", baseline_checks, grounded_schema=True))

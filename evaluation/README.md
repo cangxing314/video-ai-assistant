@@ -90,6 +90,19 @@ python scripts/local_course_evaluation.py --manifest evaluation/local/courses.js
 
 混合检索为已有发布字幕计算 BM25，与同版本的向量结果做倒数排名融合。中文按相邻汉字、英文和数字按词元匹配。当前实现对最多 4000 个已发布字幕片段进行查询时扫描，更长的素材沿用向量检索。它使用现有索引的构建清单和授权快照。部署版实验可在 API 的环境配置中设置 `TRANSCRIPT_HYBRID_SEARCH=true`。
 
+### 对照回答与引用
+
+回答按陈述保存，每条陈述关联自己的字幕或网页引用。通过同一来源校验的引用才能发布。模型明确选择证据不足时，评测将其计为拒答。超时、无效 JSON 和未知引用仍归入模型失败。引用合法性由服务校验，陈述是否真的被引用支持需要逐题核对。
+
+对已安装的本地文本模型做对照时，使用同一份字幕、题目和检索方式。下列命令在本机固定回答结构，并关闭推理型模型的思考输出。
+
+```powershell
+python scripts/local_course_evaluation.py --manifest evaluation/local/courses.json --hybrid-search --grounded-json-schema
+python scripts/local_course_evaluation.py --manifest evaluation/local/courses.json --hybrid-search --grounded-json-schema --text-model qwen3.5:4b --grounded-no-think
+```
+
+服务环境可以按模型兼容性设置 `TEXT_MODEL_GROUNDED_JSON_SCHEMA=true` 或 `TEXT_MODEL_GROUNDED_NO_THINK=true`。这些设置只用于基于证据的问答。评测保留模型权重摘要和回答配置。
+
 ## 运行路线回归
 
 1. 导入 [素材清单](fixtures/assets.json) 中的三个路线回归字幕，构建并发布各自的字幕索引。 [索引命令](../backend/README.md#构建发布和查询模型索引)

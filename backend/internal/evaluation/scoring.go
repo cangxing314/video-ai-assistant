@@ -13,6 +13,9 @@ func diagnostics(expected Expected, output *agentservice.TextFactResult) *Diagno
 		return nil
 	}
 	score := &Diagnostics{Abstained: output.Status == "insufficient_evidence", ExpectedAbstain: expected.MustAbstain, KeywordTotal: len(expected.Keywords)}
+	if output.Additions != nil && output.Additions.SupplementStatus == agentservice.SupplementInsufficientEvidence {
+		score.Abstained = true
+	}
 	var excerpts strings.Builder
 	if output.Answer != nil {
 		excerpts.WriteString(output.Answer.Message)

@@ -35,4 +35,8 @@ func TestDiagnosticsCountWindowsWithoutTreatingKeywordsAsCorrectness(t *testing.
 		metrics.ActualTokens != 10 || metrics.UnknownTokens != 20 || metrics.ExecutionP95MS == nil || *metrics.ExecutionP95MS != latency {
 		t.Fatalf("denominator or usage difference lost: %+v", metrics)
 	}
+	run.Additions = &agentservice.AnswerAdditions{SupplementStatus: agentservice.SupplementInsufficientEvidence}
+	if got := diagnostics(Expected{MustAbstain: true}, run); !got.Abstained || !got.ExpectedAbstain {
+		t.Fatalf("explicit refusal with retrieved excerpts was not recognized: %+v", got)
+	}
 }

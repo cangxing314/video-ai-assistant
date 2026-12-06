@@ -273,15 +273,21 @@ schemas = {
         'fetched_at': {'type': 'string', 'format': 'date-time'},
     }, ['kind', 'run_id', 'source_id', 'url', 'title', 'excerpt', 'fetched_at']),
     'ChatRunEvidence': {'oneOf': [ref('SourceEvidence'), ref('WebSource')]},
+    'ChatAnswerSource': obj({'kind': {'enum': ['transcript', 'web']}, 'id': ID}, ['kind', 'id']),
+    'ChatAnswerClaim': obj({
+        'text': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
+        'sources': {'type': 'array', 'items': ref('ChatAnswerSource'), 'minItems': 1, 'maxItems': 9},
+    }, ['text', 'sources']),
     'ChatRunAdditions': obj({
         'web_status': {'enum': ['disabled', 'skipped', 'unavailable', 'no_results', 'failed', 'partial', 'completed']},
         'web_grounded': {'type': 'array', 'items': ref('WebSource'), 'minItems': 1, 'maxItems': 3},
-        'supplement_status': {'enum': ['unavailable', 'skipped', 'quota_limited', 'failed', 'completed']},
+        'supplement_status': {'enum': ['unavailable', 'skipped', 'quota_limited', 'failed', 'completed', 'insufficient_evidence']},
         'supplementary_explanation': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
         'answer_sources': {
             'type': 'array', 'minItems': 1, 'maxItems': 9,
-            'items': obj({'kind': {'enum': ['transcript', 'web']}, 'id': ID}, ['kind', 'id']),
+            'items': ref('ChatAnswerSource'),
         },
+        'claims': {'type': 'array', 'items': ref('ChatAnswerClaim'), 'minItems': 1, 'maxItems': 3},
     }, ['web_status', 'supplement_status']),
     'UsageTotals': obj({
         'calls': {'type': 'integer', 'minimum': 1}, 'tokens': {'type': 'integer', 'minimum': 0},

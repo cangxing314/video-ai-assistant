@@ -58,3 +58,21 @@ test("existing planned index can be started from the workspace", () => {
   assert.equal(canRequestQAIndex("available", {status: "available"}), false);
   assert.equal(canRequestQAIndex("pending", {status: "planned"}), false);
 });
+
+test("chat keeps each claim beside its citation and displays explicit refusal", () => {
+  const first = {kind: "transcript", id: "first"};
+  const second = {kind: "transcript", id: "second"};
+  const run = {
+    evidence: [{evidence_id: "first", video_id: "video", start_ms: 500},
+      {evidence_id: "second", video_id: "video", start_ms: 3000}],
+    result: {additions: {
+      supplement_status: "completed", supplementary_explanation: "ARM64\nAPK",
+      answer_sources: [first, second],
+      claims: [{text: "ARM64", sources: [first]}, {text: "APK", sources: [second]}],
+    }},
+  };
+  assert.deepEqual(chatSections(run, "video")[0].quotes.map(item => item.time ?? item.text),
+    ["ARM64", 500, "APK", 3000]);
+  run.result.additions = {supplement_status: "insufficient_evidence"};
+  assert.equal(chatSections(run, "video")[0].label, "证据不足");
+});

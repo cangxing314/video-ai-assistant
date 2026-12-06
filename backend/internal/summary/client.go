@@ -33,6 +33,8 @@ const summaryInstructions = "Summarize the main ideas of the provided transcript
 type Client struct {
 	endpoint, apiKey, model string
 	http                    *http.Client
+	groundedJSONSchema      bool
+	groundedNoThink         bool
 }
 
 type Result struct {
@@ -62,7 +64,13 @@ func ConfiguredClient(envFile string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewClient(settings.BaseURL, settings.APIKey, settings.Model)
+	client, err := NewClient(settings.BaseURL, settings.APIKey, settings.Model)
+	if err != nil {
+		return nil, err
+	}
+	client.groundedJSONSchema = settings.GroundedJSONSchema
+	client.groundedNoThink = settings.GroundedNoThink
+	return client, nil
 }
 
 func NewClient(baseURL, apiKey, model string) (*Client, error) {
@@ -114,7 +122,7 @@ func (client *Client) generate(ctx context.Context, prepared preparedInput, mete
 		}
 		callID = id
 	}
-	response, err := client.requestCompletion(ctx, summaryInstructions, prepared.content, callID, maxSummaryTokens)
+	response, err := client.requestCompletion(ctx, summaryInstructions, prepared.content, callID, maxSummaryTokens, nil)
 	if meter != nil {
 		// 即使任务被取消，已经发出的模型调用也要记账。
 		accounting, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -132,13 +140,20 @@ func (client *Client) generate(ctx context.Context, prepared preparedInput, mete
 	}, nil
 }
 
-func (client *Client) requestCompletion(ctx context.Context, instructions, input, callID string, maxTokens int) (completion, error) {
+type responseOptions struct {
+	Temperature     *float64       `json:"temperature,omitempty"`
+	ResponseFormat  map[string]any `json:"response_format,omitempty"`
+	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+}
+
+func (client *Client) requestCompletion(ctx context.Context, instructions, input, callID string, maxTokens int, options *responseOptions) (completion, error) {
 	body, err := json.Marshal(struct {
 		Model     string    `json:"model"`
 		Messages  []message `json:"messages"`
 		MaxTokens int       `json:"max_tokens"`
+		*responseOptions
 	}{
-		Model: client.model, MaxTokens: maxTokens,
+		Model: client.model, MaxTokens: maxTokens, responseOptions: options,
 		Messages: []message{{Role: "system", Content: instructions}, {Role: "user", Content: input}},
 	})
 	if err != nil {

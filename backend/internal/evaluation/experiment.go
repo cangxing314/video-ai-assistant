@@ -17,7 +17,7 @@ import (
 	"videoassistant/backend/internal/summary"
 )
 
-const ScorerRevision = "evidence-ranges-v1"
+const ScorerRevision = "evidence-ranges-v2"
 const toolRevision = "existing-transcript-and-frame-tools-v1"
 
 type Profile struct {

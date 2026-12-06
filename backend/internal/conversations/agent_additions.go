@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -16,6 +17,7 @@ import (
 )
 
 var errWebScopeUnavailable = errors.New("web lookup requires the whole saved run scope to be accessible")
+var errInsufficientAnswerEvidence = errors.New("model did not find evidence that answers the question")
 
 func (r *Repository) enrichAgentResult(ctx context.Context, claim agentClaim, result *agentservice.TextFactResult) error {
 	_, snapshot, _, err := readRunSnapshot(r.db.WithContext(ctx), claim.OwnerID, claim.ID)
@@ -44,6 +46,8 @@ func (r *Repository) enrichAgentResult(ctx context.Context, claim agentClaim, re
 			return ErrRunExecutionChanged
 		case errors.Is(err, modelquota.ErrQuotaExceeded), errors.Is(err, modelquota.ErrPendingUsage):
 			extra.SupplementStatus = "quota_limited"
+		case errors.Is(err, errInsufficientAnswerEvidence):
+			extra.SupplementStatus = agentservice.SupplementInsufficientEvidence
 		case err != nil:
 			extra.SupplementStatus = "failed"
 		case explanation == "":
@@ -84,14 +88,29 @@ func enrichWithEvidence(ctx context.Context, model *summary.Client, question str
 	if len(inputs) == 0 {
 		return model.Explain(ctx, question, meter)
 	}
-	answer, used, err := model.AnswerFromEvidence(ctx, question, inputs, meter)
+	claims, err := model.AnswerFromEvidence(ctx, question, inputs, meter)
 	if err != nil {
 		return "", err
 	}
-	for _, id := range used {
-		extra.AnswerSources = append(extra.AnswerSources, sources[id-1])
+	if len(claims) == 0 {
+		return "", errInsufficientAnswerEvidence
 	}
-	return answer, nil
+	texts := make([]string, 0, len(claims))
+	seen := make(map[agentservice.AnswerSource]bool)
+	for _, claim := range claims {
+		saved := agentservice.AnswerClaim{Text: claim.Text}
+		for _, id := range claim.Sources {
+			ref := sources[id-1]
+			saved.Sources = append(saved.Sources, ref)
+			if !seen[ref] {
+				extra.AnswerSources = append(extra.AnswerSources, ref)
+				seen[ref] = true
+			}
+		}
+		texts = append(texts, claim.Text)
+		extra.Claims = append(extra.Claims, saved)
+	}
+	return strings.Join(texts, "\n"), nil
 }
 
 func (r *Repository) authorizeAgentWeb(db *gorm.DB, claim agentClaim) error {
@@ -210,7 +229,7 @@ func verifyAgentAdditions(tx *gorm.DB, snapshot runSnapshot, result agentservice
 		return agentservice.ErrInvalidRunResult
 	}
 	switch extra.SupplementStatus {
-	case "unavailable", "skipped", "quota_limited", "failed", "completed":
+	case "unavailable", "skipped", "quota_limited", "failed", "completed", agentservice.SupplementInsufficientEvidence:
 	default:
 		return agentservice.ErrInvalidRunResult
 	}
@@ -262,5 +281,38 @@ func verifyAgentAdditions(tx *gorm.DB, snapshot runSnapshot, result agentservice
 		}
 		delete(allowed, source)
 	}
+	if !validAnswerClaims(extra) {
+		return agentservice.ErrInvalidRunResult
+	}
 	return nil
+}
+
+func validAnswerClaims(extra *agentservice.AnswerAdditions) bool {
+	if len(extra.Claims) == 0 {
+		return true
+	}
+	if extra.SupplementStatus != "completed" || len(extra.Claims) > 3 || utf8.RuneCountInString(extra.Supplement) > 2000 {
+		return false
+	}
+	all := make(map[agentservice.AnswerSource]bool)
+	for _, ref := range extra.AnswerSources {
+		all[ref] = true
+	}
+	cited := make(map[agentservice.AnswerSource]bool)
+	texts := make([]string, 0, len(extra.Claims))
+	for _, claim := range extra.Claims {
+		if strings.TrimSpace(claim.Text) == "" || len(claim.Sources) == 0 {
+			return false
+		}
+		seen := make(map[agentservice.AnswerSource]bool)
+		for _, ref := range claim.Sources {
+			if !all[ref] || seen[ref] {
+				return false
+			}
+			cited[ref] = true
+			seen[ref] = true
+		}
+		texts = append(texts, claim.Text)
+	}
+	return len(cited) == len(all) && strings.Join(texts, "\n") == extra.Supplement
 }

@@ -229,6 +229,9 @@ func renderAgentMessage(result agentservice.TextFactResult) string {
 		if extra.Supplement != "" {
 			parts = append(parts, "模型补充｜"+extra.Supplement)
 		}
+		if extra.SupplementStatus == agentservice.SupplementInsufficientEvidence {
+			parts = append(parts, "当前资料没有提供回答这个问题所需的信息。")
+		}
 		if extra.WebStatus == "failed" || extra.WebStatus == "unavailable" || extra.WebStatus == "no_results" {
 			parts = append(parts, "未取得可引用的网页片段。")
 		}
