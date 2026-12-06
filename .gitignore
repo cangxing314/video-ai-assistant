@@ -13,4 +13,5 @@ coverage/
 *.log
 evaluation/reports/*
 !evaluation/reports/.gitkeep
+evaluation/local/
 deploy/volumes/

@@ -43,6 +43,17 @@ def require(condition, message):
         raise BaselineError(message)
 
 
+def local_file(base, name, suffixes=None):
+    require(isinstance(name, str) and bool(name.strip()) and "://" not in name, "Use local file paths")
+    path = Path(name)
+    require(not path.drive.startswith(("\\", "//")) and not name.startswith(("\\", "//")),
+            "Network folders are outside the local evaluation")
+    path = (base / path).resolve()
+    require(path.is_file() and (suffixes is None or path.suffix.lower() in suffixes),
+            f"Missing or unsupported local file: {path.name}")
+    return path
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -343,12 +354,12 @@ def exercise(api, compose, env, fixture, report):
         result.update(model=summary["model"], prompt_revision=summary["prompt_revision"])
 
 
-def main():
+def run_local(label, run_checks, *, extra_commands=(), visual=False):
     run_id = uuid4().hex[:12]
-    project = f"video-local-baseline-{run_id}"
-    work = ROOT / ".local" / "local-baseline" / run_id
+    project = f"video-{label}-{run_id}"
+    work = ROOT / ".local" / label / run_id
     work.mkdir(parents=True)
-    report_path = ROOT / "evaluation" / "reports" / f"local-baseline-{run_id}.json"
+    report_path = ROOT / "evaluation" / "reports" / f"{label}-{run_id}.json"
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report = {"schema_version": 1, "run_at_utc": datetime.now(timezone.utc).isoformat(),
               "status": "failed", "network": "loopback", "checks": []}
@@ -358,6 +369,8 @@ def main():
     try:
         with step(report, current) as result:
             env = baseline_env(os.environ, local_ports(), work / "assets")
+            if visual:
+                env.update(VISION_MODEL_BASE_URL=OLLAMA + "/v1", VISION_MODEL_NAME=TEXT_MODEL)
             env_file = work / "baseline.env"
             env_file.write_text("# All baseline settings are supplied by the runner.\n", encoding="utf-8")
             env_file = str(env_file)
@@ -378,21 +391,13 @@ def main():
             require(len(vector) == DIMENSION and all(math.isfinite(item) for item in vector),
                     "Local Ollama returned an invalid embedding")
             result["embedding"]["dimension"] = DIMENSION
-        with step(report, "build_and_prepare_fixture"):
+        with step(report, "build_local_commands"):
             backend = ROOT / "backend"
             binaries = {}
-            for name in ("api", "worker"):
+            for name in ("api", "worker", *extra_commands):
                 binaries[name] = work / (name + (".exe" if os.name == "nt" else ""))
                 run_command(["go", "build", "-o", str(binaries[name]), f"./cmd/{name}"],
                             env, cwd=backend, log=work / f"build-{name}.log", timeout=300)
-            captions = work / "captions.srt"
-            captions.write_bytes(SRT.encode())
-            fixture = work / "archive.mp4"
-            run_command(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
-                         "color=black:s=160x90:r=4:d=4", "-i", str(captions),
-                         "-map", "0:v:0", "-map", "1:s:0", "-threads", "1",
-                         "-c:v", "libx264", "-c:s", "mov_text", str(fixture)],
-                        env, log=work / "ffmpeg.log")
         try:
             with ExitStack() as stack:
                 with step(report, "start_isolated_services") as result:
@@ -405,8 +410,8 @@ def main():
                     )
                     agent = [sys.executable, "-m", "uvicorn", "app.main:create_app", "--factory",
                              "--host", LOOPBACK, "--port", env["AGENT_PORT"], "--no-access-log"]
-                    commands = [(name, [str(binary), "-env-file", env_file], backend)
-                                for name, binary in binaries.items()]
+                    commands = [(name, [str(binaries[name]), "-env-file", env_file], backend)
+                                for name in ("api", "worker")]
                     commands.append(("agent", agent, ROOT / "agent-service"))
                     for name, command, cwd in commands:
                         log = stack.enter_context((work / f"{name}.log").open("wb"))
@@ -425,7 +430,7 @@ def main():
                         "model": TEXT_MODEL, "messages": [{"role": "user", "content": "Reply with OK."}],
                         "max_tokens": 8,
                     }, timeout=90)
-                exercise(api, compose, env, fixture, report)
+                run_checks(api, compose, env, env_file, binaries, work, report)
         finally:
             with step(report, "remove_isolated_services_and_volumes"):
                 run_command(compose + ["down", "--volumes", "--timeout", "5"],
@@ -443,5 +448,18 @@ def main():
     return int(report["status"] != "passed")
 
 
+def baseline_checks(api, compose, env, env_file, binaries, work, report):
+    with step(report, "prepare_fixture"):
+        captions = work / "captions.srt"
+        captions.write_bytes(SRT.encode())
+        fixture = work / "archive.mp4"
+        run_command(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                     "color=black:s=160x90:r=4:d=4", "-i", str(captions),
+                     "-map", "0:v:0", "-map", "1:s:0", "-threads", "1",
+                     "-c:v", "libx264", "-c:s", "mov_text", str(fixture)],
+                    env, log=work / "ffmpeg.log")
+    exercise(api, compose, env, fixture, report)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_local("local-baseline", baseline_checks))

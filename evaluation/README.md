@@ -21,6 +21,62 @@ python scripts/local_baseline.py
 
 结果写入被 Git 忽略的 `evaluation/reports/local-baseline-*.json`，记录 Git 版本和工作区状态、模型权重摘要、索引配置、Agent 图版本、提示词来源和各检查耗时。诊断日志位于 `.local/local-baseline/`。失败时命令返回非零退出码。此基线验证字幕、检索、问答和引用播放接口能否串起来。中文课程准确率、无字幕 ASR 和浏览器播放器的实际点击跳转需要各自的验证。
 
+## 阶段 1：课程评测基线
+
+沿用阶段 0 的独立环境和本地模型。在准备好的项目环境里用合成课程跑通评测链路：
+
+```powershell
+python scripts/local_course_evaluation.py --regression --split development
+python scripts/local_course_evaluation.py --regression --split holdout
+```
+
+开发集选取现有中文合成题，留出集选取英文合成题。首轮固定当前动态路线，搜索关闭。JSON 报告保存在 `evaluation/reports/course-evaluation-*.json`，保存版本、实际模型、逐题输出、索引发布、排名、漏掉的区间、负例和排队、执行耗时。已完成的实验可能含失败或部分成功，查看 `experiment_status` 和逐题状态。运行脚本通过说明结果已成功采集。
+
+### 接入真实素材
+
+把有本地处理授权的课程文件、题目和素材清单放在 Git 忽略的 `evaluation/local/`。先收集约三条课程和十题。可以按「中文讲解」「代码、图表或演示」「中英混合」选素材，并覆盖术语定位、多段归纳、需要看原帧、视频没有答案四种题。课程 ID 可用 B 站 BV 号。同一课程的相似题留在同一集合。题目里用 `rubric` 写参考答案及可接受表述，证据用 `reference_ranges`，应拒答题用 `must_abstain`。用例结构沿用 [评测契约](../contracts/eval-case.schema.json)。
+
+素材清单示例。路径相对于清单所在目录。先核实并填写实际授权再启用：
+
+```json
+{
+  "version": 1,
+  "cases": "courses.jsonl",
+  "assets": {
+    "course-a": {
+      "path": "course-a.mp4",
+      "source": "填写稳定的课程原始链接或 BV 号",
+      "duration_ms": 120000,
+      "permission": {
+        "local_evaluation": false,
+        "basis": "记录谁允许本地处理及展示范围"
+      },
+      "frame_times_ms": []
+    }
+  }
+}
+```
+
+用例的 `input.asset_ref` 填清单中的别名。人工校对完成后标记 `human_verified`。评测接受有内嵌字幕的本地 MP4 或已校对的 SRT。仅提供 SRT 时可测字幕检索与问答。画面题使用 MP4，并在 `frame_times_ms` 标出对应原帧，运行器会用本机模型对这些原帧做 OCR。问题中写明要看原画面，标注时间区间应覆盖所需证据。报告衡量给定候选帧后的证据使用，自动找帧能力需要独立评测。无字幕视频可先用本地工具转写，评分时保留未校对的转写文本和人工参考。
+
+```powershell
+python scripts/local_course_evaluation.py --manifest evaluation/local/courses.json --split development
+python scripts/local_course_evaluation.py --manifest evaluation/local/courses.json --split holdout
+```
+
+### 读报告和人工评分
+
+- **检索**。字幕问答用当前发布索引取前五条。Recall@K 是命中的标注证据区间比例，Hit@K 表示是否至少命中一段，MRR@5 使用首个相关结果的倒数排名。区间按毫秒半开重叠计算。画面题和应拒答题不进字幕召回分母。检索失败后保留错误和未测数量。
+- **回答**。同名 `.review.json` 是逐题评分底稿。对照问题、参考答案和输出填 `correct`。用 `answer_state` 记录 `answered`（给了答案）、`abstained`（明确说明证据不足）或 `no_answer`（没有回答问题，例如模型失败后只展示无关摘录）。回答中的每条事实拆成一个 `claims` 项，填 `text`、`supported` 和 `evidence_ids`。引用 ID 可查输出的字幕或原帧。命中时间段和语义支持各自核验。
+- **转写**。准备一份 JSON 数组。每项含 `sample_id`、人工真值文本路径 `reference`、原始转写文本路径 `hypothesis`、`duration_ms`、`elapsed_ms` 和 `terms`。两份文本取同一音频区间。CER 以归一化参考字符总数为分母，归一化应用 NFKC、忽略大小写、标点与空白。术语以归一化后的文本匹配计算。记录实际转写模型和设备以供对照。
+
+```powershell
+python scripts/course_metrics.py --review <报告路径> <已填写的评分文件路径>
+python scripts/course_metrics.py --asr evaluation/local/asr-samples.json
+```
+
+这些结果含题目、模型输出和字幕证据，只在本地保留。真实课程质量需要真实素材与人工评分。
+
 ## 运行路线回归
 
 1. 导入 [素材清单](fixtures/assets.json) 中的三个路线回归字幕，构建并发布各自的字幕索引。 [索引命令](../backend/README.md#构建发布和查询模型索引)
