@@ -47,7 +47,7 @@ type Dependencies = {
   download(path: string, filename: string, bearer: string, signal: AbortSignal): Promise<void>;
 };
 
-const modes: Record<string, string> = {single: "单 Agent", fixed: "固定流程", multi: "动态协作"};
+const modes: Record<string, string> = {single: "单 Agent", fixed: "固定流程", multi: "动态协作", planned: "模型规划"};
 const splits: Record<string, string> = {development: "开发集", holdout: "留出集", all: "全部用例"};
 const provenanceLabels: Record<string, string> = {
   synthetic_fixture: "合成用例", human_verified: "人工核验素材", transcript_derived: "转写派生用例",

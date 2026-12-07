@@ -27,6 +27,7 @@ type Plan struct {
 	UseVisual    bool    `json:"use_visual"`
 	RewriteQuery *string `json:"rewrite_query"`
 	FollowUp     bool    `json:"follow_up"`
+	Degraded     bool    `json:"degraded,omitempty"`
 }
 
 func (client *Client) Plan(ctx context.Context, question string, visualEnabled bool, meter *modelquota.Meter) (Plan, error) {
@@ -46,7 +47,13 @@ func (client *Client) Plan(ctx context.Context, question string, visualEnabled b
 	if err != nil {
 		return Plan{}, err
 	}
-	return parsePlan(raw, visualEnabled)
+	plan, err := parsePlan(raw, visualEnabled)
+	if err != nil {
+		// A malformed plan must not fail the run: the agent falls back to its
+		// deterministic routing rule, and the caller can see that it degraded.
+		return Plan{FollowUp: true, Degraded: true}, nil
+	}
+	return plan, nil
 }
 
 func parsePlan(raw string, visualEnabled bool) (Plan, error) {

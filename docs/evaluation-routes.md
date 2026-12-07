@@ -21,7 +21,7 @@
 - 1 道显式视觉题（framed top node）。
 - 2 道应拒答题（红黑树、B+ 树）。
 
-`planned` 路线让文本模型只做三个受限决策：`use_visual`、`rewrite_query`、`follow_up`；程序校验 JSON，失败回退规则；Go 仍控制检索范围、工具和预算。
+`planned` 路线让文本模型只做三个受限决策：`use_visual`、`rewrite_query`、`follow_up`；程序校验 JSON，失败回退规则；Go 仍控制检索范围、工具和预算。Web 评测页的路线选择已加入“模型规划”，可与单 Agent / 固定流程 / 动态协作一起跑。
 
 | 路线 | accuracy | false refusal | 运行状态 | tool calls | tokens | 执行 P50/P95 (ms) |
 |---|---:|---:|---|---:|---:|---:|

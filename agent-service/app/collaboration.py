@@ -130,6 +130,8 @@ def build_collaboration_graph(tools: GoToolsClient, evidence_graph, *, mode="dyn
                 if error.status_code == 409:
                     raise
                 plan = None
+            if plan is not None and plan.get("degraded"):
+                plan = None
             if plan is not None:
                 use_visual = run.visual_enabled and plan["use_visual"]
                 query = plan.get("rewrite_query") or question
