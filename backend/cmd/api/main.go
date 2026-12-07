@@ -33,6 +33,7 @@ import (
 	"videoassistant/backend/internal/ingest"
 	"videoassistant/backend/internal/modelquota"
 	"videoassistant/backend/internal/notes"
+	"videoassistant/backend/internal/observability"
 	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/summary"
 	"videoassistant/backend/internal/tasks"
@@ -45,18 +46,24 @@ func main() {
 	envFile := flag.String("env-file", "../.env", "path to a local KEY=VALUE file")
 	webDir := flag.String("web-dir", "../web", "path to the built video workspace")
 	migrationOnly := flag.Bool("migrate-only", false, "apply schema migrations and exit")
+	checkSchema := flag.Bool("check-schema", false, "verify schema compatibility and exit")
 	flag.Parse()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	slog.SetDefault(logger)
+	if *migrationOnly && *checkSchema {
+		logger.Error("choose either -migrate-only or -check-schema")
+		os.Exit(2)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *envFile, *webDir, *migrationOnly, logger); err != nil {
+	if err := run(ctx, *envFile, *webDir, *migrationOnly, *checkSchema, logger); err != nil {
 		logger.Error("api stopped", "error", err.Error())
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger *slog.Logger) error {
-	cfg, err := config.Load(envFile, migrationOnly)
+func run(ctx context.Context, envFile, webDir string, migrationOnly, checkSchema bool, logger *slog.Logger) error {
+	cfg, err := config.Load(envFile, migrationOnly || checkSchema)
 	if err != nil {
 		return err
 	}
@@ -87,6 +94,15 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly bool, logger
 	if err != nil {
 		return fmt.Errorf("verify database schema (run with -migrate-only): %w", err)
 	}
+	if checkSchema {
+		logger.Info("database schema verified")
+		return nil
+	}
+	closeMetrics, err := observability.ServeMetrics(cfg.MetricsAddress, sqlDB, logger)
+	if err != nil {
+		return err
+	}
+	defer closeMetrics()
 	db, err := gorm.Open(gormmysql.New(gormmysql.Config{Conn: sqlDB}), &gorm.Config{
 		Logger: gormlog.Default.LogMode(gormlog.Silent),
 	})

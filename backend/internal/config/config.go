@@ -16,6 +16,7 @@ import (
 
 type Config struct {
 	Address                string
+	MetricsAddress         string
 	MySQL                  *mysql.Config
 	SigningKey             []byte
 	PublicURL              string
@@ -55,6 +56,14 @@ func environmentLookup(envFile string) (func(string) string, error) {
 
 func loadConfig(get func(string) string, migrationOnly bool) (Config, error) {
 	apiPort := withDefault(get("API_PORT"), "8080")
+	metricsPort := get("METRICS_PORT")
+	metricsAddress := ""
+	if metricsPort != "" {
+		if value, err := strconv.ParseUint(metricsPort, 10, 16); err != nil || value == 0 {
+			return Config{}, errors.New("METRICS_PORT must be a TCP port")
+		}
+		metricsAddress = net.JoinHostPort("127.0.0.1", metricsPort)
+	}
 	mysqlPort := withDefault(get("MYSQL_PORT"), "13306")
 	for _, setting := range []struct{ name, port string }{{"API_PORT", apiPort}, {"MYSQL_PORT", mysqlPort}} {
 		if value, err := strconv.ParseUint(setting.port, 10, 16); err != nil || value == 0 {
@@ -114,6 +123,7 @@ func loadConfig(get func(string) string, migrationOnly bool) (Config, error) {
 	}
 	return Config{
 		Address:                net.JoinHostPort(withDefault(get("API_HOST"), "127.0.0.1"), apiPort),
+		MetricsAddress:         metricsAddress,
 		MySQL:                  database,
 		SigningKey:             signingKey,
 		PublicURL:              publicURL,

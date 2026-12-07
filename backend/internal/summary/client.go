@@ -17,6 +17,7 @@ import (
 
 	"videoassistant/backend/internal/config"
 	"videoassistant/backend/internal/modelquota"
+	"videoassistant/backend/internal/observability"
 	"videoassistant/backend/internal/transcript"
 )
 
@@ -146,7 +147,7 @@ type responseOptions struct {
 	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
 }
 
-func (client *Client) requestCompletion(ctx context.Context, instructions, input, callID string, maxTokens int, options *responseOptions) (completion, error) {
+func (client *Client) requestCompletion(ctx context.Context, instructions, input, callID string, maxTokens int, options *responseOptions) (_ completion, err error) {
 	body, err := json.Marshal(struct {
 		Model     string    `json:"model"`
 		Messages  []message `json:"messages"`
@@ -170,6 +171,7 @@ func (client *Client) requestCompletion(ctx context.Context, instructions, input
 	if client.apiKey != "" {
 		request.Header.Set("Authorization", "Bearer "+client.apiKey)
 	}
+	defer func() { observability.ObserveModelCall(ctx, "text", err) }()
 	response, err := client.http.Do(request)
 	if err != nil {
 		return completion{}, fmt.Errorf("%w: %w", ErrModelResponseUnknown, err)

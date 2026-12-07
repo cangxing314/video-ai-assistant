@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"videoassistant/backend/internal/agentservice"
+	"videoassistant/backend/internal/observability"
 )
 
 type agentClaim struct {
@@ -86,8 +87,12 @@ func (r *Repository) runNextAgent(ctx context.Context, client *agentservice.Clie
 		logger.Info("agent attempt started")
 	}
 	started := time.Now()
+	defer func() { observability.ObserveAttempt(kind, time.Since(started), claim.ExecutionEpoch > 1) }()
 	attemptCtx, stop := r.watchAgentExecution(ctx, claim)
 	defer stop()
+	if claim.RequestID != nil {
+		attemptCtx = observability.WithRequestID(attemptCtx, *claim.RequestID)
+	}
 	result, executionErr := r.executeAgentAttempt(attemptCtx, claim, client)
 	if ctx.Err() != nil {
 		if logger != nil {

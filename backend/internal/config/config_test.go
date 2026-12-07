@@ -18,12 +18,13 @@ func TestLoadUsesEnvironmentBeforeLocalFile(t *testing.T) {
 	t.Setenv("MYSQL_PORT", "13306")
 	t.Setenv("API_HOST", "")
 	t.Setenv("API_PORT", "8083")
+	t.Setenv("METRICS_PORT", "9092")
 	t.Setenv("JWT_SECRET", strings.Repeat("f", 32))
 	cfg, err := Load(path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Address != "127.0.0.1:8083" || cfg.MySQL.DBName != "test_video" ||
+	if cfg.Address != "127.0.0.1:8083" || cfg.MetricsAddress != "127.0.0.1:9092" || cfg.MySQL.DBName != "test_video" ||
 		cfg.MySQL.User != "test_user" || cfg.MySQL.Passwd != "environment-password" {
 		t.Fatal("runtime environment did not override the file")
 	}
