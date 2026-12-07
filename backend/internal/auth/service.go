@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -18,12 +19,15 @@ const (
 	tokenIssuer   = "video-assistant"
 	tokenAudience = "video-assistant-api"
 	tokenLifetime = 30 * time.Minute
+	loginWindow   = 15 * time.Minute
+	loginAttempts = 5
 )
 
 var (
 	ErrInvalidCredentials = errors.New("account or password has an invalid length")
 	ErrAccountExists      = errors.New("account already exists")
 	ErrUnauthenticated    = errors.New("missing or invalid credentials")
+	ErrTooManyAttempts    = errors.New("too many failed login attempts")
 )
 
 type Token struct {
@@ -38,6 +42,10 @@ type Service struct {
 	parser    *jwt.Parser
 	dummyHash []byte
 	hashSlots chan struct{}
+
+	loginMu    sync.Mutex
+	loginFails map[string][]time.Time
+	now        func() time.Time
 }
 
 func NewService(repo *Repository, key []byte) (*Service, error) {
@@ -47,6 +55,7 @@ func NewService(repo *Repository, key []byte) (*Service, error) {
 	}
 	return &Service{
 		repo: repo, key: key, dummyHash: dummyHash, hashSlots: make(chan struct{}, 4),
+		loginFails: make(map[string][]time.Time), now: time.Now,
 		parser: jwt.NewParser(jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(tokenIssuer),
 			jwt.WithAudience(tokenAudience), jwt.WithExpirationRequired()),
 	}, nil
@@ -71,10 +80,14 @@ func (s *Service) Register(ctx context.Context, account, password string) (User,
 	return user, err
 }
 
-func (s *Service) Login(ctx context.Context, account, password string) (Token, error) {
+func (s *Service) Login(ctx context.Context, account, password string, source ...string) (Token, error) {
 	account, input, err := credentials(account, password)
 	if err != nil {
 		return Token{}, err
+	}
+	key := loginKey(account, source)
+	if s.blocked(key) {
+		return Token{}, ErrTooManyAttempts
 	}
 	user, err := s.repo.findByAccount(ctx, account)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -91,9 +104,65 @@ func (s *Service) Login(ctx context.Context, account, password string) (Token, e
 	match := bcrypt.CompareHashAndPassword(hash, input[:]) == nil
 	release()
 	if !match || user.Status != "active" {
+		s.recordFailure(key)
 		return Token{}, ErrUnauthenticated
 	}
+	s.clearFailures(key)
 	return s.issue(user.ID, time.Now())
+}
+
+func loginKey(account string, source []string) string {
+	key := strings.ToLower(strings.TrimSpace(account))
+	if len(source) > 0 && strings.TrimSpace(source[0]) != "" {
+		key += "\x00" + strings.TrimSpace(source[0])
+	}
+	return key
+}
+
+func (s *Service) clock() time.Time {
+	if s.now == nil {
+		return time.Now()
+	}
+	return s.now()
+}
+
+func (s *Service) blocked(key string) bool {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	failures := s.prune(key, s.clock())
+	return len(failures) >= loginAttempts
+}
+
+func (s *Service) recordFailure(key string) {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	failures := s.prune(key, s.clock())
+	if len(failures) >= loginAttempts {
+		return
+	}
+	s.loginFails[key] = append(failures, s.clock())
+}
+
+func (s *Service) clearFailures(key string) {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	delete(s.loginFails, key)
+}
+
+// prune drops failures outside the window. Caller holds loginMu.
+func (s *Service) prune(key string, now time.Time) []time.Time {
+	kept := s.loginFails[key][:0]
+	for _, at := range s.loginFails[key] {
+		if now.Sub(at) < loginWindow {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) == 0 {
+		delete(s.loginFails, key)
+		return nil
+	}
+	s.loginFails[key] = kept
+	return kept
 }
 
 func (s *Service) issue(id string, now time.Time) (Token, error) {

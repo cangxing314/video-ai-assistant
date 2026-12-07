@@ -229,7 +229,7 @@ func (s *server) login(c *gin.Context) {
 	if !decodeJSON(c, &input) {
 		return
 	}
-	token, err := s.auth.Login(c.Request.Context(), input.Account, input.Password)
+	token, err := s.auth.Login(c.Request.Context(), input.Account, input.Password, c.ClientIP())
 	if err != nil {
 		s.serviceError(c, err)
 		return
@@ -244,6 +244,9 @@ func (s *server) serviceError(c *gin.Context, err error) {
 	var badInput ingest.InvalidInput
 	var evalInput evaluation.InvalidInput
 	switch {
+	case errors.Is(err, auth.ErrTooManyAttempts):
+		c.Header("Retry-After", "900")
+		problem(c, http.StatusTooManyRequests, "TOO_MANY_ATTEMPTS", "too many failed login attempts", nil)
 	case errors.Is(err, auth.ErrInvalidCredentials), errors.Is(err, idempotency.ErrInvalidKey),
 		errors.Is(err, conversations.ErrInvalidRunInput), errors.Is(err, notes.ErrInvalidInput), errors.Is(err, notes.ErrInvalidChapters),
 		errors.Is(err, collections.ErrInvalidTitle), errors.Is(err, collections.ErrInvalidCursor), errors.As(err, &badInput), errors.As(err, &evalInput):

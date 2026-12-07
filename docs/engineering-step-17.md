@@ -53,6 +53,7 @@ go test ./internal/apiserver -count=1 -v -run 'TestEngineering|TestOutboxRecover
 | BQ12 | 先生成 AI 提案，再从另一个标签页保存人工修订 | 过期提案返回冲突，人工稿和非目标章节保留。 `TestNoteDraftRevisionAndChapterProposalAreIsolated`、`TestNoteRewriteRetainsStalePreviewAndMetersModel` |
 | BQ13 | 断开 SSE 并关闭原 HTTP 服务，后台继续，重启服务并拿旧游标重连 | 版本及持久化序号稳定，重放补齐遗漏事件，最终状态和章节可读取。 `TestVideoProgressAndChaptersSurviveDisconnect` |
 | BQ14 | 固定查询数据规模，采集有界混合负载的运行剖析 | 执行计划、任务样本和剖析结果见下文。 `TestEngineeringTaskHistoryQuery`、`TestEngineeringMixedLoad` |
+| BQ15 | 同一账号+IP 在 15 分钟内连续 5 次错误登录 | 第 6 次返回 429 + `Retry-After`；其他账号不受影响。 `TestLoginIsRateLimited` |
 
 ## 投递故障的定位
 
@@ -101,3 +102,49 @@ CPU 在 2.71 秒窗口内累计采样 310 ms，其中 `runtime.cgocall` 为 160 
 在 MySQL 和本地文件目录运行 `TestVideoDeletionRetriesCleanupAndFencesLateWriters`，使用 HTTP 夹具模拟 Milvus 插入已发生但返回 503。第一次清理遇到临时上传路径故障，第二次发现活跃写入租约，第三次在尝试删除向量时收到 503。恢复后第四次完成。原文件、临时上传和独占截图均已移除。删除按账号、版本、构建和模态过滤，另一个账号的向量及共享截图仍可读取。复测通过推进测试库中重试时间及写入租约来触发状态流转。 [删除清理 trace](engineering-evidence/step-17-deletion-cleanup-trace.json)
 
 迁移 `000021` 后，新写入的向量在调用 Milvus 前记录所属版本和目标地址。更早版本尚未登记过的试验向量没有可用于定向清理的 MySQL 记录。 [Milvus 删除接口](https://milvus.io/api-reference/restful/v3.0.x/v2/Vector%20(v2)/Delete.md)
+
+## Stage 4 复跑（2026-12-07）
+
+在 Go 1.27.4、MySQL 8.4.13、Redis 8.2.11、Windows amd64、`GOMAXPROCS=28` 上复跑。混合负载仍是本机夹具，模型夹具每次等待 120 ms；不是生产模型或 Milvus 的真实延迟。
+
+| 用例 | 结果 |
+| --- | --- |
+| `TestChatCancelReleasesConversationAndSettlesLateUsage` | PASS，3.98s；取消后旧响应不发布，迟到用量仍结算 |
+| `TestExpiredWorkerCannotPublishAfterRecoveryOrCancellation` | PASS，3.58s；新代次可领取，旧代次不能发布 |
+| `TestOutboxRecoversRedisFailureAndLostAcknowledgement` | PASS，5.34s；Redis 拒绝连接期间保持待投递，恢复后补投一次 |
+| `TestEngineeringMixedLoad` | PASS，10.35s；36 个阶段/轮次全部成功，0 错误 |
+| `TestLoginIsRateLimited` | PASS，4.55s；5 次失败后第 6 次 429，其他账号不受影响 |
+
+混合负载（提交到全部终态 3.246s，workers ingest/chat/evaluation = 2/2/1，模型全局 5 槽、2 槽预留）：
+
+| 阶段或轮次 | 样本 | 排队 P50 / P95 | 执行 P50 / P95 | 错误率 |
+| --- | ---: | ---: | ---: | ---: |
+| 字幕入库 | 10 | 924.412 / 1030.135 | 31.326 / 51.322 | 0 / 10 |
+| 摘要 | 10 | 964.358 / 1288.981 | 166.899 / 181.125 | 0 / 10 |
+| 在线问答 | 8 | 1167.172 / 1613.562 | 295.010 / 437.863 | 0 / 8 |
+| 评测 | 8 | 1426.592 / 2672.576 | 312.183 / 439.551 | 0 / 8 |
+
+26 次模型调用全部结算，预占到结算 P50 / P95 为 134.040 / 140.417 ms；夹具峰值并发 3。
+
+### 登录限流
+
+- 键：`账号 + 客户端 IP`；窗口 15 分钟，最多 5 次失败。
+- 第 6 次返回 `429 TOO_MANY_ATTEMPTS` + `Retry-After: 900`；成功登录清零。
+- 当前实现是**单 API 实例内存限流**；多实例部署时每个实例各有一份，攻击者可以分散请求。生产应换成 Redis 计数（同一键、同一窗口），这一点不能含糊。
+- 代码：`backend/internal/auth/service.go`；端到端用例：`backend/internal/apiserver/login_limits_test.go`。
+
+### 复现命令
+
+```powershell
+$env:API_TEST_MYSQL_PORT='13306'
+$env:API_TEST_MYSQL_USER='root'
+$env:API_TEST_MYSQL_PASSWORD='<test password>'
+$env:TASK_TEST_REDIS_PORT='6380'
+$env:AGENT_TEST_PYTHON='<repo>\.venv\Scripts\python.exe'
+$env:ENGINEERING_REPORT_DIR='<abs path>'
+Push-Location backend
+go test ./internal/apiserver -run 'TestLoginIsRateLimited|TestOutboxRecoversRedisFailureAndLostAcknowledgement|TestEngineeringMixedLoad|TestExpiredWorkerCannotPublishAfterRecoveryOrCancellation|TestChatCancelReleasesConversationAndSettlesLateUsage' -count=1 -v
+Pop-Location
+```
+
+原始负载样本在 `ENGINEERING_REPORT_DIR/mixed-load.json`，本次不在仓库内提交。

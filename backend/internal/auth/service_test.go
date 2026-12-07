@@ -23,6 +23,33 @@ func TestCredentialPasswordLength(t *testing.T) {
 	}
 }
 
+func TestLoginLimiterBlocksAndExpires(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	service := &Service{loginFails: make(map[string][]time.Time), now: func() time.Time { return now }}
+	key := loginKey("Alice", []string{"127.0.0.1"})
+	for i := 0; i < loginAttempts; i++ {
+		if service.blocked(key) {
+			t.Fatalf("attempt %d should not be blocked yet", i+1)
+		}
+		service.recordFailure(key)
+	}
+	if !service.blocked(key) {
+		t.Fatal("expected the key to be blocked after the limit")
+	}
+	now = now.Add(loginWindow + time.Second)
+	if service.blocked(key) {
+		t.Fatal("expected the window to expire")
+	}
+	service.recordFailure(key)
+	service.clearFailures(key)
+	if service.blocked(key) {
+		t.Fatal("a successful login must clear failures")
+	}
+	if loginKey("Alice", []string{"127.0.0.1"}) == loginKey("Alice", []string{"10.0.0.1"}) {
+		t.Fatal("different sources must not share the same bucket")
+	}
+}
+
 func TestAuthenticateRejectsExpiredAndUnexpectedSigningAlgorithm(t *testing.T) {
 	key := []byte("test-signing-key-32-bytes-or-longer")
 	service, err := NewService(nil, key)
