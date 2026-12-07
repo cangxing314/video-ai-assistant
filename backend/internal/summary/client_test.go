@@ -47,7 +47,7 @@ func TestModelBodyTimeoutIsRecorded(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
-	if _, err := client.requestCompletion(ctx, "summarize", "caption", "", 16); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := client.requestCompletion(ctx, "summarize", "caption", "", 16, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected body deadline, got %v", err)
 	}
 	recorder := httptest.NewRecorder()
