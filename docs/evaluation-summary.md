@@ -94,7 +94,7 @@
 | 误拒（可答却拒答） | 0/8 |
 | 生成失败 | 0/10 |
 
-本表是 **headline 配置**：dense 检索 + 相邻字幕上下文，不开 hybrid。只加 context、不动 hybrid 后，Q5（tangled/meaningless）和 Q6（左小右大 + 猜数）被补全，从 0.70 升到 0.90；Q4 仍缺“set 只存 key、不存 value”，是 partial。hybrid+context 的对照结果是 0.70 / 0.923 / false answer 0.5（Q10），不作为 headline，原因和可比性规则见 [评测口径](evaluation-protocol.md)。
+本表是 **headline 配置**：dense 检索 + 相邻字幕上下文，不开 hybrid。复跑两次均为 **0.90 / 1.0**，claim 逐字一致。只加 context、不动 hybrid 后，Q5（tangled/meaningless）和 Q6（左小右大 + 猜数）被补全，从 0.70 升到 0.90；Q4 仍缺“set 只存 key、不存 value”，是 partial。hybrid+context 的对照结果是 0.70 / 0.923 / false answer 0.5（Q10），不作为 headline，原因和可比性规则见 [评测口径](evaluation-protocol.md)。
 
 画面链路：两帧 OCR 都正确（`ROOT / PARENT / LEAF...` 与 `50 / BST / 30 / 20 / 40 / 70 / 60 / 80`），`visual` 角色均为 `completed`，`frame_count=1`。修复后第 7 题（04:25 顶部标签）答“root”、第 8 题（05:45 顶部数字）答“50”，两条 claim 都引用 `kind=frame` 的帧证据；organizer 现在把帧 OCR 作为 excerpt 送入 grounded 生成，Go 侧再校验该帧属于本轮。**画面证据已参与作答**。
 

@@ -14,7 +14,7 @@
 | 评分 | 作者按固定 rubric 逐题；AI 二次核对；尚无第二人签字 |
 | 报告 | `course-evaluation-05c865a1165b.json` / `.reviewed.json` / `.metrics.json` |
 
-**Headline 数字**：accuracy **0.90（9/10）**，claim support **11/11 = 1.0**，false answer **0/2**，false refusal **0/8**。
+**Headline 数字**：accuracy **0.90（9/10）**，claim support **11/11 = 1.0**，false answer **0/2**，false refusal **0/8**（复跑两次一致）。
 
 ## 2. 为什么冻结这个配置
 

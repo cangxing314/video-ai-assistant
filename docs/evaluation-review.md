@@ -19,7 +19,7 @@
 
 ## 汇总
 
-- accuracy：**9/10 = 0.90**
+- accuracy：**9/10 = 0.90**（复跑两次一致）
 - claim support：**11/11 = 1.0**
 - false answer：**0/2**
 - false refusal：**0/8**
