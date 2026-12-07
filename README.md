@@ -1,23 +1,68 @@
-# 通用视频 AI 助手
+# 视频 AI 助手
 
-Go 后端优先的视频助手。当前已实现素材导入、后台处理、字幕检索、摘要、原帧分析与初版图文笔记。后续四角色多 Agent 将支持视频和合集证据问答。 [视频素材工作区](web/README.md)
+面向长视频的“可追溯”问答与笔记服务：每条结论都能回到原视频的字幕或原帧；视频删除、移出合集或权限撤销后，旧引用立即失效。
 
-支持目标包括合集与批量导入、按需生成摘要/要点/章节和图文笔记、带原始证据的单视频或合集问答、Markdown 与图片导出，以及数据管理和评测。
+## 实测结果（2 门真实课程，20 题）
 
-产品范围以 [v0.5 架构](docs/architecture-v0.5.md) 为准，后端可靠性沿用 [v0.4 设计](docs/architecture-v0.4.md)，交付遵循 [后端与多 Agent 验收标准](docs/engineering-quality.md)。
+- **混合检索**（开发集 n=10）：Hit@1 `0.125 → 0.625`，MRR@5 `0.29 → 0.67`。
+- **相邻字幕扩展**（留出课程 n=10）：完整回答 `1/8 → 5/8`，引用支持率 `0.56 → 0.94`，错答率 `0.5 → 0`。
+- **代价**：执行 P50 `+30%`，token `+50%`；`qwen2.5vl:3b` 有一次运行 `6/10` 生成失败，换 `qwen3.5:4b` + JSON schema 后为 `0/10`。
 
-## 开工入口
+方法与边界见 [真实课程评测摘要](docs/evaluation-summary.md)。逐题报告和原始素材按设计留在本地，不进 git。
 
-1. 阅读 [准备工作与当前状态](docs/preparation.md)、[实施顺序](docs/implementation-plan.md)。
-2. 用 GoLand 打开仓库根目录，Go 模块位于 `backend`。按 [接口说明](docs/api-contract.md) 和 [数据说明](docs/data-model.md) 对照 [当前 OpenAPI](contracts/openapi.json) 与初始化迁移，在对应功能实现前补齐机器契约和增量迁移。
-3. PowerShell 执行 `./scripts/setup.ps1`，创建本地配置，不覆盖现有 `.env`。
-4. 在当前 PowerShell 执行 `. ./scripts/activate.ps1`，启用项目内工具与缓存路径。
-5. 执行 `python scripts/check_preparation.py` 验证准备材料。
-6. Docker 引擎可用后执行 `./scripts/infra.ps1 -Action up`；使用 `-Action smoke` 核验基础设施。
-7. 在 `backend` 目录迁移并启动 API。命令见 [Go 后端启动说明](backend/README.md)。
+## 它解决什么问题
 
-模型密钥只填写本地 `.env`，不要提交。没有真实模型时，先使用仓库自带的合成字幕完成第一条入库链路。
+长视频不缺“总结”，缺的是三件事：这句话到底在哪一秒、哪一帧；视频删了以后旧答案还能不能引用；模型答不出来时会不会硬编。项目把这三件事做成后端不变量：
 
-基础设施启动不等于业务系统完成。验收依据见 [验收清单](docs/acceptance.md)；当前执行结果见 [环境报告](docs/environment-report.md)。
+- **版本化证据**：每轮问答冻结索引清单、素材版本和成员顺序；引用按版本回查，删除/移出合集/撤权即时阻断，缓存和旧快照不能绕过。
+- **发布前核验**：索引在隔离构建空间写入，核验 `expected_count` 后才切换发布指针；构建失败保留旧版本。
+- **可靠任务**：事务 Outbox + 幂等键 + `SKIP LOCKED` 领取 + epoch fencing + deadline/租约续期/最大尝试次数；取消、迟到结果和 worker 中断都有明确边界。
+- **成本治理**：模型调用做全局/用户/run 三级预占与结算，未知结果进入 `unknown` 对账状态。
+- **受限外部访问**：联网默认关闭；搜索/抓取经服务端适配器，DNS 解析后逐 IP 校验，禁私网、环回和保留段。
 
-预发布使用完整提交 SHA 构建应用镜像，并在隔离的 Compose 项目中运行。操作和回滚见 [发布演练](docs/release.md)。
+## 架构
+
+Go API + Go Worker + Python Agent（LangGraph）+ MySQL + Redis/Asynq + Milvus + 对象存储。Go 负责权限、范围、预算、发布与证据核验；Python 只在 Go 下发的素材范围和预算内做检索、视觉与作答。
+
+详见 [v0.5 架构](docs/architecture-v0.5.md) 与 [v0.4 可靠性设计](docs/architecture-v0.4.md)；故障矩阵与混合负载证据见 [第 17 步工程验收](docs/engineering-step-17.md)。
+
+## 快速开始
+
+```powershell
+./scripts/setup.ps1
+. ./scripts/activate.ps1
+./scripts/infra.ps1 -Action up
+
+cd backend
+go run ./cmd/api -migrate-only
+go run ./cmd/api
+# 另开一个终端处理入库任务
+go run ./cmd/worker
+```
+
+浏览器打开 `http://127.0.0.1:8080`。模型密钥只写本地 `.env`；没有真实模型时，可以先用仓库自带的合成字幕跑通第一条入库链路。
+
+演示配置建议在 `.env` 中打开：
+
+```dotenv
+TRANSCRIPT_HYBRID_SEARCH=true
+TRANSCRIPT_CONTEXT_EXPANSION=true
+TEXT_MODEL_GROUNDED_JSON_SCHEMA=true
+```
+
+## 验证
+
+```powershell
+cd backend
+go test ./... -count=1 -timeout=20m
+```
+
+CI 会起 MySQL 8.4 + Redis 8.2 跑全量，并在 release job 里构建镜像、部署、smoke、演练 worker 接管。视频删除、迟到写入、撤权、额度对账等边界场景都有对应的集成测试。
+
+## 状态
+
+个人项目，未商用，没有真实用户数据；评测使用公开课程，原始字幕与逐题输出仅本地保存。项目按 Go 后端 / AI 应用后端两条线维护，范围与取舍见 [项目定位](docs/architecture-v0.5.md)。
+
+## 技术栈
+
+Go 1.27 / Gin / GORM / Asynq / MySQL 8.4 / Redis 8.2 / Milvus / Python 3.14 / FastAPI / LangGraph / Ollama / TypeScript。
