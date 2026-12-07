@@ -115,9 +115,9 @@
 | `single` | 0.40 | 1/8 | 10 succeeded | 11 | 3496 |
 | `fixed` | 0.80 | 0/8 | 7 succeeded + 3 partial | 20 | 3721 |
 | `multi`（规则） | 0.40 | 1/8 | 10 succeeded | 11 | 3496 |
-| `planned` | **0.80** | 0/8 | **10 succeeded** | 16 | 3694 |
+| `planned` | **0.70–0.80**（两次） | 0/8 | 7 succeeded + 3 partial | 29 | 6573 |
 
-同一模型、同一检索、同一预算，唯一变量是编排。planned 用 +5 次工具调用把 5 道隐式视觉题从 0/5 提到 4/5；fixed 也能到 4/5，但多花 9 次工具调用并产生 3 题 partial。
+同一模型、同一检索、同一预算，唯一变量是编排。planned 用 +18 次工具调用、约 +3.1k tokens，把 5 道隐式视觉题从 0/5 提到 3–4/5；fixed 也能到 4/5，但只用 20 次工具调用并产生 3 题 partial。planned 的 3 题 partial 来自少数题 planner 返回无效计划后的回退，不能写成 10/10。
 
 结论：**隐式视觉 / 多跳题走 `planned`，简单题走 `single`**。这组评分是关键词自动判分，只用于路线对照，不是 headline 的人工评分。详见 [三路对照与多 Agent 规划](evaluation-routes.md)。
 

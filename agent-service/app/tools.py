@@ -50,6 +50,20 @@ class GoToolsClient:
         except ValidationError:
             raise GoToolError("Go frame observations returned invalid evidence") from None
 
+    async def plan(self, run: RunHandoff, step_key: str) -> dict:
+        payload = {"execution_epoch": run.execution_epoch, "step_key": step_key}
+        response = await self._post(run, "plan", payload, "agent plan")
+        try:
+            plan = response.json()
+        except ValueError:
+            raise GoToolError("Go agent plan returned invalid JSON") from None
+        if not isinstance(plan, dict) or not isinstance(plan.get("use_visual"), bool) or not isinstance(plan.get("follow_up"), bool):
+            raise GoToolError("Go agent plan returned invalid decisions")
+        rewrite = plan.get("rewrite_query")
+        if rewrite is not None and not isinstance(rewrite, str):
+            raise GoToolError("Go agent plan returned an invalid rewrite_query")
+        return plan
+
     async def _post(self, run: RunHandoff, tool: str, payload: dict, label: str) -> httpx.Response:
         try:
             async with httpx.AsyncClient(

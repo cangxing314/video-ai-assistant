@@ -1,0 +1,85 @@
+package summary
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"videoassistant/backend/internal/modelquota"
+)
+
+const planInstructions = `You coordinate a video question-answering run. Decide only whether a saved video frame is needed.
+Return one JSON object: {"use_visual": bool, "rewrite_query": string|null, "follow_up": bool}.
+Rules:
+- If the question asks about a value, label, node, arrow, colour, layout, code, or spatial relation that appears on a slide, chart, diagram or screen, use_visual MUST be true.
+- Do not assume the transcript contains the answer. A tree/BST/diagram question normally needs a frame even without the word "frame".
+- use_visual=false only for pure terminology or spoken-content questions.
+- rewrite_query only for pronouns/vague references; otherwise null.
+- follow_up=true only if one extra retrieval could fill a gap.
+Examples:
+Q: What is the left child of 50? -> {"use_visual": true, "rewrite_query": null, "follow_up": false}
+Q: What is a leaf? -> {"use_visual": false, "rewrite_query": null, "follow_up": false}`
+
+type Plan struct {
+	UseVisual    bool    `json:"use_visual"`
+	RewriteQuery *string `json:"rewrite_query"`
+	FollowUp     bool    `json:"follow_up"`
+}
+
+func (client *Client) Plan(ctx context.Context, question string, visualEnabled bool, meter *modelquota.Meter) (Plan, error) {
+	input, err := json.Marshal(struct {
+		Question      string `json:"question"`
+		VisualEnabled bool   `json:"visual_enabled"`
+	}{question, visualEnabled})
+	if err != nil {
+		return Plan{}, err
+	}
+	zero := 0.0
+	options := &responseOptions{Temperature: &zero}
+	if client.groundedNoThink {
+		options.ReasoningEffort = "none"
+	}
+	raw, err := client.measuredCompletion(ctx, planInstructions, string(input), 200, meter, 8*time.Second, options)
+	if err != nil {
+		return Plan{}, err
+	}
+	return parsePlan(raw, visualEnabled)
+}
+
+func parsePlan(raw string, visualEnabled bool) (Plan, error) {
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "```") {
+		raw = strings.TrimPrefix(raw, "```json")
+		raw = strings.TrimPrefix(raw, "```")
+		raw = strings.TrimSuffix(raw, "```")
+	}
+	start, end := strings.Index(raw, "{"), strings.LastIndex(raw, "}")
+	if start < 0 || end <= start {
+		return Plan{}, errors.New("model plan was not a JSON object")
+	}
+	var body struct {
+		UseVisual    *bool   `json:"use_visual"`
+		RewriteQuery *string `json:"rewrite_query"`
+		FollowUp     *bool   `json:"follow_up"`
+	}
+	if err := json.Unmarshal([]byte(raw[start:end+1]), &body); err != nil {
+		return Plan{}, errors.New("model plan was not valid JSON")
+	}
+	if body.UseVisual == nil || body.FollowUp == nil {
+		return Plan{}, errors.New("model plan omitted a required boolean")
+	}
+	plan := Plan{UseVisual: visualEnabled && *body.UseVisual, FollowUp: *body.FollowUp}
+	if body.RewriteQuery != nil {
+		query := strings.TrimSpace(*body.RewriteQuery)
+		if query != "" {
+			if utf8.RuneCountInString(query) > 200 {
+				return Plan{}, errors.New("model plan rewrite_query was too long")
+			}
+			plan.RewriteQuery = &query
+		}
+	}
+	return plan, nil
+}

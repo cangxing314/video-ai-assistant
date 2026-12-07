@@ -18,6 +18,7 @@ func (s *server) registerAgentTools(router *gin.Engine) {
 	if agentservice.ValidServiceToken(s.agentTools.Token) {
 		router.POST("/internal/v1/runs/:run_id/tools/search-transcript", s.requireInternalAgent, s.searchAgentTranscript)
 		router.POST("/internal/v1/runs/:run_id/tools/frame-observations", s.requireInternalAgent, s.agentFrameObservations)
+		router.POST("/internal/v1/runs/:run_id/tools/plan", s.requireInternalAgent, s.agentPlan)
 	}
 }
 
@@ -70,6 +71,36 @@ func (s *server) agentFrameObservations(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (s *server) agentPlan(c *gin.Context) {
+	run, ok := pathID(c, "run_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		ExecutionEpoch uint64 `json:"execution_epoch"`
+		StepKey        string `json:"step_key"`
+	}
+	if !decodeJSON(c, &input) {
+		return
+	}
+	if input.ExecutionEpoch == 0 || idempotency.Validate(input.StepKey) != nil {
+		invalid(c, "a positive execution_epoch and a printable step_key are required")
+		return
+	}
+	done, err := s.conversations.StartEvaluationTool(c.Request.Context(), run, input.ExecutionEpoch, input.StepKey, "plan")
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	plan, err := s.conversations.PlanAgentRun(c.Request.Context(), run, input.ExecutionEpoch, input.StepKey)
+	done(err)
+	if err != nil {
+		s.serviceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, plan)
 }
 
 func (s *server) requireInternalAgent(c *gin.Context) {

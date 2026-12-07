@@ -98,7 +98,8 @@ func (r *Repository) StartEvaluationTool(ctx context.Context, run string, epoch 
 		return nop, nil
 	}
 	if !(tool == "transcript" && key == "research:fact-transcript" ||
-		tool == "frames" && (key == "visual:frames" || key == "visual:conflict-follow-up")) {
+		tool == "frames" && (key == "visual:frames" || key == "visual:conflict-follow-up") ||
+		tool == "plan" && key == "coordinator:plan") {
 		return nop, ErrInvalidRunInput
 	}
 	var id = uuid.NewString()

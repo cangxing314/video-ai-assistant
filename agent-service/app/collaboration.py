@@ -10,7 +10,6 @@ from app.schemas import (
     CollaborationReport, CollaborativeResult, EvidenceConflict, FrameCitation, FrameObservation,
     RoleReport, RunHandoff, TextFactResult, TranscriptCitation,
 )
-from app.planner import Planner
 from app.text_fact import assemble_answer
 from app.tools import GoToolError, GoToolsClient
 
@@ -117,19 +116,24 @@ def compare_observations(evidence: list[TranscriptCitation], frames: list[FrameO
     return conflicts
 
 
-def build_collaboration_graph(tools: GoToolsClient, evidence_graph, *, mode="dynamic", planner: Planner | None = None):
+def build_collaboration_graph(tools: GoToolsClient, evidence_graph, *, mode="dynamic"):
     async def coordinate(state: CollaborationState):
         run = state["run"]
         question = run.question
         query = question
         follow_up = True
         use_visual = run.visual_enabled and (mode == "fixed" or bool(VISUAL.search(question)))
-        if mode == "planned" and planner is not None:
-            plan = await planner.decide(run)
+        if mode == "planned":
+            try:
+                plan = await tools.plan(run, "coordinator:plan")
+            except GoToolError as error:
+                if error.status_code == 409:
+                    raise
+                plan = None
             if plan is not None:
-                use_visual = run.visual_enabled and plan.use_visual
-                query = plan.rewrite_query or question
-                follow_up = plan.follow_up
+                use_visual = run.visual_enabled and plan["use_visual"]
+                query = plan.get("rewrite_query") or question
+                follow_up = plan["follow_up"]
         tasks = (RoleTask("research", "search-transcript"),)
         if use_visual:
             parallel = mode in {"dynamic", "planned"} and bool(visual_window(run))
