@@ -190,3 +190,23 @@ Pop-Location
 - 本次没有错误，但样本小（每档 8 个），只作方向性结论。
 
 边界：单一模型/提示、单机、无 Milvus/ASR、无流式、无生产模型；不能外推为线上吞吐。要得到端到端数字，需要把 API、Worker、Python Agent、模型和 Milvus 一起压，本轮没做。
+
+## 端到端并发评测（2026-12-07）
+
+把评测 Worker 并发从 1 调到 4，用真实 Ollama 跑同一组 10 题 planned 压力集；API、Worker、Python Agent、Milvus 都实际启动，只有模型是本地 `qwen3.5:4b`。
+
+| 配置 | 成功 | accuracy | 排队 P50/P95 | 执行 P50/P95 | tools | tokens |
+|---|---|---:|---|---:|---:|---:|
+| 1 worker（baseline） | 10/10 | 0.80 | 11408 / 22157 ms | 2128 / 4346 ms | 26 | 7247 |
+| 4 workers，`MODEL_MAX_INFLIGHT=4` | 3/10（7 `quota_limited`） | — | 1503 / 2735 ms | 244 / 5262 ms | 24 | 2257 |
+| 4 workers，`MODEL_MAX_INFLIGHT=12` | 10/10 | 0.80 | 4689 / 9705 ms | 4418 / 4780 ms | 26 | 7247 |
+
+结论：
+
+- **默认 4 个评测 Worker 超过模型并发上限**：7 题在模型预占阶段收到 `quota_limited`，没有崩溃、没有假成功；资源治理按预期生效，但容量不够。
+- 把 `MODEL_MAX_INFLIGHT` 提到 12 后 10/10 成功，accuracy 仍 0.80；执行 P50 从 2.1s 涨到 4.4s，和模型组件探针“吞吐停在 ~1.1 req/s”一致。
+- 端到端瓶颈在模型服务，不在 API/Worker 队列。生产要按模型并行度配置 Worker 并发，或者给在线问答留独立槽，不能只加 Worker。
+- 单 worker 的排队数字包含实验启动/首个 case 的等待，不适合和 4 worker 的排队绝对值直接比；执行分位数才是模型争用的可比部分。
+- 这是评测工作负载，不是聊天 API 的混合负载；10 题样本小，只作方向性结论。
+
+复现：`--eval-concurrency 4 --model-inflight 12`；脚本会自动设置 `EVAL_CONCURRENCY` / `MODEL_MAX_INFLIGHT`。

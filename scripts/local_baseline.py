@@ -355,7 +355,7 @@ def exercise(api, compose, env, fixture, report):
 
 
 def run_local(label, run_checks, *, extra_commands=(), visual=False, hybrid=False, grounded_schema=False,
-              grounded_no_think=False, transcript_context=False, text_model=TEXT_MODEL):
+              grounded_no_think=False, transcript_context=False, text_model=TEXT_MODEL, eval_concurrency=1, model_inflight=0):
     run_id = uuid4().hex[:12]
     project = f"video-{label}-{run_id}"
     work = ROOT / ".local" / label / run_id
@@ -363,7 +363,7 @@ def run_local(label, run_checks, *, extra_commands=(), visual=False, hybrid=Fals
     report_path = ROOT / "evaluation" / "reports" / f"{label}-{run_id}.json"
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report = {"schema_version": 1, "run_at_utc": datetime.now(timezone.utc).isoformat(),
-              "status": "failed", "network": "loopback", "checks": []}
+              "status": "failed", "network": "loopback", "eval_concurrency": eval_concurrency, "checks": []}
     started = time.monotonic()
     current = "prepare_local_environment"
     print(f"Logs: {work}", flush=True)
@@ -374,6 +374,9 @@ def run_local(label, run_checks, *, extra_commands=(), visual=False, hybrid=Fals
             env["TRANSCRIPT_CONTEXT_EXPANSION"] = "true" if transcript_context else "false"
             env["TEXT_MODEL_GROUNDED_JSON_SCHEMA"] = "true" if grounded_schema else "false"
             env["TEXT_MODEL_GROUNDED_NO_THINK"] = "true" if grounded_no_think else "false"
+            env["EVAL_CONCURRENCY"] = str(max(1, min(32, eval_concurrency)))
+            if model_inflight > 0:
+                env["MODEL_MAX_INFLIGHT"] = str(model_inflight)
             result["grounded_answer_format"] = "json_schema" if grounded_schema else "prompt"
             result["grounded_no_think"] = grounded_no_think
             if visual:

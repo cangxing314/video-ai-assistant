@@ -307,6 +307,8 @@ def main():
     parser.add_argument("--split", choices=("development", "holdout"), default="development")
     parser.add_argument("--agent-mode", choices=("single", "fixed", "multi", "planned"), default="multi",
                         help="evaluation route: single agent, fixed pipeline, rule-based collaboration or model-planned")
+    parser.add_argument("--eval-concurrency", type=int, default=1, help="evaluation worker concurrency (1-32)")
+    parser.add_argument("--model-inflight", type=int, default=0, help="override MODEL_MAX_INFLIGHT when > 0")
     parser.add_argument("--hybrid-search", action="store_true", help="compare BM25 and vector rank fusion against dense retrieval")
     parser.add_argument("--grounded-json-schema", action="store_true", help="constrain grounded answers with the local model's JSON Schema mode")
     parser.add_argument("--grounded-no-think", action="store_true", help="disable thinking for supported local reasoning models")
@@ -331,7 +333,8 @@ def main():
     return run_local("course-evaluation", checks, extra_commands=("index-preview",), visual=visual,
                      hybrid=args.hybrid_search, grounded_schema=args.grounded_json_schema,
                      grounded_no_think=args.grounded_no_think, text_model=args.text_model,
-                     transcript_context=args.transcript_context)
+                     transcript_context=args.transcript_context, eval_concurrency=args.eval_concurrency,
+                     model_inflight=args.model_inflight)
 
 
 if __name__ == "__main__":
