@@ -9,7 +9,7 @@
 - **英文 + 画面**（第三门，10 题）：准确率 `0.70`，引用支持率 `0.91`，误答 `0`，拒答 `2/2`；两道画面题的 claim 都引用 `kind=frame` 的帧证据。
 - **代价**：执行 P50 `+30%`，token `+50%`；`qwen2.5vl:3b` 有一次运行 `6/10` 生成失败，换 `qwen3.5:4b` + JSON schema 后为 `0/10`。
 
-方法与边界见 [真实课程评测摘要](docs/evaluation-summary.md)。逐题报告和原始素材按设计留在本地，不进 git。
+方法与边界见 [真实课程评测摘要](docs/evaluation-summary.md)；headline 配置与可比性规则见 [评测口径](docs/evaluation-protocol.md)，逐题复核见 [复核表](docs/evaluation-review.md)。逐题报告和原始素材按设计留在本地，不进 git。
 
 ## 它解决什么问题
 
