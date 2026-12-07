@@ -115,6 +115,7 @@ CPU 在 2.71 秒窗口内累计采样 310 ms，其中 `runtime.cgocall` 为 160 
 | `TestEngineeringMixedLoad` | PASS，10.35s；36 个阶段/轮次全部成功，0 错误 |
 | `TestLoginIsRateLimited` | PASS，4.55s；5 次失败后第 6 次 429，其他账号不受影响 |
 | `TestLoginRateLimitSharedAcrossInstances` | PASS，4.12s；两个 handler 实例共享 Redis，失败分散后仍阻塞 |
+| 双 API 进程共享 Redis | PASS；18081/18082 两个进程，5 次失败分散后第 6 次 429 + Retry-After 900，其他账号 200 |
 
 混合负载（提交到全部终态 3.246s，workers ingest/chat/evaluation = 2/2/1，模型全局 5 槽、2 槽预留）：
 
@@ -133,7 +134,25 @@ CPU 在 2.71 秒窗口内累计采样 310 ms，其中 `runtime.cgocall` 为 160 
 - 第 6 次返回 `429 TOO_MANY_ATTEMPTS` + `Retry-After: 900`；成功登录清零。
 - `cmd/api` 注入 `RedisLimiter`（`INCR` + 首次 `EXPIRE`），多实例共享同一计数；`auth.NewService` 默认仍用内存版，测试和未注入场景使用。
 - Redis 不可用时限流器返回错误，API 选择 **fail-open**（登录可用优先），这是安全/可用性取舍；日志和监控应覆盖这种降级。
-- 代码：`backend/internal/auth/service.go`、`backend/internal/auth/redis_limiter.go`；Redis 单测 `TestRedisLimiterBlocksAndClears`；HTTP 429 用例 `TestLoginIsRateLimited`（默认内存版）；双实例共享用例 `TestLoginRateLimitSharedAcrossInstances`（两个 handler 共享同一 Redis，不是两个 OS 进程，但走同一 Redis key/计数路径）。
+- 代码：`backend/internal/auth/service.go`、`backend/internal/auth/redis_limiter.go`；Redis 单测 `TestRedisLimiterBlocksAndClears`；HTTP 429 用例 `TestLoginIsRateLimited`（默认内存版）；handler 级共享用例 `TestLoginRateLimitSharedAcrossInstances`；真实双进程探针 `scripts/login_limit_probe.py`（本轮 18081/18082 通过，5 次失败分散，第 6 次 429，其他账号 200）。
+
+### 双进程复现
+
+两个 API 进程使用同一 `.env`、同一 MySQL 和同一 Redis，只改 `API_PORT`；`METRICS_PORT` 留空避免端口冲突。
+
+```powershell
+go build -o api.exe ./cmd/api
+# 终端 A
+$env:API_PORT='18081'; $env:REDIS_PORT='6380'; $env:METRICS_PORT=''
+./api.exe -env-file <abs .env> -web-dir <abs web>
+# 终端 B
+$env:API_PORT='18082'; $env:REDIS_PORT='6380'; $env:METRICS_PORT=''
+./api.exe -env-file <abs .env> -web-dir <abs web>
+# 探针
+python scripts/login_limit_probe.py --first http://127.0.0.1:18081 --second http://127.0.0.1:18082
+```
+
+探针注册账号、交替发 5 次错误登录、在第 6 次断言 429 + `Retry-After: 900`，再验证另一个账号仍能 200。这是真实进程级验证，不是 handler 级模拟。
 
 ### 复现命令
 
