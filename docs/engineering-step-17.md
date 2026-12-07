@@ -130,8 +130,9 @@ CPU 在 2.71 秒窗口内累计采样 310 ms，其中 `runtime.cgocall` 为 160 
 
 - 键：`账号 + 客户端 IP`；窗口 15 分钟，最多 5 次失败。
 - 第 6 次返回 `429 TOO_MANY_ATTEMPTS` + `Retry-After: 900`；成功登录清零。
-- 当前实现是**单 API 实例内存限流**；多实例部署时每个实例各有一份，攻击者可以分散请求。生产应换成 Redis 计数（同一键、同一窗口），这一点不能含糊。
-- 代码：`backend/internal/auth/service.go`；端到端用例：`backend/internal/apiserver/login_limits_test.go`。
+- `cmd/api` 注入 `RedisLimiter`（`INCR` + 首次 `EXPIRE`），多实例共享同一计数；`auth.NewService` 默认仍用内存版，测试和未注入场景使用。
+- Redis 不可用时限流器返回错误，API 选择 **fail-open**（登录可用优先），这是安全/可用性取舍；日志和监控应覆盖这种降级。
+- 代码：`backend/internal/auth/service.go`、`backend/internal/auth/redis_limiter.go`；Redis 单测 `TestRedisLimiterBlocksAndClears`；HTTP 429 用例 `TestLoginIsRateLimited`（默认内存版）。
 
 ### 复现命令
 

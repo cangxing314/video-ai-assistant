@@ -109,10 +109,16 @@ func run(ctx context.Context, envFile, webDir string, migrationOnly, checkSchema
 	if err != nil {
 		return fmt.Errorf("open application database: %w", err)
 	}
+	loginLimiter := redis.NewClient(&redis.Options{
+		Addr: cfg.RedisAddress, Password: cfg.RedisPassword, MaxRetries: -1, ContextTimeoutEnabled: true,
+		DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second,
+	})
+	defer loginLimiter.Close()
 	authService, err := auth.NewService(auth.NewRepository(db), cfg.SigningKey)
 	if err != nil {
 		return err
 	}
+	authService.WithLimiter(auth.NewRedisLimiter(loginLimiter))
 	collectionService := collections.NewService(collections.NewRepository(db), cfg.SigningKey)
 	fileStore, err := storage.NewLocal(cfg.StorageDir)
 	if err != nil {

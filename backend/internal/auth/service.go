@@ -46,6 +46,20 @@ type Service struct {
 	loginMu    sync.Mutex
 	loginFails map[string][]time.Time
 	now        func() time.Time
+	limiter    Limiter
+}
+
+// Limiter is the shared login-attempt boundary. The in-process map is the
+// default; the API wires RedisLimiter so multiple instances see the same count.
+type Limiter interface {
+	Blocked(ctx context.Context, key string) (bool, error)
+	Record(ctx context.Context, key string) error
+	Clear(ctx context.Context, key string) error
+}
+
+func (s *Service) WithLimiter(limiter Limiter) *Service {
+	s.limiter = limiter
+	return s
 }
 
 func NewService(repo *Repository, key []byte) (*Service, error) {
@@ -86,7 +100,7 @@ func (s *Service) Login(ctx context.Context, account, password string, source ..
 		return Token{}, err
 	}
 	key := loginKey(account, source)
-	if s.blocked(key) {
+	if s.loginBlocked(ctx, key) {
 		return Token{}, ErrTooManyAttempts
 	}
 	user, err := s.repo.findByAccount(ctx, account)
@@ -104,11 +118,35 @@ func (s *Service) Login(ctx context.Context, account, password string, source ..
 	match := bcrypt.CompareHashAndPassword(hash, input[:]) == nil
 	release()
 	if !match || user.Status != "active" {
-		s.recordFailure(key)
+		s.recordLoginFailure(ctx, key)
 		return Token{}, ErrUnauthenticated
 	}
-	s.clearFailures(key)
+	s.clearLoginFailures(ctx, key)
 	return s.issue(user.ID, time.Now())
+}
+
+func (s *Service) loginBlocked(ctx context.Context, key string) bool {
+	if s.limiter != nil {
+		blocked, err := s.limiter.Blocked(ctx, key)
+		return err == nil && blocked
+	}
+	return s.blocked(key)
+}
+
+func (s *Service) recordLoginFailure(ctx context.Context, key string) {
+	if s.limiter != nil {
+		_ = s.limiter.Record(ctx, key)
+		return
+	}
+	s.recordFailure(key)
+}
+
+func (s *Service) clearLoginFailures(ctx context.Context, key string) {
+	if s.limiter != nil {
+		_ = s.limiter.Clear(ctx, key)
+		return
+	}
+	s.clearFailures(key)
 }
 
 func loginKey(account string, source []string) string {
