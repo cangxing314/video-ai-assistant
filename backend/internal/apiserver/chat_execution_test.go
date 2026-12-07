@@ -441,3 +441,190 @@ func awaitChatWorker(t *testing.T, result <-chan error) {
 		t.Fatal("chat worker did not return")
 	}
 }
+
+func TestChatLeaseRenewalKeepsLongAttemptAlive(t *testing.T) {
+	f := newChatExecutionFixture(t)
+	var graphCalls atomic.Int32
+	client := f.fakeAgent(t, &graphCalls)
+	repo := conversations.NewRepository(testGORM(t, f.db)).WithAgentExecution(conversations.AgentExecution{
+		LeaseDuration: time.Second, RenewInterval: 200 * time.Millisecond,
+		Web: chatWebFixture(func(_ context.Context, _ string, _ func(context.Context) error) ([]weblookup.Page, string, error) {
+			time.Sleep(2 * time.Second)
+			return chatPageFixture(), "completed", nil
+		}),
+	})
+	enabled := true
+	run := f.ask(t, "lease-renewal", &enabled)
+	runOneChat(t, repo, client)
+	view := f.view(t, run)
+	if view.Status != "succeeded" || view.Result == nil || view.Result.ExecutionEpoch != 1 {
+		t.Fatalf("a long attempt did not survive on its renewed lease: %+v", view)
+	}
+	if graphCalls.Load() != 1 {
+		t.Fatalf("graph executed %d times, want 1", graphCalls.Load())
+	}
+	var heartbeat sql.NullTime
+	if err := f.db.QueryRow("SELECT heartbeat_at FROM run_attempts WHERE run_id = ? AND execution_epoch = 1", run).
+		Scan(&heartbeat); err != nil || !heartbeat.Valid {
+		t.Fatalf("renewal did not record a heartbeat: %v", err)
+	}
+	assertSQLCount(t, f.db, 0, "SELECT COUNT(*) FROM run_events WHERE run_id = ? AND event_type = 'run.retrying'", run)
+}
+
+func TestChatExpiredLeaseIsReclaimedAndOldEpochCannotCommit(t *testing.T) {
+	f := newChatExecutionFixture(t)
+	var graphCalls atomic.Int32
+	client := f.fakeAgent(t, &graphCalls)
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	var webCalls atomic.Int32
+	repo := conversations.NewRepository(testGORM(t, f.db)).WithAgentExecution(conversations.AgentExecution{
+		Web: chatWebFixture(func(_ context.Context, _ string, _ func(context.Context) error) ([]weblookup.Page, string, error) {
+			if webCalls.Add(1) == 1 {
+				entered <- struct{}{}
+				<-release
+			}
+			return chatPageFixture(), "completed", nil
+		}),
+	})
+	enabled := true
+	run := f.ask(t, "lease-reclaim", &enabled)
+	workerErr := make(chan error, 1)
+	go func() {
+		_, err := repo.RunNextAgent(t.Context(), client)
+		workerErr <- err
+	}()
+	awaitChat(t, entered)
+	dbExec(t, f.db, "UPDATE runs SET lease_expires_at = TIMESTAMPADD(SECOND, -1, UTC_TIMESTAMP(6)) WHERE id = ?", run)
+	runOneChat(t, repo, client)
+	close(release)
+	awaitChatWorker(t, workerErr)
+	view := f.view(t, run)
+	if view.Status != "succeeded" || view.Result == nil || view.Result.ExecutionEpoch != 2 {
+		t.Fatalf("the reclaimed attempt did not publish its answer: %+v", view)
+	}
+	if graphCalls.Load() != 2 {
+		t.Fatalf("graph executed %d times, want 2", graphCalls.Load())
+	}
+	assertSQLCount(t, f.db, 1, "SELECT COUNT(*) FROM run_attempts WHERE run_id = ? AND execution_epoch = 1 AND status = 'lease_expired'", run)
+	assertSQLCount(t, f.db, 1, "SELECT COUNT(*) FROM generated_outputs WHERE run_id = ?", run)
+	assertSQLCount(t, f.db, 0, "SELECT COUNT(*) FROM web_sources WHERE run_id = ? AND execution_epoch = 1", run)
+}
+
+func TestChatDeadlineTerminatesQueuedRun(t *testing.T) {
+	f := newChatExecutionFixture(t)
+	var graphCalls atomic.Int32
+	client := f.fakeAgent(t, &graphCalls)
+	repo := conversations.NewRepository(testGORM(t, f.db)).WithAgentExecution(conversations.AgentExecution{})
+	run := f.ask(t, "deadline-queued", nil)
+	dbExec(t, f.db, "UPDATE runs SET deadline_at = TIMESTAMPADD(SECOND, -1, UTC_TIMESTAMP(6)) WHERE id = ?", run)
+	runOneChat(t, repo, client)
+	view := f.view(t, run)
+	if view.Status != "failed" || graphCalls.Load() != 0 {
+		t.Fatalf("a run past its deadline still executed: %+v", view)
+	}
+	assertSQLCount(t, f.db, 1, `SELECT COUNT(*) FROM run_events WHERE run_id = ? AND event_type = 'run.failed'
+		AND payload->>'$.code' = 'AGENT_DEADLINE_EXCEEDED'`, run)
+	assertSQLCount(t, f.db, 0, "SELECT COUNT(*) FROM conversations WHERE id = ? AND active_run_id IS NOT NULL", f.conversation)
+	assertSQLCount(t, f.db, 0, "SELECT COUNT(*) FROM runs WHERE id = ? AND lease_expires_at IS NOT NULL", run)
+}
+
+func TestChatAttemptLimitTerminatesRun(t *testing.T) {
+	f := newChatExecutionFixture(t)
+	var graphCalls atomic.Int32
+	client := f.fakeAgent(t, &graphCalls)
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	var webCalls atomic.Int32
+	repo := conversations.NewRepository(testGORM(t, f.db)).WithAgentExecution(conversations.AgentExecution{
+		MaxEpochs: 1,
+		Web: chatWebFixture(func(_ context.Context, _ string, _ func(context.Context) error) ([]weblookup.Page, string, error) {
+			if webCalls.Add(1) == 1 {
+				entered <- struct{}{}
+				<-release
+			}
+			return chatPageFixture(), "completed", nil
+		}),
+	})
+	enabled := true
+	run := f.ask(t, "attempt-limit", &enabled)
+	workerErr := make(chan error, 1)
+	go func() {
+		_, err := repo.RunNextAgent(t.Context(), client)
+		workerErr <- err
+	}()
+	awaitChat(t, entered)
+	dbExec(t, f.db, "UPDATE runs SET lease_expires_at = TIMESTAMPADD(SECOND, -1, UTC_TIMESTAMP(6)) WHERE id = ?", run)
+	runOneChat(t, repo, client)
+	close(release)
+	awaitChatWorker(t, workerErr)
+	view := f.view(t, run)
+	if view.Status != "failed" || graphCalls.Load() != 1 {
+		t.Fatalf("the attempt limit did not stop the run: %+v", view)
+	}
+	assertSQLCount(t, f.db, 1, `SELECT COUNT(*) FROM run_events WHERE run_id = ? AND event_type = 'run.failed'
+		AND payload->>'$.code' = 'AGENT_ATTEMPT_LIMIT_EXCEEDED'`, run)
+	assertSQLCount(t, f.db, 1, "SELECT COUNT(*) FROM run_attempts WHERE run_id = ? AND execution_epoch = 1 AND status = 'lease_expired'", run)
+}
+
+func TestChatBoundaryTerminationLeavesNoDanglingReservation(t *testing.T) {
+	f := newChatExecutionFixture(t)
+	var graphCalls atomic.Int32
+	client := f.fakeAgent(t, &graphCalls)
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	ledger := chatQuota(f.db, 3)
+	var run string
+	repo := conversations.NewRepository(testGORM(t, f.db)).WithAgentExecution(conversations.AgentExecution{
+		Quota: ledger,
+		Web: chatWebFixture(func(ctx context.Context, _ string, _ func(context.Context) error) ([]weblookup.Page, string, error) {
+			meter := ledger.ForRun(f.owner, run, "research:embedding", 1)
+			if _, err := meter.Reserve(ctx, "fixture-embedding", 25); err != nil {
+				return nil, "", err
+			}
+			entered <- struct{}{}
+			<-release
+			return chatPageFixture(), "completed", nil
+		}),
+	})
+	enabled := true
+	run = f.ask(t, "dangling-reservation", &enabled)
+	workerErr := make(chan error, 1)
+	go func() {
+		_, err := repo.RunNextAgent(t.Context(), client)
+		workerErr <- err
+	}()
+	awaitChat(t, entered)
+	dbExec(t, f.db, `UPDATE runs SET lease_expires_at = TIMESTAMPADD(SECOND, -1, UTC_TIMESTAMP(6)),
+		deadline_at = TIMESTAMPADD(SECOND, -1, UTC_TIMESTAMP(6)) WHERE id = ?`, run)
+	runOneChat(t, repo, client)
+	close(release)
+	awaitChatWorker(t, workerErr)
+	dbExec(t, f.db, "UPDATE model_call_reservations SET deadline_at = TIMESTAMPADD(SECOND, -1, UTC_TIMESTAMP(6)) WHERE run_id = ?", run)
+	unknown, err := ledger.Unknown(t.Context())
+	if err != nil || len(unknown) != 1 || unknown[0].RunID != run {
+		t.Fatalf("the terminated run left an unreconciled reservation: %+v, %v", unknown, err)
+	}
+	view := f.view(t, run)
+	if view.Status != "failed" || view.Usage["unknown"].Calls != 1 {
+		t.Fatalf("the terminated run did not expose its unknown usage: %+v", view)
+	}
+}

@@ -29,10 +29,47 @@ type AgentExecution struct {
 	RunModelCalls     int64
 	EvaluationProfile string
 	TranscriptContext bool
+	LeaseDuration     time.Duration
+	RenewInterval     time.Duration
+	RunDeadline       time.Duration
+	MaxEpochs         uint64
 	Logger            *slog.Logger
 }
 
-const maxAcceptedCheckpointBytes = 4 << 20
+const (
+	maxAcceptedCheckpointBytes = 4 << 20
+	defaultAgentLease          = 60 * time.Second
+	defaultAgentDeadline       = 10 * time.Minute
+	defaultAgentEpochs         = 3
+)
+
+func (e AgentExecution) leaseDuration() time.Duration {
+	if e.LeaseDuration > 0 {
+		return e.LeaseDuration
+	}
+	return defaultAgentLease
+}
+
+func (e AgentExecution) renewInterval() time.Duration {
+	if e.RenewInterval > 0 {
+		return e.RenewInterval
+	}
+	return e.leaseDuration() / 4
+}
+
+func (e AgentExecution) runDeadline() time.Duration {
+	if e.RunDeadline > 0 {
+		return e.RunDeadline
+	}
+	return defaultAgentDeadline
+}
+
+func (e AgentExecution) maxEpochs() uint64 {
+	if e.MaxEpochs > 0 {
+		return e.MaxEpochs
+	}
+	return defaultAgentEpochs
+}
 
 func checkpointKey(claim agentClaim, epoch uint64, digest string) string {
 	return fmt.Sprintf("video-assistant:chat-checkpoint:v1:%s:%d:%s:%s", claim.ID, epoch, claim.GraphRevision, digest)

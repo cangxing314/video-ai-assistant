@@ -21,6 +21,7 @@ type agentClaim struct {
 	Kind                                       string
 	RequestID                                  *string
 	ExecutionEpoch, NextEventSeq               uint64
+	DeadlinePassed                             bool
 }
 
 // RunNextAgent claims one durable queued or expired chat run and processes one attempt.
@@ -34,8 +35,10 @@ func (r *Repository) RunNextEvaluation(ctx context.Context, client *agentservice
 
 func (r *Repository) runNextAgent(ctx context.Context, client *agentservice.Client, kind string) (bool, error) {
 	claim := agentClaim{Kind: kind}
+	terminated := false
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		err := tx.Table("runs AS r").Select("r.id, r.owner_id, r.conversation_id, r.graph_revision, r.execution_epoch, r.next_event_seq, r.kind, r.request_id").
+		err := tx.Table("runs AS r").Select(`r.id, r.owner_id, r.conversation_id, r.graph_revision, r.execution_epoch, r.next_event_seq, r.kind, r.request_id,
+				(r.deadline_at IS NOT NULL AND r.deadline_at <= UTC_TIMESTAMP(6)) AS deadline_passed`).
 			Joins("JOIN conversations AS c ON c.id = r.conversation_id AND c.active_run_id = r.id AND c.owner_id = r.owner_id").
 			Where("r.kind = ? AND r.cancel_requested = FALSE AND (r.status = 'queued' OR (r.status = 'running' AND r.lease_expires_at <= UTC_TIMESTAMP(6)))", kind).
 			Order("r.created_at, r.id").Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Take(&claim).Error
@@ -47,10 +50,14 @@ func (r *Repository) runNextAgent(ctx context.Context, client *agentservice.Clie
 				return err
 			}
 		}
+		if claim.DeadlinePassed || claim.ExecutionEpoch >= r.execution.maxEpochs() {
+			terminated = true
+			return terminateAgentRun(tx, claim)
+		}
 		claim.ExecutionEpoch++
 		if err := tx.Table("runs").Where("id = ?", claim.ID).UpdateColumns(map[string]any{
 			"execution_epoch": claim.ExecutionEpoch, "status": "running",
-			"lease_expires_at": gorm.Expr("TIMESTAMPADD(SECOND, 60, UTC_TIMESTAMP(6))"),
+			"lease_expires_at": gorm.Expr("TIMESTAMPADD(MICROSECOND, ?, UTC_TIMESTAMP(6))", r.execution.leaseDuration().Microseconds()),
 			"next_event_seq":   claim.NextEventSeq + 1,
 		}).Error; err != nil {
 			return err
@@ -68,6 +75,9 @@ func (r *Repository) runNextAgent(ctx context.Context, client *agentservice.Clie
 	if err != nil {
 		return false, err
 	}
+	if terminated {
+		return true, nil
+	}
 
 	logger := r.execution.Logger
 	if logger != nil {
@@ -79,11 +89,17 @@ func (r *Repository) runNextAgent(ctx context.Context, client *agentservice.Clie
 	attemptCtx, stop := r.watchAgentExecution(ctx, claim)
 	defer stop()
 	result, executionErr := r.executeAgentAttempt(attemptCtx, claim, client)
-	if ctx.Err() != nil || errors.Is(executionErr, ErrRunExecutionChanged) {
+	if ctx.Err() != nil {
 		if logger != nil {
 			logger.Info("agent attempt interrupted", "duration_ms", time.Since(started).Milliseconds())
 		}
 		return true, ctx.Err()
+	}
+	if attemptCtx.Err() != nil || errors.Is(executionErr, ErrRunExecutionChanged) {
+		if logger != nil {
+			logger.Info("agent attempt interrupted", "duration_ms", time.Since(started).Milliseconds())
+		}
+		return true, nil
 	}
 	if executionErr != nil {
 		err = r.finishAgentRun(ctx, claim, nil, executionErr)
@@ -254,22 +270,77 @@ func finishAgentAttempt(tx *gorm.DB, run string, epoch uint64, status string) er
 		UpdateColumns(map[string]any{"status": status, "finished_at": gorm.Expr("UTC_TIMESTAMP(6)")}).Error
 }
 
+// terminateAgentRun ends a run that may no longer start another attempt. The expired attempt is already closed.
+func terminateAgentRun(tx *gorm.DB, claim agentClaim) error {
+	status, code := "failed", "AGENT_ATTEMPT_LIMIT_EXCEEDED"
+	if claim.Kind == "evaluation" {
+		status, code = "timed_out", "EVALUATION_ATTEMPT_LIMIT_EXCEEDED"
+	}
+	if claim.DeadlinePassed {
+		code = "AGENT_DEADLINE_EXCEEDED"
+		if claim.Kind == "evaluation" {
+			code = "EVALUATION_DEADLINE_EXCEEDED"
+		}
+	}
+	if err := tx.Table("runs").Where("id = ?", claim.ID).UpdateColumns(map[string]any{
+		"status": status, "finished_at": gorm.Expr("UTC_TIMESTAMP(6)"),
+		"lease_expires_at": nil, "next_event_seq": claim.NextEventSeq + 1,
+	}).Error; err != nil {
+		return err
+	}
+	if err := tx.Table("conversations").Where("id = ? AND active_run_id = ?", claim.ConversationID, claim.ID).
+		UpdateColumn("active_run_id", nil).Error; err != nil {
+		return err
+	}
+	return appendAgentEvent(tx, claim.ID, claim.ExecutionEpoch, claim.NextEventSeq, "run.failed", `{"code":"`+code+`"}`)
+}
+
+// renewAgentLease extends a lease that is still current. It never revives an expired or fenced attempt.
+func (r *Repository) renewAgentLease(ctx context.Context, claim agentClaim, lease time.Duration) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		micros := lease.Microseconds()
+		changed := tx.Table("runs").Where(`id = ? AND owner_id = ? AND execution_epoch = ? AND status = 'running' AND cancel_requested = FALSE
+			AND lease_expires_at > UTC_TIMESTAMP(6) AND (deadline_at IS NULL OR deadline_at > UTC_TIMESTAMP(6))`,
+			claim.ID, claim.OwnerID, claim.ExecutionEpoch).
+			UpdateColumn("lease_expires_at", gorm.Expr(`CASE WHEN deadline_at IS NULL THEN TIMESTAMPADD(MICROSECOND, ?, UTC_TIMESTAMP(6))
+				ELSE LEAST(TIMESTAMPADD(MICROSECOND, ?, UTC_TIMESTAMP(6)), deadline_at) END`, micros, micros))
+		if changed.Error != nil {
+			return changed.Error
+		}
+		if changed.RowsAffected != 1 {
+			return ErrRunExecutionChanged
+		}
+		return tx.Table("run_attempts").Where("run_id = ? AND execution_epoch = ? AND status = 'running'", claim.ID, claim.ExecutionEpoch).
+			UpdateColumn("heartbeat_at", gorm.Expr("UTC_TIMESTAMP(6)")).Error
+	})
+}
+
 func (r *Repository) watchAgentExecution(ctx context.Context, claim agentClaim) (context.Context, func()) {
 	attempt, cancel := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		ticker := time.NewTicker(500 * time.Millisecond)
-		defer ticker.Stop()
+		probe := time.NewTicker(500 * time.Millisecond)
+		defer probe.Stop()
+		renew := time.NewTicker(r.execution.renewInterval())
+		defer renew.Stop()
 		for {
 			select {
 			case <-attempt.Done():
 				return
-			case <-ticker.C:
-				probe, done := context.WithTimeout(attempt, time.Second)
-				err := requireAgentExecution(r.db.WithContext(probe), claim.OwnerID, claim.ID, claim.ExecutionEpoch)
+			case <-probe.C:
+				probeCtx, done := context.WithTimeout(attempt, time.Second)
+				err := requireAgentExecution(r.db.WithContext(probeCtx), claim.OwnerID, claim.ID, claim.ExecutionEpoch)
 				done()
 				if errors.Is(err, ErrRunExecutionChanged) || errors.Is(err, ErrNotFound) {
+					cancel()
+					return
+				}
+			case <-renew.C:
+				renewCtx, done := context.WithTimeout(attempt, time.Second)
+				err := r.renewAgentLease(renewCtx, claim, r.execution.leaseDuration())
+				done()
+				if err != nil {
 					cancel()
 					return
 				}

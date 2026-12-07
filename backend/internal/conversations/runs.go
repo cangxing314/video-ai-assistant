@@ -155,6 +155,7 @@ func (r *Repository) PrepareRun(ctx context.Context, owner, conversation, key st
 			"id": result.ID, "owner_id": owner, "conversation_id": conversation, "version_id": version,
 			"kind": result.Kind, "status": result.Status, "graph_revision": input.GraphRevision,
 			"input_snapshot": string(snapshot), "limits": string(limits), "request_id": observability.RequestID(tx.Statement.Context),
+			"deadline_at": gorm.Expr("TIMESTAMPADD(SECOND, ?, UTC_TIMESTAMP(6))", int64(r.execution.runDeadline().Seconds())),
 		}).Error; err != nil {
 			return err
 		}

@@ -46,6 +46,7 @@ type EvaluationRunOptions struct {
 	Visual, Web              bool
 	Search                   RunSearchLimits
 	ModelCalls               int64
+	Deadline                 time.Duration
 }
 
 // QueueEvaluationRun creates the same scoped tool handoff as chat in a separate worker queue.
@@ -72,10 +73,15 @@ func QueueEvaluationRun(tx *gorm.DB, owner string, asset RetrievalMember, option
 	if err != nil {
 		return "", err
 	}
+	deadline := options.Deadline
+	if deadline <= 0 {
+		deadline = defaultAgentDeadline
+	}
 	err = tx.Table("runs").Create(map[string]any{
 		"id": id, "owner_id": owner, "conversation_id": conversation, "version_id": asset.VersionID,
 		"kind": "evaluation", "graph_revision": options.Graph, "input_snapshot": string(snapshot), "limits": string(limits),
 		"request_id": observability.RequestID(tx.Statement.Context),
+		"deadline_at": gorm.Expr("TIMESTAMPADD(SECOND, ?, UTC_TIMESTAMP(6))", int64(deadline.Seconds())),
 	}).Error
 	return id, err
 }
