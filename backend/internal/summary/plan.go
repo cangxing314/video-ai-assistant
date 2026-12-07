@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -31,6 +32,15 @@ type Plan struct {
 	Degraded     bool    `json:"degraded,omitempty"`
 }
 
+var narrationOnly = regexp.MustCompile(`(?i)\b(?:narration|narrator|speaker|transcript|verbatim|says|said)\b|原话|字幕|口播|旁白`)
+
+func forceNarrationPlan(plan Plan, question string) Plan {
+	if narrationOnly.MatchString(question) {
+		plan.UseVisual = false
+	}
+	return plan
+}
+
 func (client *Client) Plan(ctx context.Context, question string, visualEnabled bool, meter *modelquota.Meter) (Plan, error) {
 	input, err := json.Marshal(struct {
 		Question      string `json:"question"`
@@ -54,7 +64,7 @@ func (client *Client) Plan(ctx context.Context, question string, visualEnabled b
 		// deterministic routing rule, and the caller can see that it degraded.
 		return Plan{FollowUp: true, Degraded: true}, nil
 	}
-	return plan, nil
+	return forceNarrationPlan(plan, question), nil
 }
 
 func parsePlan(raw string, visualEnabled bool) (Plan, error) {

@@ -55,7 +55,7 @@
 
 planned 的 visual 角色拿到 25%，`compare_observations` 检出冲突；Go 侧再把冲突写成一条带 `transcript + frame` 两个来源的 claim。single 不取帧时只看得到 20%，冲突根本不会出现。
 
-注意：`conflict-slide` 因为题面有 “screen”，single 也会取帧、也能检出冲突；差距只在“没提画面但需要看画面”的问法。`conflict-narration` 上 planner 又误取了帧，产生了一个多余冲突——planner 精度还不够。`follow_up` 在这组题里没有被 planner 触发；`follow_up=true` 的补查路径由单测覆盖（26 项 Python 测试）。这是链路验证，不是准确率基准。
+注意：`conflict-slide` 因为题面有 “screen”，single 也会取帧、也能检出冲突；差距只在“没提画面但需要看画面”的问法。早期 `conflict-narration` 上 planner 误取了帧，产生了多余冲突；加入“narration / 字幕 / 口播 → 不取帧”的程序校验后，最后一次 `frames=0、conflicts=0`，多余冲突消失。`follow_up` 在这组题里没有被 planner 触发；`follow_up=true` 的补查路径由单测覆盖（26 项 Python 测试）。这是链路验证，不是准确率基准。
 
 ## 为什么这不是“模型变强了”
 
@@ -71,6 +71,7 @@ planned 的 visual 角色拿到 25%，`compare_observations` 检出冲突；Go �
 - 评分为**关键词自动判分**，用于路线对照；headline 的 10 题仍是人工 rubric。
 - `planned` 的 planner 已收进 Go：`POST /internal/v1/runs/:id/tools/plan`，模型调用走 Go 的配额/计量，Python 只拿计划；计划校验失败时回退规则。
 - planned 早期 3 题 `partially_succeeded` 的原因是“定义/复杂度题误取帧”；收紧 prompt 后最后一次 10/10 成功。早期 partial 保留在记录里，不覆盖。
+- 纯口播题（narration / 字幕 / 口播）由程序强制 `use_visual=false`，不依赖 4B planner 的判断。
 - Q3 只答 “parent is root” 没给 50，Q6 只答左子树；这是 4B 模型的能力上限，不是编排问题。
 - 规划决策有波动（Q5 曾答“root is at the top”）；最后一次干净运行是 0.80，不把单次最好值当稳定值。
 

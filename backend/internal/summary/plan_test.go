@@ -41,3 +41,13 @@ func TestParsePlanRejectsLongRewrite(t *testing.T) {
 		t.Fatal("expected long rewrite_query to fail")
 	}
 }
+
+func TestNarrationQuestionForcesVisualOff(t *testing.T) {
+	plan := forceNarrationPlan(Plan{UseVisual: true}, "What conversion rate does the narration say?")
+	if plan.UseVisual {
+		t.Fatal("narration-only questions must not fetch a frame")
+	}
+	if !forceNarrationPlan(Plan{UseVisual: true}, "What is the left child of 50?").UseVisual {
+		t.Fatal("a diagram question should keep visual on")
+	}
+}
