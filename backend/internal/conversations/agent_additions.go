@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -67,8 +69,53 @@ func (r *Repository) enrichAgentResult(ctx context.Context, claim agentClaim, re
 			extra.SupplementStatus, extra.Supplement = "completed", explanation
 		}
 	}
+	if result.Collaboration != nil {
+		appendConflictClaims(extra, result.Collaboration)
+	}
 	result.Additions = extra
 	return ctx.Err()
+}
+
+// appendConflictClaims makes a detected subtitle/frame disagreement visible in the
+// answer itself. The model may otherwise cite only the transcript and silently drop
+// the on-screen value even though both sources were retrieved and verified.
+func appendConflictClaims(extra *agentservice.AnswerAdditions, report *agentservice.CollaborationReport) {
+	if extra == nil || report == nil || len(report.Conflicts) == 0 {
+		return
+	}
+	frames := make(map[string]string, len(report.Frames))
+	for _, frame := range report.Frames {
+		frames[frame.AnalysisID] = frame.FrameID
+	}
+	seen := make(map[string]bool)
+	for _, conflict := range report.Conflicts {
+		frameID, ok := frames[conflict.FrameAnalysisID]
+		if !ok || len(extra.Claims) >= 3 {
+			continue
+		}
+		text := fmt.Sprintf("The narration says %s, while the on-screen frame shows %s.",
+			conflict.SubtitleValue, conflict.VisualValue)
+		if seen[text] {
+			continue
+		}
+		seen[text] = true
+		sources := []agentservice.AnswerSource{
+			{Kind: "transcript", ID: conflict.SubtitleEvidenceID},
+			{Kind: "frame", ID: frameID},
+		}
+		extra.Claims = append(extra.Claims, agentservice.AnswerClaim{Text: text, Sources: sources})
+		for _, source := range sources {
+			if !slices.Contains(extra.AnswerSources, source) {
+				extra.AnswerSources = append(extra.AnswerSources, source)
+			}
+		}
+		if strings.TrimSpace(extra.Supplement) == "" {
+			extra.Supplement = text
+		} else {
+			extra.Supplement += "\n" + text
+		}
+		extra.SupplementStatus = "completed"
+	}
 }
 
 func enrichWithEvidence(ctx context.Context, model *summary.Client, question string, transcript []agentservice.TranscriptCitation,

@@ -44,6 +44,19 @@
 
 **净效果：planned 用 +15 次工具调用、约 +3.7k tokens，把 5 道隐式视觉题从 0/5 提到 4/5；`fixed` 也能到 4/5，但只用 20 次工具调用、3 题 partial。** planned 不是“更便宜”，它买到的是“按需取帧 + 可解释的计划 + 10/10 成功”；`fixed` 是“全部取帧”的上界。
 
+## 3c：冲突样本，planned 检出 single 漏掉的 20% vs 25%
+
+另造一个 10 秒合成样本：字幕写 `Conversion rate: 20%`，画面写 `Conversion rate: 25%`，帧在 4s / 6s。4 道题：冲突问法、显式画面问法、纯字幕问法、应拒答。
+
+| 路线 | `conflict-rate` 取帧 | conflicts | 答案 |
+|---|---|---:|---|
+| `single` | 否（题面没提“画面”） | **0** | 只有 20% |
+| `planned` | 是 | **1** | 20% + “字幕 20%，画面 25%” |
+
+planned 的 visual 角色拿到 25%，`compare_observations` 检出冲突；Go 侧再把冲突写成一条带 `transcript + frame` 两个来源的 claim。single 不取帧时只看得到 20%，冲突根本不会出现。
+
+注意：`conflict-slide` 因为题面有 “screen”，single 也会取帧、也能检出冲突；差距只在“没提画面但需要看画面”的问法。`conflict-narration` 上 planner 又误取了帧，产生了一个多余冲突——planner 精度还不够。`follow_up` 在这组题里没有被 planner 触发；`follow_up=true` 的补查路径由单测覆盖（26 项 Python 测试）。这是链路验证，不是准确率基准。
+
 ## 为什么这不是“模型变强了”
 
 `single`、`fixed`、`multi`、`planned` 用**同一个** `qwen3.5:4b`、同一检索、同一证据池、同一预算；唯一变量是**编排决策**：

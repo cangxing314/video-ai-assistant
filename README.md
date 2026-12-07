@@ -9,6 +9,7 @@
 - **英文 + 画面**（第三门，10 题）：准确率 `0.70`，引用支持率 `0.91`，误答 `0`，拒答 `2/2`；两道画面题的 claim 都引用 `kind=frame` 的帧证据。
 - **三路对照**（headline 10 题）：简单题上单 Agent / 固定流程 / 规则协作质量相同（0.70）；固定流程多 8 次工具调用、7 题 partial。
 - **多 Agent 规划**（10 题协作压力集）：`planned` 0.80（10/10 成功），单 Agent / 规则 0.40；固定流程 0.80，但 20 次工具调用、3 题 partial；planned 26 次工具调用 / 7247 tokens。简单题仍走单 Agent，隐式视觉题由协调者决定取帧。详见 [三路对照与多 Agent 规划](docs/evaluation-routes.md)。
+- **冲突处理**：10 秒合成样本里字幕 20%、画面 25%；`planned` 检出冲突并把两边写进答案，`single` 在没提“画面”的问法下只保留 20%。
 - **代价**：执行 P50 `+30%`，token `+50%`；`qwen2.5vl:3b` 有一次运行 `6/10` 生成失败，换 `qwen3.5:4b` + JSON schema 后为 `0/10`。
 
 方法与边界见 [真实课程评测摘要](docs/evaluation-summary.md)；headline 配置与可比性规则见 [评测口径](docs/evaluation-protocol.md)，逐题复核见 [复核表](docs/evaluation-review.md)。逐题报告和原始素材按设计留在本地，不进 git。

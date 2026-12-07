@@ -7,7 +7,10 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 
-from app.collaboration import COLLABORATION_REVISION, EVAL_FIXED_REVISION, EVAL_SINGLE_REVISION, RoleTask, execution_batches
+from app.collaboration import (
+    COLLABORATION_REVISION, EVAL_FIXED_REVISION, EVAL_PLANNED_REVISION, EVAL_SINGLE_REVISION, RoleTask,
+    execution_batches,
+)
 from app.main import create_app, run_until_disconnect
 from app.tools import GoToolsClient
 
@@ -183,6 +186,71 @@ class CollaborationTests(unittest.TestCase):
         self.assertEqual(report["frames"][0]["text"], frame["text"])
         self.assertEqual(report["follow_up_rounds"], 0)
         self.assertEqual(report["conflicts"], [])
+
+    def test_planned_rewrites_query_and_respects_follow_up_false(self):
+        calls = []
+
+        def respond(request):
+            path = request.url.path.rsplit("/", 1)[-1]
+            body = json.loads(request.content)
+            if path == "plan":
+                return httpx.Response(200, json={
+                    "use_visual": True, "rewrite_query": "产量 10% 图表", "follow_up": False,
+                })
+            calls.append(path)
+            if path == "search-transcript":
+                self.assertEqual(body["query"], "产量 10% 图表")
+                return httpx.Response(200, json=self.transcripts)
+            return httpx.Response(200, json={"items": [self.frame]})
+
+        result = self.execute("比较 0:01 的画面和字幕", respond, revision=EVAL_PLANNED_REVISION)
+        self.assertCountEqual(calls, ["search-transcript", "frame-observations"])
+        self.assertEqual(result["collaboration"]["follow_up_rounds"], 0)
+        self.assertEqual(len(result["collaboration"]["conflicts"]), 1)
+
+    def test_planned_visual_decision_overrides_rule(self):
+        def respond(request):
+            path = request.url.path.rsplit("/", 1)[-1]
+            if path == "plan":
+                return httpx.Response(200, json={"use_visual": False, "rewrite_query": None, "follow_up": False})
+            self.assertEqual(path, "search-transcript")
+            return httpx.Response(200, json=self.transcripts)
+
+        result = self.execute("比较 0:01 的画面和字幕", respond, revision=EVAL_PLANNED_REVISION)
+        self.assertEqual(result["collaboration"]["frames"], [])
+        self.assertEqual([role["role"] for role in result["collaboration"]["roles"]], ["coordinator", "research", "organizer"])
+
+    def test_planned_visual_true_on_question_without_visual_keyword(self):
+        def respond(request):
+            path = request.url.path.rsplit("/", 1)[-1]
+            if path == "plan":
+                return httpx.Response(200, json={"use_visual": True, "rewrite_query": None, "follow_up": False})
+            if path == "search-transcript":
+                return httpx.Response(200, json=self.transcripts)
+            return httpx.Response(200, json={"items": [self.frame]})
+
+        result = self.execute("产量是多少？", respond, revision=EVAL_PLANNED_REVISION)
+        self.assertEqual(len(result["collaboration"]["frames"]), 1)
+
+    def test_planned_follow_up_true_refetches_once_on_conflict(self):
+        calls = []
+
+        def respond(request):
+            path = request.url.path.rsplit("/", 1)[-1]
+            body = json.loads(request.content)
+            if path == "plan":
+                return httpx.Response(200, json={"use_visual": True, "rewrite_query": None, "follow_up": True})
+            if path == "search-transcript":
+                return httpx.Response(200, json=self.transcripts)
+            calls.append(body["step_key"])
+            if body["step_key"] == "visual:conflict-follow-up":
+                self.assertEqual(body["exclude_frame_id"], self.frame["frame_id"])
+                return httpx.Response(200, json={"items": []})
+            return httpx.Response(200, json={"items": [self.frame]})
+
+        result = self.execute("比较 0:01 的画面和字幕", respond, revision=EVAL_PLANNED_REVISION)
+        self.assertEqual(calls, ["visual:frames", "visual:conflict-follow-up"])
+        self.assertEqual(result["collaboration"]["follow_up_rounds"], 1)
 
     def test_rejects_roles_tools_and_dependency_cycles(self):
         for plan in (
