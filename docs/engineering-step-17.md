@@ -114,6 +114,7 @@ CPU 在 2.71 秒窗口内累计采样 310 ms，其中 `runtime.cgocall` 为 160 
 | `TestOutboxRecoversRedisFailureAndLostAcknowledgement` | PASS，5.34s；Redis 拒绝连接期间保持待投递，恢复后补投一次 |
 | `TestEngineeringMixedLoad` | PASS，10.35s；36 个阶段/轮次全部成功，0 错误 |
 | `TestLoginIsRateLimited` | PASS，4.55s；5 次失败后第 6 次 429，其他账号不受影响 |
+| `TestLoginRateLimitSharedAcrossInstances` | PASS，4.12s；两个 handler 实例共享 Redis，失败分散后仍阻塞 |
 
 混合负载（提交到全部终态 3.246s，workers ingest/chat/evaluation = 2/2/1，模型全局 5 槽、2 槽预留）：
 
@@ -132,7 +133,7 @@ CPU 在 2.71 秒窗口内累计采样 310 ms，其中 `runtime.cgocall` 为 160 
 - 第 6 次返回 `429 TOO_MANY_ATTEMPTS` + `Retry-After: 900`；成功登录清零。
 - `cmd/api` 注入 `RedisLimiter`（`INCR` + 首次 `EXPIRE`），多实例共享同一计数；`auth.NewService` 默认仍用内存版，测试和未注入场景使用。
 - Redis 不可用时限流器返回错误，API 选择 **fail-open**（登录可用优先），这是安全/可用性取舍；日志和监控应覆盖这种降级。
-- 代码：`backend/internal/auth/service.go`、`backend/internal/auth/redis_limiter.go`；Redis 单测 `TestRedisLimiterBlocksAndClears`；HTTP 429 用例 `TestLoginIsRateLimited`（默认内存版）。
+- 代码：`backend/internal/auth/service.go`、`backend/internal/auth/redis_limiter.go`；Redis 单测 `TestRedisLimiterBlocksAndClears`；HTTP 429 用例 `TestLoginIsRateLimited`（默认内存版）；双实例共享用例 `TestLoginRateLimitSharedAcrossInstances`（两个 handler 共享同一 Redis，不是两个 OS 进程，但走同一 Redis key/计数路径）。
 
 ### 复现命令
 

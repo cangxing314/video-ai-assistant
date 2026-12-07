@@ -393,11 +393,26 @@ func testHandlerWithServices(t *testing.T, sqlDB *sql.DB, output io.Writer, file
 	agentTools config.AgentToolsConfig, downloaders ...ingest.LinkDownloader,
 ) http.Handler {
 	t.Helper()
+	return testHandlerWithServicesAndLimiter(t, sqlDB, output, files, client, visual, agentTools, nil, downloaders...)
+}
+
+func testHandlerWithLimiter(t *testing.T, sqlDB *sql.DB, output io.Writer, files *storage.Local, limiter auth.Limiter) http.Handler {
+	t.Helper()
+	return testHandlerWithServicesAndLimiter(t, sqlDB, output, files, nil, nil, config.AgentToolsConfig{}, limiter)
+}
+
+func testHandlerWithServicesAndLimiter(t *testing.T, sqlDB *sql.DB, output io.Writer, files *storage.Local, client *summary.Client, visual *vision.Client,
+	agentTools config.AgentToolsConfig, limiter auth.Limiter, downloaders ...ingest.LinkDownloader,
+) http.Handler {
+	t.Helper()
 	db := testGORM(t, sqlDB)
 	key := []byte("fixture-signing-key-for-collection-tests")
 	authService, err := auth.NewService(auth.NewRepository(db), key)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if limiter != nil {
+		authService.WithLimiter(limiter)
 	}
 	var importService *ingest.Service
 	if files != nil {
