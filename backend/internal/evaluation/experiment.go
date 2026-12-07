@@ -104,10 +104,11 @@ func (r *Repository) Create(ctx context.Context, owner, key string, input Experi
 	if input.Split != "development" && input.Split != "holdout" && input.Split != "all" {
 		return Experiment{}, InvalidInput("invalid experiment split")
 	}
-	graphs := map[string]string{"single": agentservice.EvalSingleRevision, "fixed": agentservice.EvalFixedRevision, "multi": agentservice.CollaborationRevision}
+	graphs := map[string]string{"single": agentservice.EvalSingleRevision, "fixed": agentservice.EvalFixedRevision,
+		"multi": agentservice.CollaborationRevision, "planned": agentservice.EvalPlannedRevision}
 	graph := graphs[input.AgentMode]
 	if graph == "" {
-		return Experiment{}, InvalidInput("agent_mode must be single, fixed or multi")
+		return Experiment{}, InvalidInput("agent_mode must be single, fixed, multi or planned")
 	}
 	if input.WebEnabled && !r.profile.WebConfigured {
 		return Experiment{}, InvalidInput("configure web lookup before enabling it for evaluation")

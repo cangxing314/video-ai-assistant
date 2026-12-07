@@ -10,6 +10,7 @@ from app.schemas import (
     CollaborationReport, CollaborativeResult, EvidenceConflict, FrameCitation, FrameObservation,
     RoleReport, RunHandoff, TextFactResult, TranscriptCitation,
 )
+from app.planner import Planner
 from app.text_fact import assemble_answer
 from app.tools import GoToolError, GoToolsClient
 
@@ -17,6 +18,7 @@ from app.tools import GoToolError, GoToolsClient
 COLLABORATION_REVISION = "collaborative-qa-v1"
 EVAL_SINGLE_REVISION = "evaluation-single-v1"
 EVAL_FIXED_REVISION = "evaluation-fixed-v1"
+EVAL_PLANNED_REVISION = "evaluation-planned-v1"
 TIME = re.compile(r"(?<![\d:])(\d{1,4}):([0-5]\d)(?![\d:])")
 VISUAL = re.compile(r"画面|图表|截图|屏幕|图像|视觉|\b(?:frame|chart|diagram|screen|visual)\b", re.IGNORECASE)
 VIDEO_ONLY = re.compile(r"原话|字幕|视频.{0,4}(?:说了|讲了|提到)|\b(?:in the video|transcript|verbatim)\b", re.IGNORECASE)
@@ -57,6 +59,8 @@ def execution_batches(tasks: tuple[RoleTask, ...]) -> list[list[RoleTask]]:
 class CollaborationState(TypedDict):
     run: RunHandoff
     batches: NotRequired[list[list[RoleTask]]]
+    query: NotRequired[str]
+    follow_up: NotRequired[bool]
     text: NotRequired[TextFactResult]
     frames: NotRequired[list[FrameObservation]]
     reports: NotRequired[list[RoleReport]]
@@ -113,14 +117,24 @@ def compare_observations(evidence: list[TranscriptCitation], frames: list[FrameO
     return conflicts
 
 
-def build_collaboration_graph(tools: GoToolsClient, evidence_graph, *, mode="dynamic"):
-    def coordinate(state: CollaborationState):
-        question = state["run"].question
+def build_collaboration_graph(tools: GoToolsClient, evidence_graph, *, mode="dynamic", planner: Planner | None = None):
+    async def coordinate(state: CollaborationState):
+        run = state["run"]
+        question = run.question
+        query = question
+        follow_up = True
+        use_visual = run.visual_enabled and (mode == "fixed" or bool(VISUAL.search(question)))
+        if mode == "planned" and planner is not None:
+            plan = await planner.decide(run)
+            if plan is not None:
+                use_visual = run.visual_enabled and plan.use_visual
+                query = plan.rewrite_query or question
+                follow_up = plan.follow_up
         tasks = (RoleTask("research", "search-transcript"),)
-        if state["run"].visual_enabled and (mode == "fixed" or VISUAL.search(question)):
-            parallel = mode == "dynamic" and visual_window(state["run"])
+        if use_visual:
+            parallel = mode in {"dynamic", "planned"} and bool(visual_window(run))
             tasks += (RoleTask("visual", "frame-observations", () if parallel else ("research",)),)
-        return {"batches": execution_batches(tasks)}
+        return {"batches": execution_batches(tasks), "query": query, "follow_up": follow_up}
 
     async def collect(state: CollaborationState):
         run = state["run"]
@@ -129,7 +143,11 @@ def build_collaboration_graph(tools: GoToolsClient, evidence_graph, *, mode="dyn
         frames = []
 
         async def research():
-            result = await evidence_graph.ainvoke({"run": run})
+            search_run = run
+            query = state.get("query")
+            if query and query != run.question:
+                search_run = run.model_copy(update={"question": query})
+            result = await evidence_graph.ainvoke({"run": search_run})
             return result["result"]
 
         async def visual(window):
@@ -179,7 +197,7 @@ def build_collaboration_graph(tools: GoToolsClient, evidence_graph, *, mode="dyn
         reports = list(state["reports"])
         evidence = state["text"].evidence
         conflicts = compare_observations(evidence, frames)
-        if not conflicts or mode == "fixed":
+        if not conflicts or mode == "fixed" or not state.get("follow_up", True):
             return {"conflicts": conflicts, "follow_up_rounds": 0}
         first = next(frame for frame in frames if frame.analysis_id == conflicts[0].frame_analysis_id)
         at_ms = first.timestamp_us // 1000
@@ -245,7 +263,7 @@ def build_collaboration_graph(tools: GoToolsClient, evidence_graph, *, mode="dyn
     builder = StateGraph(CollaborationState)
     if mode == "single":
         async def single_agent(state: CollaborationState):
-            planned = {**state, **coordinate(state)}
+            planned = {**state, **await coordinate(state)}
             collected = {**planned, **await collect(planned)}
             return organize({**collected, **await review(collected)})
 

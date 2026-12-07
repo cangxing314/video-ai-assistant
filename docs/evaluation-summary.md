@@ -104,7 +104,22 @@
 
 `single`（一个 graph 节点 + 同一套工具）、`fixed`（固定 research→visual，所有题取画面）、`multi`（规则触发 + 一次冲突补查）三路的 accuracy 都是 0.70、claim support 都是 0.909、误答都是 0。`fixed` 多 8 次工具调用、7 题 `partially_succeeded`，没有质量收益；`multi` 与 `single` 成本相同（12 次工具调用、3729 tokens），因为本题集只有 2 道画面题、0 个冲突。
 
-结论：**默认保留 `single` 短路径**，`multi` 只在有协作 headroom 的复杂题上启用。模型规划路线尚未实现——先构造需要协作的题，再决定是否加 planner。详见 [三路对照](evaluation-routes.md)。
+结论：**简单题默认 `single` 短路径**；`fixed` 只作“所有题都取画面”的上界；规则 `multi` 在这组题上没有收益。
+
+### 6. 多 Agent 规划（协作压力集，n=10）
+
+另建一组 10 题压力集：5 道题面有 `At 05:45`、但**不含** “frame / 画面 / 图表”字样的隐式视觉题，2 道文本题，1 道显式 frame 题，2 道应拒答题。
+
+| 路线 | accuracy | false refusal | 运行状态 | tool calls | tokens |
+|---|---:|---:|---|---:|---:|
+| `single` | 0.40 | 1/8 | 10 succeeded | 11 | 3496 |
+| `fixed` | 0.80 | 0/8 | 7 succeeded + 3 partial | 20 | 3721 |
+| `multi`（规则） | 0.40 | 1/8 | 10 succeeded | 11 | 3496 |
+| `planned` | **0.80** | 0/8 | **10 succeeded** | 16 | 3694 |
+
+同一模型、同一检索、同一预算，唯一变量是编排。planned 用 +5 次工具调用把 5 道隐式视觉题从 0/5 提到 4/5；fixed 也能到 4/5，但多花 9 次工具调用并产生 3 题 partial。
+
+结论：**隐式视觉 / 多跳题走 `planned`，简单题走 `single`**。这组评分是关键词自动判分，只用于路线对照，不是 headline 的人工评分。详见 [三路对照与多 Agent 规划](evaluation-routes.md)。
 
 ## 边界与限制
 

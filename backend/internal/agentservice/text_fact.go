@@ -17,6 +17,7 @@ const (
 	CollaborationRevision  = "collaborative-qa-v1"
 	EvalSingleRevision     = "evaluation-single-v1"
 	EvalFixedRevision      = "evaluation-fixed-v1"
+	EvalPlannedRevision    = "evaluation-planned-v1"
 )
 
 var ErrInvalidRunResult = errors.New("Agent returned an invalid text fact result")
@@ -144,5 +145,6 @@ func (result TextFactResult) matches(handoff RunRequest) bool {
 }
 
 func usesObservationReport(revision string) bool {
-	return revision == CollaborationRevision || revision == EvalSingleRevision || revision == EvalFixedRevision
+	return revision == CollaborationRevision || revision == EvalSingleRevision || revision == EvalFixedRevision ||
+		revision == EvalPlannedRevision
 }

@@ -305,8 +305,8 @@ def main():
     source.add_argument("--manifest", type=Path, help="local annotated course manifest")
     source.add_argument("--regression", action="store_true", help="run the tracked synthetic regression subset")
     parser.add_argument("--split", choices=("development", "holdout"), default="development")
-    parser.add_argument("--agent-mode", choices=("single", "fixed", "multi"), default="multi",
-                        help="evaluation route: single agent, fixed pipeline or rule-based collaboration")
+    parser.add_argument("--agent-mode", choices=("single", "fixed", "multi", "planned"), default="multi",
+                        help="evaluation route: single agent, fixed pipeline, rule-based collaboration or model-planned")
     parser.add_argument("--hybrid-search", action="store_true", help="compare BM25 and vector rank fusion against dense retrieval")
     parser.add_argument("--grounded-json-schema", action="store_true", help="constrain grounded answers with the local model's JSON Schema mode")
     parser.add_argument("--grounded-no-think", action="store_true", help="disable thinking for supported local reasoning models")
