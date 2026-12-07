@@ -1,7 +1,7 @@
 # 真实课程评测摘要（阶段 1–2）
 
 > 目的：用可复现的对照说明“检索、上下文、模型选择”各自带来多少收益，而不是只展示功能。
-> 范围：2 门 B 站公开课程，各 10 题，按课程隔离开发集/留出集；本地 ASR + 本地 Ollama 模型，未调用云端模型。
+> 范围：3 门 B 站公开课程，共 30 题（2 门中文 + 1 门英文；含 2 道画面题），按课程隔离开发集/留出集；本地 ASR + 本地 Ollama 模型，未调用云端模型。
 > 详细方法与逐题产物见 [评测说明](../evaluation/README.md)。
 
 ## 数据与口径
@@ -10,6 +10,7 @@
 |---|---|
 | 开发集 | `BV1Bvem6WERT`（GitHub 使用讲解，中文），10 题，其中 2 题应拒答 |
 | 留出集 | `BV1HW4y1n7BF`（Go 入门，中文），10 题，其中 2 题应拒答；开发期未使用 |
+| 英文开发集 | `BV1GYas6zEhu`（freeCodeCamp Tree，P25，6:28），10 题：3 术语 + 3 多段 + 2 画面 + 2 拒答 |
 | 题目来源 | `transcript_derived`：按本地 ASR 转写编题，未做逐段人工校对 |
 | 转写 | `faster-whisper-small`，本机 CPU |
 | 模型 | `qwen2.5vl:3b`、`qwen3.5:4b`（Ollama），`nomic-embed-text` |
@@ -79,11 +80,28 @@
 
 结论：小视觉模型在结构化回答上不稳定；换文本模型 + 强制 JSON schema 后，生成失败和误答都消失。模型选择本身就是一个独立变量，不能和检索/上下文混在一起报。
 
+### 4. 第三门课：英文 + 画面（development，n=10）
+
+课程：freeCodeCamp《Tree》P25（6:28，1080p，内嵌英文字幕）。文本模型 `qwen3.5:4b` + JSON schema + no-think，视觉 OCR 用 `qwen2.5vl:3b`。
+
+| 指标 | 值 |
+|---|---:|
+| 完整正确 | 6/10 |
+| 准确率 | 0.60 |
+| claim support | 10/11 = 0.909 |
+| 误答（应拒答却回答） | 0/2 |
+| 误拒（可答却拒答） | 0/8 |
+| 生成失败 | 0/10 |
+
+画面链路：两帧 OCR 都正确（`ROOT / PARENT / LEAF...` 与 `50 / BST / 30 / 20 / 40 / 70 / 60 / 80`），`visual` 角色均为 `completed`，`frame_count=1`。第 7 题（04:25 顶部标签）答对“root”；第 8 题（05:45 顶部数字）答成“root”而不是“50”，原因是 **organizer 的 grounded 回答只接收字幕证据，不接收帧 OCR 文本**。这条链路目前证明“帧检索 + OCR 正确”，还没证明“画面证据参与作答”。
+
+补充：这门课作为开发集使用，不与前两门的留出集直接比较；拒答从上一轮的 0/2 提升到 2/2，说明模型选择（`qwen2.5vl:3b` → `qwen3.5:4b`）是独立且关键的变量。
+
 ## 边界与限制
 
-- **样本小**：每门课 10 题，共 20 题；只能当方向性结论，不能当产品准确率。
-- **标注口径**：题目由转写编成，尚未做逐段人工校对，也没有 CER/术语命中率；评分由作者一人完成，尚无第二人复核。
-- **题材有限**：两门都是中文技术课；缺代码/图表类、中英混合、必须看原帧的题；留出集只有一门课。
+- **样本小**：每门课 10 题，共 30 题；只能当方向性结论，不能当产品准确率。
+- **标注口径**：题目由转写编成，尚未做逐段人工校对，CER 采样已就绪（5 段音频 + ASR 假设），人工参考待填；评分由作者一人完成，尚无第二人复核。
+- **题材有限**：前两门是中文技术课；第三门是英文 6:28 短片，补了画面题但还没补代码/图表类；画面题目前只验证帧检索与 OCR，答案合成尚未消费帧文本。
 - **模型小**：3B/4B 本地模型，不能外推到生产级模型。
 - **时长**：未测 45 分钟视频；当前默认上限 30 分钟 / 500 MiB。
 - **报告位置**：逐题报告和原始字幕在本地 `evaluation/reports/`、`evaluation/local/`，按设计不进 git；本文件只保留聚合指标。
@@ -94,5 +112,10 @@
 # 需要有本地课程清单与已校对/已转写素材（私有）
 python scripts/local_course_evaluation.py --manifest evaluation/local/courses.json --split development --hybrid-search --grounded-json-schema --text-model qwen3.5:4b --grounded-no-think
 python scripts/local_course_evaluation.py --manifest evaluation/local/courses.json --split holdout --hybrid-search --grounded-json-schema --text-model qwen3.5:4b --grounded-no-think --transcript-context
+
+# 第三门（英文 + 画面）：文本 qwen3.5:4b，视觉 qwen2.5vl:3b
+$env:VISION_MODEL_NAME = "qwen2.5vl:3b"
+python scripts/local_course_evaluation.py --manifest evaluation/local/BV1GYas6zEhu/course.json --split development --grounded-json-schema --grounded-no-think --text-model qwen3.5:4b
+
 python scripts/course_metrics.py --review <报告路径> <已填写的评分文件路径>
 ```

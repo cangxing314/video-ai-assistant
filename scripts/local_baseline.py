@@ -377,7 +377,8 @@ def run_local(label, run_checks, *, extra_commands=(), visual=False, hybrid=Fals
             result["grounded_answer_format"] = "json_schema" if grounded_schema else "prompt"
             result["grounded_no_think"] = grounded_no_think
             if visual:
-                env.update(VISION_MODEL_BASE_URL=OLLAMA + "/v1", VISION_MODEL_NAME=TEXT_MODEL)
+                env.update(VISION_MODEL_BASE_URL=OLLAMA + "/v1",
+                           VISION_MODEL_NAME=os.environ.get("VISION_MODEL_NAME", TEXT_MODEL))
             env_file = work / "baseline.env"
             env_file.write_text("# All baseline settings are supplied by the runner.\n", encoding="utf-8")
             env_file = str(env_file)
