@@ -247,13 +247,13 @@ def retrieval_summary(searches):
     return {"eligible": len(searches), "measured": len(successful), **metrics}
 
 
-def evaluate(api, env, env_file, binary, report, assets, cases, provenance, split):
+def evaluate(api, env, env_file, binary, report, assets, cases, provenance, split, agent_mode="multi"):
     cases = [item for item in cases if item["split"] == split]
     relevant_assets = {item["input"]["asset_ref"] for item in cases}
     report.update(provenance=provenance, split=split,
                   retrieval_mode="hybrid" if env["TRANSCRIPT_HYBRID_SEARCH"] == "true" else "dense",
                   transcript_context_expansion=env["TRANSCRIPT_CONTEXT_EXPANSION"] == "true",
-                  agent_mode="multi", human_review={"reviewed": 0, "correctness": None, "support": None})
+                  agent_mode=agent_mode, human_review={"reviewed": 0, "correctness": None, "support": None})
     report["host"] = {"system": platform.system(), "machine": platform.machine(), "processor": platform.processor()}
     owner = register(api)
     material = {}
@@ -275,7 +275,7 @@ def evaluate(api, env, env_file, binary, report, assets, cases, provenance, spli
             "cases": cases,
         }, status=201, key=uuid4().hex)
         experiment = api.call("POST", "/api/v1/eval/experiments", {
-            "dataset_version_id": dataset["version_id"], "agent_mode": "multi", "split": split,
+            "dataset_version_id": dataset["version_id"], "agent_mode": agent_mode, "split": split,
             "visual_enabled": any(item["category"] == "visual" for item in cases), "web_enabled": False,
         }, status=202, key=uuid4().hex)
         path = f"/api/v1/eval/experiments/{experiment['id']}"
@@ -305,6 +305,8 @@ def main():
     source.add_argument("--manifest", type=Path, help="local annotated course manifest")
     source.add_argument("--regression", action="store_true", help="run the tracked synthetic regression subset")
     parser.add_argument("--split", choices=("development", "holdout"), default="development")
+    parser.add_argument("--agent-mode", choices=("single", "fixed", "multi"), default="multi",
+                        help="evaluation route: single agent, fixed pipeline or rule-based collaboration")
     parser.add_argument("--hybrid-search", action="store_true", help="compare BM25 and vector rank fusion against dense retrieval")
     parser.add_argument("--grounded-json-schema", action="store_true", help="constrain grounded answers with the local model's JSON Schema mode")
     parser.add_argument("--grounded-no-think", action="store_true", help="disable thinking for supported local reasoning models")
@@ -320,7 +322,7 @@ def main():
                  for item in cases if item["split"] == args.split)
 
     def checks(api, _compose, env, env_file, binaries, work, report):
-        evaluate(api, env, env_file, binaries["index-preview"], report, assets, cases, provenance, args.split)
+        evaluate(api, env, env_file, binaries["index-preview"], report, assets, cases, provenance, args.split, args.agent_mode)
         review_path = EVAL / "reports" / f"course-evaluation-{work.name}.review.json"
         review_path.write_text(json.dumps(review_template(report["experiment"]), ensure_ascii=False, indent=2) + "\n",
                                encoding="utf-8")
