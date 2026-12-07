@@ -14,13 +14,14 @@ import (
 const planInstructions = `You coordinate a video question-answering run. Decide only whether a saved video frame is needed.
 Return one JSON object: {"use_visual": bool, "rewrite_query": string|null, "follow_up": bool}.
 Rules:
-- If the question asks about a value, label, node, arrow, colour, layout, code, or spatial relation that appears on a slide, chart, diagram or screen, use_visual MUST be true.
-- Do not assume the transcript contains the answer. A tree/BST/diagram question normally needs a frame even without the word "frame".
-- use_visual=false only for pure terminology or spoken-content questions.
+- use_visual=true only when the answer is a value, label, node, arrow, colour, layout, code, or spatial relation that is shown on screen. A question with a specific value or timestamp about a diagram normally needs a frame, even without the word "frame".
+- use_visual=false for definitions, rules, complexity, or conceptual explanations that can be answered from speech. Do not fetch a frame just because the question names a data structure.
 - rewrite_query only for pronouns/vague references; otherwise null.
 - follow_up=true only if one extra retrieval could fill a gap.
 Examples:
 Q: What is the left child of 50? -> {"use_visual": true, "rewrite_query": null, "follow_up": false}
+Q: What is the BST ordering rule? -> {"use_visual": false, "rewrite_query": null, "follow_up": false}
+Q: What is the time complexity of red-black insertion? -> {"use_visual": false, "rewrite_query": null, "follow_up": false}
 Q: What is a leaf? -> {"use_visual": false, "rewrite_query": null, "follow_up": false}`
 
 type Plan struct {

@@ -31,8 +31,18 @@ func (r *Repository) PlanAgentRun(ctx context.Context, run string, epoch uint64,
 	step := fmt.Sprintf("coordinator:plan:%x", sha256.Sum256([]byte(key)))
 	meter := r.execution.Quota.ForRun(owner, run, step, epoch)
 	plan, err := r.execution.Model.Plan(ctx, snapshot.Question, visual, meter)
-	if errors.Is(err, modelquota.ErrAttemptLost) {
-		return summary.Plan{}, ErrRunExecutionChanged
+	if err != nil {
+		switch {
+		case errors.Is(err, modelquota.ErrAttemptLost):
+			return summary.Plan{}, ErrRunExecutionChanged
+		case errors.Is(err, modelquota.ErrQuotaExceeded), errors.Is(err, modelquota.ErrPendingUsage):
+			return summary.Plan{}, err
+		default:
+			// Planning is an optimization, not evidence. A provider timeout or a
+			// malformed response degrades to the deterministic rule instead of
+			// turning an otherwise answerable run into a partial failure.
+			return summary.Plan{FollowUp: true, Degraded: true}, nil
+		}
 	}
-	return plan, err
+	return plan, nil
 }
