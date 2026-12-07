@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"videoassistant/backend/internal/storage"
 	"videoassistant/backend/internal/tasks"
 )
 
@@ -66,8 +67,8 @@ func ExtractTranscriptionAudio(ctx context.Context, ffprobe, ffmpeg, input, outp
 	if err := ctx.Err(); err != nil {
 		return TranscriptionAudio{}, err
 	}
-	// 转换成功才用最终文件名发布。目标已存在时保留原文件。
-	if err := os.Link(file.Name(), output); err != nil {
+	// 转换成功才用最终文件名发布。目标已存在时保留原文件；硬链接不可用时 PublishExclusive 会退化为复制。
+	if err := storage.PublishExclusive(file.Name(), output); err != nil {
 		return TranscriptionAudio{}, fmt.Errorf("save WAV: %w", err)
 	}
 	return TranscriptionAudio{

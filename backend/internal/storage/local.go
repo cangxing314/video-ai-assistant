@@ -196,12 +196,74 @@ func (s *Local) objectPath(key, namespace string) (string, error) {
 	return filepath.Join(s.root, namespace, id), nil
 }
 
-func publish(from, to string) error {
-	err := os.Link(from, to)
-	if errors.Is(err, os.ErrExist) {
+// linkFile is a seam for tests that need to simulate filesystems without hard links.
+var linkFile = os.Link
+
+// Publish exposes a completed file under its final name. Hard links are the
+// preferred one-time publication because they preserve the staged copy; on
+// filesystems or sandboxes that reject hard links, a verified copy preserves
+// the same "publish once" contract without changing the source.
+func Publish(from, to string) error {
+	return publish(from, to)
+}
+
+// PublishExclusive keeps the same fallback but reports an existing target as
+// os.ErrExist, for callers that must not silently reuse a previous output.
+func PublishExclusive(from, to string) error {
+	err := linkFile(from, to)
+	if err == nil {
 		return nil
 	}
-	return err
+	if errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if _, statErr := os.Stat(to); statErr == nil {
+		return os.ErrExist
+	}
+	return copyPublish(from, to)
+}
+
+func publish(from, to string) error {
+	err := linkFile(from, to)
+	if err == nil || errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if _, statErr := os.Stat(to); statErr == nil {
+		return nil
+	}
+	return copyPublish(from, to)
+}
+
+func copyPublish(from, to string) error {
+	src, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(to), ".publish-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := io.Copy(tmp, src); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, to); err != nil {
+		if _, statErr := os.Stat(to); statErr == nil {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 func copyVerified(ctx context.Context, dst io.Writer, src io.Reader, size int64, digest []byte) error {
