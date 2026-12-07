@@ -14,6 +14,7 @@ import (
 
 const (
 	maxAnswerHits          = 6
+	maxAnswerFrames        = 3
 	maxContextAnchors      = 2
 	maxContextCues         = 12
 	maxContextCharacters   = 1800

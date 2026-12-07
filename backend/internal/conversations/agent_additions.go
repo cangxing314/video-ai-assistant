@@ -40,6 +40,10 @@ func (r *Repository) enrichAgentResult(ctx context.Context, claim agentClaim, re
 			return err
 		}
 		transcript := result.Evidence[:min(len(result.Evidence), maxAnswerHits)]
+		frames := []agentservice.FrameCitation(nil)
+		if result.Collaboration != nil {
+			frames = result.Collaboration.Frames[:min(len(result.Collaboration.Frames), maxAnswerFrames)]
+		}
 		if r.execution.TranscriptContext {
 			transcript, extra.TranscriptContext, err = r.expandAnswerTranscript(ctx, claim, snapshot.Manifest, transcript)
 			if err != nil {
@@ -47,7 +51,7 @@ func (r *Repository) enrichAgentResult(ctx context.Context, claim agentClaim, re
 			}
 		}
 		meter := r.execution.Quota.ForRun(claim.OwnerID, claim.ID, "organizer:supplement", claim.ExecutionEpoch)
-		explanation, err := enrichWithEvidence(ctx, r.execution.Model, snapshot.Question, transcript, extra, meter)
+		explanation, err := enrichWithEvidence(ctx, r.execution.Model, snapshot.Question, transcript, frames, extra, meter)
 		switch {
 		case errors.Is(err, modelquota.ErrAttemptLost):
 			return ErrRunExecutionChanged
@@ -68,7 +72,7 @@ func (r *Repository) enrichAgentResult(ctx context.Context, claim agentClaim, re
 }
 
 func enrichWithEvidence(ctx context.Context, model *summary.Client, question string, transcript []agentservice.TranscriptCitation,
-	extra *agentservice.AnswerAdditions, meter *modelquota.Meter) (string, error) {
+	frames []agentservice.FrameCitation, extra *agentservice.AnswerAdditions, meter *modelquota.Meter) (string, error) {
 	var inputs []summary.AnswerExcerpt
 	var sources []agentservice.AnswerSource
 	add := func(kind, id, text string, limit int) {
@@ -88,6 +92,12 @@ func enrichWithEvidence(ctx context.Context, model *summary.Client, question str
 	}
 	for _, item := range transcript {
 		add("transcript", item.EvidenceID, item.Text, maxAnswerCueCharacters)
+	}
+	for _, frame := range frames {
+		if frame.Uncertain {
+			continue
+		}
+		add("frame", frame.FrameID, frame.Text, maxAnswerCueCharacters)
 	}
 	for _, page := range extra.WebSources {
 		add("web", page.SourceID, page.Excerpt, 1000)
@@ -278,6 +288,11 @@ func verifyAgentAdditions(tx *gorm.DB, owner string, snapshot runSnapshot, resul
 	}
 	for _, item := range result.AllTranscriptEvidence() {
 		allowed[agentservice.AnswerSource{Kind: "transcript", ID: item.EvidenceID}] = true
+	}
+	if result.Collaboration != nil {
+		for _, frame := range result.Collaboration.Frames {
+			allowed[agentservice.AnswerSource{Kind: "frame", ID: frame.FrameID}] = true
+		}
 	}
 	for _, page := range extra.WebSources {
 		allowed[agentservice.AnswerSource{Kind: "web", ID: page.SourceID}] = true
