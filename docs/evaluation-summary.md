@@ -3,7 +3,7 @@
 > 目的：用可复现的对照说明“检索、上下文、模型选择”各自带来多少收益，而不是只展示功能。
 > 范围：3 门 B 站公开课程，共 30 题（2 门中文 + 1 门英文；含 2 道画面题），按课程隔离开发集/留出集；本地 ASR + 本地 Ollama 模型，未调用云端模型。
 > 详细方法与逐题产物见 [评测说明](../evaluation/README.md)。
-> Headline 口径：第三门课、dense 检索、不开 hybrid/context、`qwen3.5:4b` + `qwen2.5vl:3b`；定义见 [评测口径](evaluation-protocol.md)，逐题复核见 [复核表](evaluation-review.md)。
+> Headline 口径：第三门课、dense 检索 + 相邻字幕上下文、不开 hybrid、`qwen3.5:4b` + `qwen2.5vl:3b`；定义见 [评测口径](evaluation-protocol.md)，逐题复核见 [复核表](evaluation-review.md)。
 
 ## 数据与口径
 
@@ -87,20 +87,20 @@
 
 | 指标 | 值 |
 |---|---:|
-| 完整正确 | 7/10 |
-| 准确率 | 0.70 |
-| claim support | 10/11 = 0.909 |
+| 完整正确 | 9/10 |
+| 准确率 | 0.90 |
+| claim support | 11/11 = 1.0 |
 | 误答（应拒答却回答） | 0/2 |
 | 误拒（可答却拒答） | 0/8 |
 | 生成失败 | 0/10 |
 
-本表是 **headline 配置**：dense 检索、不开 hybrid/context。混合检索+上下文的对照结果是 accuracy 0.70、claim support 0.923、false answer 0.5（Q10）；它不作为 headline，原因和可比性规则见 [评测口径](evaluation-protocol.md)。
+本表是 **headline 配置**：dense 检索 + 相邻字幕上下文，不开 hybrid。只加 context、不动 hybrid 后，Q5（tangled/meaningless）和 Q6（左小右大 + 猜数）被补全，从 0.70 升到 0.90；Q4 仍缺“set 只存 key、不存 value”，是 partial。hybrid+context 的对照结果是 0.70 / 0.923 / false answer 0.5（Q10），不作为 headline，原因和可比性规则见 [评测口径](evaluation-protocol.md)。
 
 画面链路：两帧 OCR 都正确（`ROOT / PARENT / LEAF...` 与 `50 / BST / 30 / 20 / 40 / 70 / 60 / 80`），`visual` 角色均为 `completed`，`frame_count=1`。修复后第 7 题（04:25 顶部标签）答“root”、第 8 题（05:45 顶部数字）答“50”，两条 claim 都引用 `kind=frame` 的帧证据；organizer 现在把帧 OCR 作为 excerpt 送入 grounded 生成，Go 侧再校验该帧属于本轮。**画面证据已参与作答**。
 
 补充：这门课作为开发集使用，不与前两门的留出集直接比较；拒答从上一轮的 0/2 提升到 2/2，说明模型选择（`qwen2.5vl:3b` → `qwen3.5:4b`）是独立且关键的变量。
 
-### 5. 三路对照（同一课程，n=10）
+### 5. 三路对照（no-context，n=10）
 
 `single`（一个 graph 节点 + 同一套工具）、`fixed`（固定 research→visual，所有题取画面）、`multi`（规则触发 + 一次冲突补查）三路的 accuracy 都是 0.70、claim support 都是 0.909、误答都是 0。`fixed` 多 8 次工具调用、7 题 `partially_succeeded`，没有质量收益；`multi` 与 `single` 成本相同（12 次工具调用、3729 tokens），因为本题集只有 2 道画面题、0 个冲突。
 

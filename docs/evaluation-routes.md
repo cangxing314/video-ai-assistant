@@ -10,7 +10,7 @@
 | `fixed` | 0.70 | 0.909 | 0/2 | 3 succeeded + **7 partial** | **20** | 3759 | 1032 / 2453 |
 | `multi`（规则） | 0.70 | 0.909 | 0/2 | 10 succeeded | 12 | 3729 | 1015 / 2662 |
 
-结论：这组题只有 2 道画面题、0 个冲突，协作路径没有被考到；`fixed` 多 8 次工具调用且 7 题 partial，没有质量收益。**简单题应走 `single` 短路径。**
+结论：这组题只有 2 道画面题、0 个冲突，协作路径没有被考到；`fixed` 多 8 次工具调用且 7 题 partial，没有质量收益。**简单题应走 `single` 短路径。** 本节是 no-context 对照；新 headline 改为 context-only 后是 0.90 / 1.0，见 [评测摘要](evaluation-summary.md)。
 
 ## 3b：协作压力集上，planned 明显优于 single / 规则
 
